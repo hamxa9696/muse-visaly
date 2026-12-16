@@ -98,6 +98,16 @@ def decide(folder, url, *, helper=None, now=None):
     override sends the walker back to a host that blocked it."""
     host = host_of(url)
     choice = settings(folder)["route"]
+    if folder:
+        from . import blocks
+
+        remembered = blocks.strategy_for(folder, url, now)
+        if remembered["strategy"] == "park":
+            return {"route": "parked", "host": host,
+                    "reason": remembered["plain"]}
+        if remembered["strategy"] == "helper-only":
+            return {"route": "parked", "host": host,
+                    "reason": remembered["plain"]}
     if walker_blocked(folder, url):
         return {"route": "parked", "host": host,
                 "reason": "This site turned Visaly's automatic browser away before, "
@@ -153,6 +163,10 @@ def due_in(folder, url, now=None):
     now = time.time() if now is None else now
     entry = _load(folder).get(host) or {}
     waits = [0.0]
+    if folder:
+        from . import blocks
+
+        waits.append(blocks.strategy_for(folder, url, now)["wait_seconds"])
     if entry.get("blocked_until"):
         waits.append(entry["blocked_until"] - now)
     if entry.get("last_started"):
@@ -192,7 +206,8 @@ def release(folder, url, now=None):
         _save(folder, data)
 
 
-def note_warning(folder, url, *, blocked=False, now=None):
+def note_warning(folder, url, *, blocked=False, kind="", headers=None,
+                 retry_after=None, now=None):
     """A warning or explicit block: back off exponentially, remember a
     block as a structure trait so the host becomes helper-only."""
     if not folder:
@@ -218,6 +233,12 @@ def note_warning(folder, url, *, blocked=False, now=None):
             structure.note_trait(Path(folder), host, "walker_blocked")
         except Exception:  # noqa: BLE001 - pacing memory above still holds
             pass
+    if kind:
+        from . import blocks
+
+        noted = blocks.note_block(folder, url, kind, headers=headers,
+                                  retry_after=retry_after, now=now)
+        delay = max(delay, noted["wait_seconds"])
     return delay
 
 
@@ -242,7 +263,7 @@ def summary(folder, now=None):
     """Plain-words routing/pacing state for the dashboard. Hosts and waits
     only; nothing about answers or applications."""
     if not folder:
-        return {"route": "helper-first", "waiting": []}
+        return {"route": "helper-first", "waiting": [], "blocks": []}
     now = time.time() if now is None else now
     waiting = []
     for host, entry in sorted(_load(folder).items()):
@@ -250,10 +271,12 @@ def summary(folder, now=None):
         if wait:
             waiting.append({"host": host, "wait_seconds": wait,
                             "warnings": int(entry.get("warnings") or 0)})
+    from . import blocks
+
     return {"route": settings(folder)["route"],
             "helper_here": helper_available(folder, now),
             "min_spacing_seconds": settings(folder)["min_spacing_seconds"],
-            "waiting": waiting}
+            "waiting": waiting, "blocks": blocks.summary(folder, now)}
 
 
 def profile_options(folder):

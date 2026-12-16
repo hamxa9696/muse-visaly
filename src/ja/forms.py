@@ -2502,9 +2502,16 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
         if folder_path is not None:
             from . import workerroute
 
-            if any(code in str(error).upper() for code in
-                   ("CAPTCHA", "ANTI_BOT", "FIREWALL", "BLOCKED")):
-                workerroute.note_warning(folder_path, url, blocked=True)
+            from . import blocks
+
+            kind = blocks.classify(str(error))
+            if kind:
+                workerroute.note_warning(
+                    folder_path, url, blocked=blocks.is_hard(kind), kind=kind)
+            elif any(code in str(error).upper() for code in
+                     ("CAPTCHA", "ANTI_BOT", "FIREWALL", "BLOCKED")):
+                workerroute.note_warning(folder_path, url, blocked=True,
+                                         kind="firewall")
             else:
                 workerroute.release(folder_path, url)
         learn(folder, host, portal, trace, str(error).split(":", 1)[0])
@@ -2533,9 +2540,10 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
             ) from error
     else:
         if folder_path is not None:
-            from . import workerroute
+            from . import blocks, workerroute
 
             workerroute.release(folder_path, url)
+            blocks.note_success(folder_path, url, route="walker")
         learn(folder, host, portal, trace, outcome)
         if folder_path is not None and trace.get("graph"):
             fillsession.record_steps(folder_path, package.get("application_id"),

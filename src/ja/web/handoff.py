@@ -1107,6 +1107,16 @@ def done(app_id, result, given):
             _resume_others((current or {}).get("host") or (hosts[0] if hosts else ""), app_id)
         else:
             fillsession.record_result(folder, app_id, result)
+    if result.get("blocked") or result.get("block_kind"):
+        from .. import blocks
+
+        kind = result.get("block_kind") or blocks.classify(result.get("why") or "")
+        if kind:
+            blocks.note_block(state.folder(), f"https://{result.get('host') or ''}/", kind, route="helper")
+    elif result.get("ok"):
+        from .. import blocks
+
+        blocks.note_success(state.folder(), f"https://{result.get('host') or ''}/", route="helper")
     _remember_consent(result)
     _remember_guided(result)
     _episode_end(app_id, result)
@@ -1563,6 +1573,16 @@ def open_filled(app_id, say=lambda text: None):
         # durable from here: however long the candidate takes, the session waits
         fillsession.wait_for_candidate(state.folder(), app_id, kind, url=data["url"])
         raise ValueError(fillsession.REASONS[kind])
+    if result.get("blocked") or result.get("block_kind"):
+        from .. import blocks
+
+        kind = result.get("block_kind") or blocks.classify(result.get("why") or "")
+        if kind:
+            blocks.note_block(state.folder(), data["url"], kind, route="helper")
+    elif result.get("ok"):
+        from .. import blocks
+
+        blocks.note_success(state.folder(), data["url"], route="helper")
     _remember_consent(result)
     opened = result.get("opened") if isinstance(result.get("opened"), dict) else {}
     if opened.get("label"):  # the button that opened the form: tried first here from now on

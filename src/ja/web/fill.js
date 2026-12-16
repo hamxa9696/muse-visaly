@@ -1110,10 +1110,23 @@ async (data) => {
   // A site that refuses this browser outright ("Access is temporarily restricted", SmartRecruiters):
   // nothing for the candidate to complete here, and Visaly never tries to get past it
   var BLOCKED = /access (is )?(temporarily )?(restricted|denied|blocked)|you have been blocked|request (was )?blocked|(triggered|tripped) a security (action|rule|solution|check)|security service to protect itself|your ip( address)? (has been |was )?blocked|\bblocked by (the )?(website|site|firewall|security)/i;
-  var blockedPage = function () {
+  // Bit 20 block taxonomy, mirrored from ja/blocks.py: name the shape so
+  // the next visit changes strategy instead of retrying the same way.
+  var BLOCK_KINDS = [
+    ['account_restricted', /account (has been |is )?(restricted|suspended|disabled|locked)|unusual activity.*account/i],
+    ['firewall', BLOCKED],
+    ['rate_limit', /too many requests|rate limit|please wait .* before (trying|applying) again/i],
+    ['slow_down', /unusual (traffic|activity) from your (network|computer|device)|additional verification (is )?required|pardon our interruption/i]
+  ];
+  var blockedKind = function () {
     var text = document.title + ' ' + String((document.body && document.body.innerText) || '').slice(0, 2000);
-    return BLOCKED.test(text) && !robotCheck() && document.querySelectorAll('input:not([type=hidden]), textarea').length <= 2;
+    if (robotCheck() || document.querySelectorAll('input:not([type=hidden]), textarea').length > 2) { return ''; }
+    for (var i = 0; i < BLOCK_KINDS.length; i += 1) {
+      if (BLOCK_KINDS[i][1].test(text)) { return BLOCK_KINDS[i][0]; }
+    }
+    return '';
   };
+  var blockedPage = function () { return !!blockedKind(); };
   var robotCheck = function () {
     var text = document.title + ' ' + String((document.body && document.body.innerText) || '').slice(0, 1500);
     var frame = [].slice.call(document.querySelectorAll('iframe[src]')).some(function (f) {
@@ -1475,11 +1488,16 @@ async (data) => {
   }
   if (fields === 'blocked') {
     globalThis.visalyFilled = false;
-    note(['This site has refused Visaly\u2019s browser.',
-      'Open the job in your own browser and apply there yourself. Visaly does not try to get past a block.'], 'error');
-    return {ok: false, blocked: true, host: location.hostname,
-      why: 'The employer\u2019s job site (' + location.hostname + ') refused Visaly\u2019s browser as automated. ' +
-        'Open the job in your own browser and apply there yourself: Visaly does not try to get past a block.'};
+    var blockKind = blockedKind() || 'firewall';
+    var BLOCK_SAY = {
+      firewall: 'This site\u2019s security turned Visaly away. Visaly does not try to get past a block.',
+      account_restricted: 'This site has restricted your account. Visaly has stopped here so it does not make things worse.',
+      rate_limit: 'This site asked Visaly to slow down. Visaly is waiting longer between visits instead of pushing.',
+      slow_down: 'This site asked for an extra check or a slower pace. Visaly is spacing its visits out.'
+    };
+    note(['This site has stopped Visaly for now.', BLOCK_SAY[blockKind]], 'error');
+    return {ok: false, blocked: true, block_kind: blockKind, host: location.hostname,
+      why: BLOCK_SAY[blockKind] + ' (' + location.hostname + ')'};
   }
   if (!fields) {
     globalThis.visalyFilled = false;

@@ -1131,3 +1131,46 @@ overrides, blocked-host rule, spacing, one-in-flight, backoff,
 fairness, profile options, summary privacy). Limits: block rate can
 only be measured on live forms (Bits 11/12); helper presence is a
 recent check-in, not proof the tab is still open.
+
+## Anti-block resilience, part 2: block taxonomy, per-host memory, official route (Muse Visaly Bit 20)
+
+Sites turn a browser away in different ways, and the right answer
+differs. `src/ja/blocks.py` names each shape from page words, HTTP
+status/headers, the redirect chain, fields actually shown and sign-in
+bounces: **firewall** and **robot check** (hard — respected, parked for
+the candidate, helper-only thereafter), **account restricted** and
+**geo** (hard — parked, never pushed), **rate limit** (429, the site's
+own `Retry-After` always honoured) and **slow-down/extra verification**
+(soft — longer spacing, escalating to helper-only on a repeat),
+**empty form** and **redirect loop** (soft — look for the employer's
+own application page), **login loop** (parked for the candidate's
+sign-in). Wording beside a working form is not a block: a form showing
+more than two fields overrides security words in a banner.
+
+Memory is per host in the candidate's folder (`block-memory.json`:
+host, kind, counts, timestamps — never page text, answers or
+credentials). Repeat blocks space out exponentially; nothing retries
+the same way immediately. Memory decays: soft kinds clear on one
+success or a quiet month, hard kinds ease after the candidate's own
+browser succeeds twice there or a quiet quarter, so a recovered site
+is not punished forever. The candidate is told in plain words which
+shape stopped Visaly and what happens next; the dashboard summary
+carries host, kind, strategy and wait only. The helper mirrors the
+taxonomy in `fill.js` and reports `block_kind`; the walker classifies
+its errors the same way. No evasion anywhere: no fingerprint
+spoofing, no CAPTCHA solving, no proxy or identity rotation.
+
+**Official-route preference**: when a job board blocks or stalls, the
+same job on the employer's own ATS (Greenhouse, Lever, Ashby, Workday
+and the other known hosts) is usually the calmer route. A switch is
+offered only when the link is a known ATS *and* employer and job title
+both match the posting — a similar job at another employer, or another
+role at the same employer, is refused, and the current page never
+counts as its own official route. The candidate is told plainly why
+Visaly switched (`applylinks.official_route`).
+
+Proof: `tests/test_blocks.py` (16 tests: every kind from words/status/
+chain, Retry-After, working-form guard, strategy escalation, decay,
+success easing, memory privacy, official-route match/mismatch).
+Limits: classification is wording/signal-based and fixture-proven;
+live block rate and real board-to-ATS switches are Bits 11/12 proof.

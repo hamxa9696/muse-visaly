@@ -736,8 +736,8 @@ the work reduces false-positive blocks, never evades a check.
 | Bit | What | Status |
 |---|---|---|
 | 19 | Helper-first routing, pacing/queue discipline, session/profile hygiene | Done (this commit) |
-| 20 | Block taxonomy + per-host memory, official-route preference | Next |
-| 21 | Human-shaped interaction, network resilience | Planned |
+| 20 | Block taxonomy + per-host memory, official-route preference | Done (this commit) |
+| 21 | Human-shaped interaction, network resilience | Next |
 | 22 | Helper survival: SPA route changes, tab crash, page replaced | Planned |
 | 23 | Self-healing selectors with rollback | Planned |
 | 24 | Downloads/print, clipboard and autofill conflicts | Planned |
@@ -757,3 +757,18 @@ override and plain-words status via `policy.json` `worker` and the
 autopilot status summary. Proof: `tests/test_workerroute.py` (11
 clock-injected tests). Bits 11/12 remain pending live proof, which is
 also where block rate gets measured.
+
+### Bit 20 — DONE
+
+`src/ja/blocks.py`: block taxonomy (firewall, robot check, account
+restricted, geo — hard, parked/helper-only; rate limit with
+Retry-After honoured, slow-down, empty form, redirect loop, login
+loop — soft, longer spacing / official route / park), per-host memory
+in the candidate's folder (host/kind/counts/timestamps only),
+exponential spacing on repeats, soft escalation to helper-only,
+decay after success and time, plain-words candidate wording, helper
+mirror in `fill.js` (`block_kind`), walker error classification, and
+official-route preference: a known-ATS link switches only when
+employer and title both match the posting, candidate told why.
+Proof: `tests/test_blocks.py` (16 tests). Bits 11/12 remain pending
+live proof, where block rate gets measured.

@@ -178,3 +178,14 @@ def resolve(url, company=None, check=_confirmed, follow=_employer_form):
         if check(board, job_id):
             return f"https://job-boards.greenhouse.io/embed/job_app?for={board}&token={job_id}"
     return url
+
+
+def official_route(current_url, links, *, title="", employer="", folder=None):
+    """Bit 20: the employer's own ATS page for this exact job, when it
+    beats the board page the candidate is on. Employer and title must
+    both match (ja.blocks.detect_official); the returned plain words
+    tell the candidate why Visaly switched. None means stay put."""
+    from . import blocks  # noqa: PLC0415
+
+    return blocks.prefer_official(current_url, links, title=title,
+                                  employer=employer, folder=folder)
