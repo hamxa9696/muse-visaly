@@ -55,7 +55,11 @@ SAFE_CATEGORIES = {
 }
 CONTROL_KINDS = {"text", "textarea", "select", "combobox", "radio",
                  "checkbox", "number", "date", "file", "tel", "email", "url"}
-TRAITS = {"upload_wait"}
+TRAITS = {"upload_wait", "account_confirmed"}
+# Traits that may travel in a shared pack. account_confirmed is the
+# candidate's own judgement about a shared/family account on a host
+# (Bit 13): personal, never exported, never imported.
+SHAREABLE_TRAITS = {"upload_wait"}
 VERBS = {"click", "type", "select_option", "toggle", "wait_for", "verify_value"}
 
 # A label that must never be structure-learned or structure-answered, even if
@@ -459,7 +463,7 @@ def _export_entry(row):
             return None
         entry["driver"] = steps
     elif row["kind"] == "host_trait":
-        if row["ok"] < 2 or row["fingerprint"] not in TRAITS \
+        if row["ok"] < 2 or row["fingerprint"] not in SHAREABLE_TRAITS \
                 or not valid_host(row["host"]):
             return None
         entry["host"] = row["host"]
@@ -488,7 +492,7 @@ def _clean_entry(entry):
         return None
     fingerprint = entry.get("fingerprint")
     if kind == "host_trait":
-        if fingerprint not in TRAITS:
+        if fingerprint not in SHAREABLE_TRAITS:
             return None
     elif not isinstance(fingerprint, str) or not FINGERPRINT_RE.match(fingerprint):
         return None

@@ -847,3 +847,43 @@ installer's second-copy rule respected), five chosen form types, never
 submit during proof, record/export, rollback, Windows parity. Bit 11
 stays in progress until live scorecard evidence is back; that evidence
 orders Bit 12's hardening.
+
+## Guided mode + wrong-account (Muse Visaly Bit 13)
+
+The unreadable remainder — closed shadow components, frames from another
+site, drawn boxes vision could not settle — used to park with a reason and
+leave the candidate to find the box themselves. Guided mode
+(`src/ja/guided.py`, card in `fill.js`) walks them to exactly those boxes,
+one at a time: the card names the box by its visible label (or nearby
+parent-page words), an outline highlights the element itself in this page,
+the candidate clicks and fills it once, and a fresh ledger verifies the
+box is now accounted for (`filled-by-candidate-assisted`, marked assisted
+in the ledger so no surface claims Visaly read it). A different box
+changing while the target still parks is a verification mismatch and
+re-parks with plain words; skip or a five-minute timeout leaves the box
+parked honestly; the queue is required-first and dismissible, and the
+highlight respects reduced-motion. Nothing is injected into a
+cross-origin frame — the frame element is highlighted, its inside is the
+candidate's — and signature, payment/bank, password and robot-check
+boxes are never guided into: a payment-like frame is accounted and
+parked with no assist offer. A verified guided box leaves a structure
+fingerprint (shape only: type/role/kit/size bucket, hashed — no label, no
+value) in Bit 9 learning. The automatic walker cannot guide (nobody is
+watching), so it parks with the guided queue in its trace and the exact
+boxes named in the reason.
+
+Wrong-account detection is privacy-first. Only identity hints the page
+itself shows ("signed in as …", an account menu naming an email) are
+compared, locally, against the name/email in the candidate's own
+profile; the observed identity is never stored, echoed or sent — the
+result is a state and plain words. A different full email or a full
+different name is a strong signal: filling parks asking, the candidate
+either switches account themselves (the session waits and resumes, Bit 1)
+or confirms a shared/family/work account, which is remembered per host
+as a structure trait and never asked about again there — and never
+shared in a pack. Initials, a common first name, or the candidate's name
+at another email domain are weak signals that only ever mention it in
+passing; they never block. No hint, or an SSO identity-provider chooser
+page, means no claim at all. Visaly never signs anyone out and never
+types credentials. Bits 11 (live runs) and 12 (hardening from that
+evidence) remain pending live evidence; Bit 13 does not fake either.

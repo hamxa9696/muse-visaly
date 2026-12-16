@@ -363,6 +363,22 @@
     "YesNo",
     "Rate your spreadsheet skill"
    ]
+  },
+  {
+   "id": "kit-guided",
+   "kind": "kit",
+   "name": "Guided mode (closed component, other site's frame)",
+   "file": "fixtures/kit-guided.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "Skill level",
+    "Extra questions"
+   ],
+   "parked": [
+    "Skill level",
+    "Extra questions"
+   ]
   }
  ]
 }

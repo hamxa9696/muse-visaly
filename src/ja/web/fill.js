@@ -200,6 +200,23 @@ async (data) => {
       box.appendChild(mine);
     }
 
+    // candidate actions (Bit 13 guided mode / account confirm): plain
+    // buttons, keyboard reachable, dismissible by the close button
+    if ((more.actions || []).length) {
+      var acts = el('div', 'display:flex;flex-wrap:wrap;gap:8px;padding:0 14px 12px 50px;');
+      more.actions.forEach(function (action) {
+        var btn = el('button', 'padding:8px 14px;border-radius:10px;cursor:pointer;' +
+          'font-size:13px;font-weight:650;' + (action.primary
+            ? 'background:#0f766e;color:#fff;border:1px solid #0f766e;'
+            : 'background:#fff;color:#0f2a37;border:1px solid #cbd5e1;'), action.label);
+        btn.type = 'button';
+        if (action.id) { btn.setAttribute('data-visaly-action', action.id); }
+        btn.onclick = function () { action.fn(); };
+        acts.appendChild(btn);
+      });
+      box.appendChild(acts);
+    }
+
     // the next step, and the panel beside the page
     var foot = el('div', 'display:flex;align-items:center;justify-content:space-between;gap:10px;' +
       'padding:10px 14px;border-top:1px solid #eef2f4;background:#f8fafb;');
@@ -1467,6 +1484,108 @@ async (data) => {
         : 'The browser window with the form was never in front, so the page did not finish drawing.'};
   }
 
+  // Wrong-account check (Bit 13), privacy-first: identity hints the page
+  // itself shows, compared here against the candidate's own name/email.
+  // The observed identity never leaves this page; only a state is kept.
+  // A weak signal only ever asks in passing; a strong one parks asking,
+  // with confirm for a shared/family account. SSO chooser pages excluded.
+  var accountConfirmed = !!data.account_confirmed;
+  var accountWeak = '';
+  var accountHints = function () {
+    var hints = [], push = function (text) {
+      text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      if (text && hints.indexOf(text) < 0 && hints.length < 20) { hints.push(text); }
+    };
+    var head = document.querySelector('header, nav, [role=banner], [role=navigation]');
+    if (head) {
+      [].slice.call(head.querySelectorAll('a, button, [role=button], [aria-label], img[alt]'))
+        .forEach(function (el) {
+          var label = String(el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title') || ''));
+          var text = String(el.innerText || el.alt || '');
+          if (/account|profile|signed in|sign out|log ?out/i.test(label + ' ' + text) ||
+              /[\w.+-]+@[\w-]+\.[\w.]+/.test(label + ' ' + text)) { push(label || text); }
+        });
+      var words = String(head.innerText || '').replace(/\s+/g, ' ');
+      var signed = words.match(/signed in as\s+([^|]{2,80})/i);
+      if (signed) { push('signed in as ' + signed[1]); }
+      (words.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).forEach(push);
+    }
+    var body = String((document.body && document.body.innerText) || '').slice(0, 6000);
+    var signedBody = body.match(/signed in as\s+([^|]{2,80})/i);
+    if (signedBody) { push('signed in as ' + signedBody[1]); }
+    return hints;
+  };
+  var assessAccount = function () {
+    if (accountConfirmed) { return {state: 'confirmed', block: false}; }
+    if (/(^|\.)(accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com|okta\.com|auth0\.com|onelogin\.com|id\.atlassian\.com)$/.test(location.hostname)) {
+      return {state: 'unknown', block: false};
+    }
+    var want = data.identity || {};
+    var wantEmail = String(want.email || '').toLowerCase().trim();
+    var wantWords = key(want.name || '').split(' ').filter(function (w) { return w.length > 1; });
+    var hints = accountHints();
+    if (!hints.length || (!wantEmail && !wantWords.length)) {
+      return {state: 'unknown', block: false};
+    }
+    var emails = [];
+    hints.forEach(function (h) {
+      (h.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).forEach(function (e) {
+        emails.push(e.toLowerCase());
+      });
+    });
+    if (wantEmail && emails.indexOf(wantEmail) >= 0) { return {state: 'match', block: false}; }
+    var other = emails.filter(function (e) { return e !== wantEmail; });
+    var strong = other.filter(function (e) {
+      return !wantWords.some(function (w) { return e.split('@')[0].indexOf(w) >= 0; });
+    });
+    if (wantEmail && strong.length) { return {state: 'mismatch', block: true}; }
+    if (other.length) { return {state: 'weak', block: false}; }
+    for (var i = 0; i < hints.length; i += 1) {
+      var words = key(hints[i].replace(/signed in as|account|profile|welcome|hello/gi, ' '))
+        .split(' ').filter(function (w) { return w.length > 1 && w.indexOf('@') < 0; });
+      if (!words.length || !wantWords.length) { continue; }
+      if (wantWords.every(function (w) { return words.indexOf(w) >= 0; })) {
+        return {state: 'match', block: false};
+      }
+      if (words.length === 1 && words[0].length <= 3) { return {state: 'weak', block: false}; }
+      if (words.length >= 2 && !wantWords.some(function (w) { return words.indexOf(w) >= 0; })) {
+        return {state: 'mismatch', block: true};
+      }
+    }
+    return {state: 'unknown', block: false};
+  };
+  var account = assessAccount();
+  trace('account', account.state);
+  if (account.state === 'weak') {
+    accountWeak = 'This site shows an account that may or may not be yours: ' +
+      'carry on if it is yours, Visaly has not stopped.';
+  }
+  if (account.block) {
+    var choice = await new Promise(function (resolve) {
+      var timer = setTimeout(function () { resolve('switch'); }, 10 * 60 * 1000);
+      note(['This site looks signed in as someone else.',
+        'Check the account on this page. If it is not yours, sign in with your ' +
+        'own account and Visaly carries on. If it is a shared, family or work ' +
+        'account you use, confirm and Visaly will not ask again on this site.'],
+        'warn', {actions: [
+          {label: 'This account is mine', primary: true, id: 'account-mine',
+           fn: function () { clearTimeout(timer); resolve('mine'); }},
+          {label: "I'll switch account", id: 'account-switch',
+           fn: function () { clearTimeout(timer); resolve('switch'); }}],
+          next: 'Nothing has been filled in yet.'});
+    });
+    if (choice !== 'mine') {
+      await ask('/done', {app: data.app, result: {ok: false, signin: true,
+        gate_kind: 'wrong_account', host: location.hostname}});
+      note(['Waiting for your own account.',
+        'Sign in with your own account on this site: Visaly fills in the form ' +
+        'by itself once you have, whenever that is.'], 'warn');
+      return {ok: false, signin: true, again: true, gate_kind: 'wrong_account',
+              host: location.hostname};
+    }
+    accountConfirmed = true;
+  }
+
   var answers = {};
   var learn = function (given) {
     Object.keys(given || {}).forEach(function (label) {
@@ -2271,6 +2390,9 @@ async (data) => {
     grouped.forEach(function (item) {
       item.groupCount = grouped.filter(function (x) { return x.group === item.group; }).length;
     });
+    if (accountWeak) { lines.push(accountWeak); }
+    var guideItems = ((lastLedger && lastLedger.parked) || [])
+      .filter(function (item) { return item.assistable; });
     note(lines, waiting ? 'wait' : blocked ? 'warn' : 'ok', {
       stats: stats,
       wait: waiting ? {doing: aiBusy.doing, left: aiBusy.left} : null,
@@ -2278,6 +2400,11 @@ async (data) => {
       extra: Math.max(0, names.length - 5),
       ai: aiNow(),
       rest: data.app && names.length && !waiting ? fillRest : null,
+      actions: guideItems.length && !waiting ? [{
+        label: guideItems.length === 1 ? 'Show me the box Visaly cannot read'
+          : 'Show me the ' + guideItems.length + ' boxes Visaly cannot read',
+        primary: true, id: 'guide-start',
+        fn: function () { guideMode(names, reasons); }}] : null,
       next: nextWords(blocked)
     });
   };
@@ -3470,6 +3597,124 @@ async (data) => {
         ' parked ' + got.parked.length);
     } catch (error) { trace('ledger-failed', String(error).slice(0, 80)); }
   };
+  // Guided mode (Bit 13): the unreadable remainder, one box at a time.
+  // The card names the exact box, an outline shows where it is (the element
+  // itself, in this page — nothing is injected into another site's frame),
+  // the candidate fills it once, and a fresh ledger verifies. Skip or
+  // timeout leaves the box parked honestly. Signature and sensitive
+  // (payment/bank/password) boxes are never guided into: the ledger marks
+  // assistable, and only those are offered.
+  var guidedResults = [];
+  var guideFingerprint = function (item) {
+    var rect = item.rect || {};
+    var shape = [item.type || '', item.role || '', item.kit_hint || '',
+      Math.floor((rect.width || 0) / 40) + 'x' + Math.floor((rect.height || 0) / 20)].join('|');
+    var h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (var i = 0; i < shape.length; i += 1) {
+      h1 = Math.imul(h1 ^ shape.charCodeAt(i), 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ (shape.charCodeAt(i) + i), 0x85ebca6b) >>> 0;
+    }
+    return ('0000000' + h1.toString(16)).slice(-8) + ('0000000' + h2.toString(16)).slice(-8);
+  };
+  var guideHighlight = function (item) {
+    var old = document.getElementById('visaly-guide-ring');
+    if (old) { old.remove(); }
+    var el = item.id && document.querySelector(
+      '[data-visaly-ledger="' + String(item.id).replace(/"/g, '') + '"]');
+    if (!el) { return null; }
+    var still = false;
+    try { still = window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+    catch (e) { still = false; }
+    el.scrollIntoView({block: 'center', behavior: still ? 'auto' : 'smooth'});
+    var ring = document.createElement('div');
+    ring.id = 'visaly-guide-ring';
+    ring.setAttribute('aria-hidden', 'true');
+    var place = function () {
+      var r = el.getBoundingClientRect();
+      ring.setAttribute('style', 'all:initial;position:fixed;z-index:2147483646;' +
+        'pointer-events:none;border:3px solid #0f766e;border-radius:10px;' +
+        'box-shadow:0 0 0 4px rgba(15,118,110,.25);left:' + (r.left - 5) + 'px;top:' +
+        (r.top - 5) + 'px;width:' + (r.width + 4) + 'px;height:' + (r.height + 4) + 'px;');
+    };
+    place();
+    document.body.appendChild(ring);
+    var follow = setInterval(place, 400);
+    return {clear: function () { clearInterval(follow); ring.remove(); }};
+  };
+  var guideMode = async function (leftNames, reasons) {
+    var queueItems = ((lastLedger && lastLedger.parked) || [])
+      .filter(function (item) { return item.assistable; })
+      .sort(function (a, b) { return (b.required ? 1 : 0) - (a.required ? 1 : 0); });
+    var before = lastLedger;
+    for (var i = 0; i < queueItems.length; i += 1) {
+      var item = queueItems[i];
+      var ring = guideHighlight(item);
+      var named = item.label && item.label.indexOf('another site') < 0 &&
+        item.label.indexOf('without a name') < 0 ? '"' + item.label + '"' : 'the highlighted box';
+      var choice = await new Promise(function (resolve) {
+        var timer = setTimeout(function () { resolve('skip'); }, 5 * 60 * 1000);
+        var done = function (what) { clearTimeout(timer); resolve(what); };
+        note([(queueItems.length > 1 ? 'Box ' + (i + 1) + ' of ' + queueItems.length + ': ' : '') +
+              'Visaly cannot read ' + named + '.',
+          'It is outlined on the page. Click it and fill it in yourself, then ' +
+          'press \u201cI\u2019ve filled it\u201d and Visaly will check. Nothing is sent.'],
+          'warn', {actions: [
+            {label: 'I\u2019ve filled it', primary: true, id: 'guide-done',
+             fn: function () { done('done'); }},
+            {label: 'Skip this box', id: 'guide-skip',
+             fn: function () { done('skip'); }},
+            {label: 'Stop guiding', id: 'guide-stop',
+             fn: function () { done('stop'); }}],
+            next: 'Skipping leaves it on your list, honestly parked.'});
+      });
+      if (ring) { ring.clear(); }
+      if (choice === 'stop') { break; }
+      if (choice !== 'done') {
+        guidedResults.push({label: item.label, ok: false, outcome: 'skipped',
+                            fingerprint: guideFingerprint(item)});
+        continue;
+      }
+      // verify from a fresh ledger: the target must no longer park
+      // unaccounted; a different box changing is a mismatch, re-parked
+      var got = ledgerCheck({filled: [], reasons: reasons || {}});
+      var after = got.summary;
+      var stillParked = (after.parked || []).some(function (p) {
+        return key(p.label) === key(item.label) &&
+          ['uninspectable', 'unread', 'disagreement'].indexOf(p.reason_code) >= 0;
+      });
+      var changed = (before.parked || []).some(function (p) {
+        return !(after.parked || []).some(function (q) {
+          return key(q.label) === key(p.label) && q.reason_code === p.reason_code;
+        });
+      });
+      var ok = !stillParked;
+      guidedResults.push({label: item.label, ok: ok,
+        outcome: ok ? 'filled-by-candidate-assisted' : changed ? 'mismatch' : 'unchanged',
+        fingerprint: guideFingerprint(item)});
+      lastLedger = after;
+      before = after;
+      if (ok) {
+        leftNames = leftNames.filter(function (n) { return key(n) !== key(item.label); });
+        note(['Checked: that box is accounted for now.',
+          i + 1 < queueItems.length ? 'On to the next box Visaly cannot read.'
+            : 'That was the last box Visaly could not read.'], 'ok');
+        await wait(700);
+      } else {
+        note([changed ? 'That box still looks empty to Visaly.'
+                      : 'That box still looks empty to Visaly.',
+          'A different box may have changed. It stays on your list: check the ' +
+          'highlighted box, or leave it for yourself before you submit.'], 'warn');
+        await wait(1000);
+      }
+    }
+    report(0, [], leftNames, reasons || {}, {more: true});
+    if (data.app) {
+      ask('/done', {app: data.app, result: {ok: !leftNames.length,
+        filled_labels: [], left: leftNames, reasons: reasons || {},
+        ledger: lastLedger, guided: guidedResults,
+        account_confirmed: accountConfirmed, host: location.hostname}});
+    }
+  };
   var finalCheck = async function (list, out) {
     var off = function () {
       return list.filter(function (f) {
@@ -3760,5 +4005,6 @@ async (data) => {
   return {ok: true, timing: timing, filled: filled, filled_labels: (result.seen || []).filter(function (x) { return !x.left; }).map(function (x) { return x.label; }), attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
           ledger: result.ledger || null, inventories: result.inventories || null,
           needs_cv: needsCv, driven: navigator.webdriver === true, host: location.hostname, opened: openedWith,
-          consent: consentOutcome, cmp: consentCmp, steps: stepGraph};
+          consent: consentOutcome, cmp: consentCmp, steps: stepGraph,
+          guided: guidedResults, account_confirmed: accountConfirmed};
 }

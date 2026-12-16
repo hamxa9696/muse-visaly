@@ -1,0 +1,50 @@
+<title>Guided mode: closed component and another site's frame</title>
+<header><span>Signed in as Alex Rivera</span></header>
+<h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com"
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com"
+ },
+ "parked": {
+  "Skill level": "uninspectable",
+  "Extra questions": "uninspectable"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('Full name',{required:true});
+zooText('Email',{type:'email',required:true});
+// Closed web component (Bit 13): Visaly cannot look inside, so guided mode
+// walks the candidate to it by its visible label; they fill it once.
+var wrap=document.createElement('div');
+wrap.innerHTML='<p>Skill level</p>';
+var picker=document.createElement('x-skill-picker');
+picker.setAttribute('aria-label','Skill level');
+picker.setAttribute('aria-required','true');
+picker.setAttribute('tabindex','0');
+picker.style.cssText='display:block;width:320px;height:44px;border:1px solid #888';
+var root=picker.attachShadow({mode:'closed'});
+root.innerHTML='<input aria-label="Skill level" style="width:300px;height:36px">';
+wrap.appendChild(picker);
+document.getElementById('form').appendChild(wrap);
+// Another site's frame, simulated with a sandboxed srcdoc (opaque origin:
+// contentDocument is null, exactly as cross-origin). Guided mode highlights
+// the frame itself; nothing is injected into it.
+var frameWrap=document.createElement('div');
+frameWrap.innerHTML='<p>Extra questions</p>';
+var frame=document.createElement('iframe');
+frame.title='Extra questions';
+frame.setAttribute('sandbox','allow-scripts');
+frame.srcdoc='<label>Extra answer <input required></label>';
+frame.style.cssText='width:420px;height:260px;border:1px solid #888';
+frameWrap.appendChild(frame);
+document.getElementById('form').appendChild(frameWrap);
+zooSubmit();
+
+</script>

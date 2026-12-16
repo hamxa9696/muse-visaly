@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import desktop, fillsession, gettoform, ledger, naming, stage, steps, vision
+from . import desktop, fillsession, gettoform, guided, ledger, naming, stage, steps, vision
 from .discovery import safe_url
 from .inputs import digest
 from .market import skill_root
@@ -561,12 +561,19 @@ LEDGER_JS = r"""(outcomes) => {
       } else if (r.width < 10 || r.height < 10 || !shown(el)) {
         entry.question = false; entry.not_question_reason = 'a hidden frame, not a question';
       } else if (!el.contentDocument &&
+                 /payment|checkout|card|cvv|bank|stripe|adyen|paypal/i.test((el.src || '') + ' ' + label)) {
+        // a payment-like frame: accounted and parked, never guided into
+        entry.uninspectable = 'Visaly cannot look inside this part of the form ' +
+          '(it comes from another site): fill it in yourself';
+        entry.label = label || 'a frame from another site';
+        entry.sensitive = true;
+      } else if (!el.contentDocument &&
                  (/form|apply|upload|sign|question|survey/i.test((el.src || '') + ' ' + label) ||
                   (r.width > 300 && r.height > 200 &&
                    !/chat|help|support|cookie|consent|video|map/i.test((el.src || '') + ' ' + label)))) {
         entry.uninspectable = 'Visaly cannot look inside this part of the form ' +
           '(it comes from another site): fill it in yourself';
-        entry.label = label || 'a frame from another site';
+        entry.label = label || wrapperLabel(el) || 'a frame from another site';
       } else continue;  // same-origin: its own boxes were inventoried
       entry.expected = ['dom'];
     } else if (custom && !el.shadowRoot && !el.querySelector(SEL)) {
@@ -575,7 +582,7 @@ LEDGER_JS = r"""(outcomes) => {
       if (/signature/i.test(tag + ' ' + label)) entry.signature = true;
       else entry.uninspectable = 'Visaly cannot look inside this part of the form ' +
         '(a closed component): fill it in yourself';
-      entry.label = label || tag.toLowerCase();
+      entry.label = label || wrapperLabel(el) || tag.toLowerCase();
       entry.expected = ['dom'];
     } else if (tag === 'CANVAS') {
       if (/sign/i.test(label + ' ' + (el.className || ''))) {
@@ -654,6 +661,7 @@ LEDGER_JS = r"""(outcomes) => {
       held.sources = [...new Set([...held.sources, source])];
       held.required = held.required || e.required;
       held.value_present = held.value_present || e.value_present;
+      held.sensitive = held.sensitive || e.sensitive;
       held.filled = held.filled || e.filled;
       if (e.label && (!held.label ||
           (key.startsWith('group:phone:') && /country code|calling code/i.test(held.label)) ||
@@ -684,7 +692,14 @@ LEDGER_JS = r"""(outcomes) => {
     if ((disposition === 'parked' || disposition === 'uninspectable') &&
         !(code === 'no_answer' && !e.required))
       parked.push({label: e.label || 'a field without a name', reason, reason_code: code,
-                   required: !!e.required, sources: e.sources});
+                   required: !!e.required, sources: e.sources, id: e.id,
+                   type: e.type, role: e.role, rect: e.rect, kit_hint: e.kit_hint,
+                   // guided mode (Bit 13) may walk the candidate to this box:
+                   // unreadable remainder only, never signature or sensitive
+                   assistable: ['uninspectable', 'unread', 'disagreement'].includes(code) &&
+                     !e.sensitive &&
+                     !/card number|credit card|cvv|bank account|payment|password|captcha|robot/i
+                       .test((e.label || '') + ' ' + (e.kit_hint || ''))});
   }
   const requiredUnaccounted = parked.filter(p => p.required).map(p => p.label);
   const summary = {counts, questions: [...merged.values()].filter(e => e.question).length,
@@ -695,6 +710,90 @@ LEDGER_JS = r"""(outcomes) => {
       !parked.some(p => ['disagreement', 'uninspectable', 'signature'].includes(p.reason_code))};
   return {inventories, summary, parked};
 }"""
+
+
+# Identity hints the page itself shows (Bit 13): "signed in as ...", an
+# account menu naming an email or name, header/nav account labels. Bounded,
+# visible text only; compared locally by guided.assess_account and never
+# stored or sent. Form fields are excluded: an email typed in the form is
+# the answer, not the account.
+ACCOUNT_HINTS_JS = r"""() => {
+  const squash = t => String(t || '').replace(/\s+/g, ' ').trim();
+  const hints = [];
+  const push = text => {
+    text = squash(text).slice(0, 160);
+    if (text && !hints.includes(text) && hints.length < 20) hints.push(text);
+  };
+  const head = document.querySelector('header, nav, [role=banner], [role=navigation]');
+  const scopes = head ? [head] : [];
+  for (const scope of scopes) {
+    for (const el of scope.querySelectorAll('a, button, [role=button], [aria-label], img[alt]')) {
+      const label = squash(el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title') || ''));
+      const text = squash(el.innerText || el.alt || '');
+      if (/account|profile|signed in|sign out|log ?out/i.test(label + ' ' + text) ||
+          /[\w.+-]+@[\w-]+\.[\w.]+/.test(label + ' ' + text))
+        push(label || text);
+    }
+    const words = squash(scope.innerText || '');
+    const signed = words.match(/signed in as\s+([^|]{2,80})/i);
+    if (signed) push('signed in as ' + signed[1]);
+    for (const email of words.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || [])
+      push(email);
+  }
+  const body = squash((document.body && document.body.innerText || '').slice(0, 6000));
+  const signed = body.match(/signed in as\s+([^|]{2,80})/i);
+  if (signed) push('signed in as ' + signed[1]);
+  return hints;
+}"""
+
+
+def expected_identity(folder, app_id):
+    """The candidate's own name/email from their confirmed profile, for the
+    wrong-account comparison. Local only; {} when unavailable."""
+    if not folder or not app_id:
+        return {}
+    try:
+        from . import db
+
+        with db.reading(Path(folder)) as connection:
+            row = connection.execute(
+                "SELECT p.profile_json FROM applications a"
+                " JOIN profile_revisions p ON p.digest = a.profile_digest"
+                " WHERE a.id = ?", (app_id,)).fetchone()
+        profile = json.loads(row["profile_json"]) if row else {}
+    except Exception:  # noqa: BLE001 - no identity, no claim
+        return {}
+    contact = [str(v) for v in profile.get("contact", [])]
+    email = next((v for v in contact if "@" in v), "")
+    return {"name": str(profile.get("name") or ""), "email": email}
+
+
+def account_check(page, package):
+    """Wrong-account reading for this page (Bit 13): guided.assess_account
+    over the hints the page shows. A candidate-confirmed host (shared or
+    family account) is remembered as a structure trait and never asked
+    again there. Observed identity is compared in memory and dropped."""
+    folder = package.get("candidate_folder")
+    expected = package.get("identity") or expected_identity(
+        folder, package.get("application_id"))
+    if not expected or not (expected.get("name") or expected.get("email")):
+        return {"state": "unknown", "block": False, "words": ""}
+    host = urlsplit(page.url).hostname or ""
+    confirmed = ()
+    if folder:
+        try:
+            from . import structure
+
+            if structure.has_trait(Path(folder), host, "account_confirmed"):
+                confirmed = (host,)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        hints = page.evaluate(ACCOUNT_HINTS_JS)
+    except Exception:  # noqa: BLE001 - no hints, no claim
+        hints = []
+    return guided.assess_account(expected, hints, host=host,
+                                 confirmed_hosts=confirmed)
 
 
 # ---------------------------------------------------------------- recipes
@@ -1972,9 +2071,17 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
     trace["graph"] = graph
     filled_answers = {}  # label -> value Visaly put in, for the review sweep
     backtracks = 0
+    account_checked = False
     for _step in range(MAX_STEPS):
         step_from = time.monotonic()
         blockers(page, fields)
+        if not account_checked:
+            account_checked = True
+            account = account_check(page, package)
+            trace["account"] = account["state"]
+            if account["block"]:
+                raise ValueError(
+                    "NEEDS_ACCOUNT[wrong_account]: " + account["words"])
         if receipt(page):
             raise ValueError("RECONCILE: a confirmation is visible before submitting.")
         page_text = page.locator("body").inner_text()[:20_000]
@@ -2063,6 +2170,9 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                 names = "; ".join(
                     f"{p['label']} ({p['reason']})" for p in accounted["parked"]
                     if p["required"] or p["reason_code"] in ledger.UNACCOUNTED)
+                # guided mode (Bit 13): the exact boxes, one at a time, in
+                # plain words for the candidate in their own browser
+                trace["guided_queue"] = guided.queue(accounted["parked"])
                 raise ValueError(
                     "FORM_INCOMPLETE: Visaly could not account for every box on this "
                     f"step, so nothing was sent: {names}"[:400])

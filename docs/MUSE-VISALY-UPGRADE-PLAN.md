@@ -523,7 +523,7 @@ snapshot first (red), then a general behaviour fix (never host-specific
 hacks), then the fixture joins the gate (green). Re-run the affected
 live form type to confirm. No speculative hardening without evidence.
 
-## Bit 13 — Unreadable remainder: guided mode + wrong-account
+## Bit 13 — Unreadable remainder: guided mode + wrong-account — DONE
 
 For what still cannot be read or operated (closed shadow, cross-origin,
 canvas, drawn controls vision cannot settle): a guided mode that walks
@@ -532,6 +532,27 @@ question, their answer typed by them or dictated to the bank — without
 losing the rest of the fill. Wrong-account detection hardened: recognise
 "signed in as someone else" reliably, park truthfully, resume on the
 right account; never sign anyone out or type credentials.
+
+**Built (2026-12-16).** `src/ja/guided.py`: assistable queue (unreadable
+remainder only, required first; signature/payment/bank/password/robot
+never guided), plain instructions with position words, structure
+fingerprint (shape only, hashed), verify-from-fresh-ledger with
+wrong-box mismatch re-parking. Ledger parked items carry
+identity/rect/kit/assistable; an `assisted` outcome dispositions
+filled-and-marked-assisted. Collector: nearby parent-page label for
+closed components/frames, payment-like frames parked sensitive with no
+assist. Card: "Show me the box Visaly cannot read", outline highlight
+(reduced-motion respected), I've-filled-it/Skip/Stop, five-minute
+timeout leaves the box parked; verified boxes leave Bit 9 fingerprints.
+Walker parks with the guided queue in its trace. Wrong-account:
+page-shown identity hints compared locally against the candidate's
+profile name/email, observed identity never stored/echoed/sent; strong
+mismatch parks asking with confirm (shared/family account remembered
+per host as a never-shared structure trait), weak signals (initials,
+common first name, own name at another domain) never block, no hint or
+SSO chooser means no claim; helper and walker both check. Zoo fixture
+`kit-guided` (closed component + sandboxed other-origin frame) joins
+the gate. Bits 11/12 remain pending live evidence, not faked.
 
 ## Bit 14 — Non-web forms
 

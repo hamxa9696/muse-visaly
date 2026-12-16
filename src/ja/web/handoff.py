@@ -161,6 +161,16 @@ def script():
             .replace("__LEDGER__", forms.LEDGER_JS))
 
 
+def _account_confirmed(folder, url):
+    try:
+        from .. import structure
+
+        host = urlsplit(str(url or "")).hostname or ""
+        return bool(host and structure.has_trait(folder, host, "account_confirmed"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def payload(app_id):
     """What fill.js needs: the answers by field label, the form's address and the files."""
     if not APP_ID.fullmatch(app_id):
@@ -225,6 +235,12 @@ def payload(app_id):
                      "progress": session.get("step") or ""} if session else None),
         "signin_wait": (fillsession.heartbeat(folder, app_id) or {}).get("expires_in")
                        if session else None,
+        # wrong-account check (Bit 13): the candidate's own name/email, so
+        # the helper can compare locally against what the page shows; the
+        # observed identity never leaves the page. A host the candidate
+        # confirmed (shared/family account) is not asked about again.
+        "identity": forms.expected_identity(folder, app_id),
+        "account_confirmed": _account_confirmed(folder, url),
         **cv_entries(folder / "applications" / app_id / "doc-model.json"),
         **learned_parts(url),
     }
@@ -1084,8 +1100,32 @@ def done(app_id, result, given):
         else:
             fillsession.record_result(folder, app_id, result)
     _remember_consent(result)
+    _remember_guided(result)
     _episode_end(app_id, result)
     return True
+
+
+def _remember_guided(result):
+    """Bit 13 learning: a guided box the candidate filled and Visaly
+    verified leaves a structure fingerprint (shape only, no label/value);
+    an account the candidate confirmed on a host is remembered there and
+    never asked about again. Neither is ever shared."""
+    if not isinstance(result, dict):
+        return
+    try:
+        from .. import structure
+
+        folder = state.folder()
+        host = str(result.get("host") or "")
+        for item in result.get("guided") or []:
+            if isinstance(item, dict) and item.get("ok") and item.get("fingerprint"):
+                structure.note_kit(folder, str(item["fingerprint"])[:32],
+                                   host=host, ok=True)
+        if result.get("account_confirmed") and host:
+            structure.note_trait(folder, host, "account_confirmed", ok=True)
+            structure.note_trait(folder, host, "account_confirmed", ok=True)
+    except Exception:  # noqa: BLE001, S110 - memory never stops a fill
+        pass
 
 
 def _remember_consent(result):

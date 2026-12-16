@@ -93,7 +93,8 @@ def reconcile(inventories, outcomes=None):
                     "required": False, "question": True, "sources": [],
                     "members": 0, "honeypot": False, "uninspectable": "",
                     "signature": False, "disabled": False, "readonly": False,
-                    "value_present": False, "filled": False, "parked_reason": "",
+                    "value_present": False, "filled": False, "assisted": False,
+            "parked_reason": "",
                     "not_question_reason": "", "note": "", "expected": [],
                     "rect": None, "kit_hint": "",
                 }
@@ -136,7 +137,13 @@ def reconcile(inventories, outcomes=None):
     for identity in order:
         held = merged[identity]
         outcome = outcomes.get(held["label"]) or outcomes.get(_key(held["label"]))
-        if outcome == "verified":
+        if outcome == "assisted":
+            # the candidate filled this unreadable box themselves in guided
+            # mode (Bit 13) and a fresh ledger verified it: filled, and
+            # marked assisted so no surface claims Visaly read it
+            held["filled"] = True
+            held["assisted"] = True
+        elif outcome == "verified":
             # the worker operated a drawn control and read the page state
             # change back (Bit 8 vision rescue): that is proof, not a label
             held["filled"] = True
@@ -157,9 +164,17 @@ def reconcile(inventories, outcomes=None):
         counts[entry["disposition"]] += 1
     # actionable parked items: an optional known question with no answer is
     # dispositioned in the ledger but is not work for the candidate
+    from . import guided as _guided  # local: guided reads ledger shapes
+
     parked = [{"label": e["label"] or "a field without a name", "reason": e["reason"],
                "reason_code": e["reason_code"], "required": e["required"],
-               "sources": e["sources"]}
+               "sources": e["sources"], "identity": e["identity"],
+               "type": e["type"], "role": e["role"], "rect": e["rect"],
+               "kit_hint": e["kit_hint"],
+               "assistable": _guided.assistable(
+                   {"label": e["label"], "reason_code": e["reason_code"],
+                    "kit_hint": e["kit_hint"], "type": e["type"],
+                    "role": e["role"]})}
               for e in entries if e["disposition"] in ("parked", "uninspectable")
               and not (e["reason_code"] == "no_answer" and not e["required"])]
     disagreements = [e for e in entries if e["reason_code"] == "disagreement"]
@@ -173,6 +188,7 @@ def reconcile(inventories, outcomes=None):
         "disagreements": len(disagreements),
         "required_unaccounted": [p["label"] for p in required_unaccounted][:20],
         "parked": parked[:20],
+        "assisted": sum(1 for e in entries if e.get("assisted")),
         "complete": all(e["disposition"] in DISPOSITIONS for e in entries),
         "filled_ok": filled_ok,
         "submit_ok": submit_ok,
