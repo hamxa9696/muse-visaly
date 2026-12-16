@@ -121,7 +121,7 @@ class RecordTests(unittest.TestCase):
 
     def test_the_migration_adds_the_record(self):
         with transaction(self.folder) as connection:
-            self.assertEqual(12, connection.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(13, connection.execute("PRAGMA user_version").fetchone()[0])
             names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
         self.assertTrue({"form_runs", "field_events"} <= names)
 

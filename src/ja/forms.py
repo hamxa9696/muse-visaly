@@ -25,13 +25,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import desktop, fillsession, gettoform, ledger, naming, stage
+from . import desktop, fillsession, gettoform, ledger, naming, stage, steps
 from .discovery import safe_url
 from .inputs import digest
 from .market import skill_root
 from .portal import ACCOUNT_GATE, ANTI_BOT, CHECKED, RECEIPT, input_key
 
-MAX_STEPS = 12
+MAX_STEPS = 20  # long portals run 8+ steps; loops are caught by the graph
 FILLABLE = {
     "text",
     "email",
@@ -1482,6 +1482,129 @@ def validation_message(page):
             continue
     return "; ".join(dict.fromkeys(texts))[:200]
 
+VALIDATION_ERRORS = r"""() => {
+  const squash = s => (s || '').replace(/\s+/g, ' ').trim();
+  const shown = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const labelOf = el => squash([...(el.labels || [])].map(l => l.textContent).join(' ')
+    || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || '');
+  const out = [], seen = new Set();
+  const add = (label, message) => { message = squash(message).slice(0, 300);
+    const mark = label + '|' + message;
+    if (message && !seen.has(mark) && out.length < 12) { seen.add(mark);
+      out.push({label: squash(label).slice(0, 200), message}); } };
+  // a box the page itself marks wrong, with the message it ties to it
+  for (const el of document.querySelectorAll('[aria-invalid="true"]')) {
+    if (!shown(el)) continue;
+    const ids = (el.getAttribute('aria-errormessage') || el.getAttribute('aria-describedby') || '')
+      .split(/\s+/).filter(Boolean);
+    const said = ids.map(id => { const n = document.getElementById(id);
+      return n ? n.innerText || n.textContent : ''; }).join(' ');
+    add(labelOf(el), said || 'the form says this answer is not right');
+  }
+  // error words beside a box, and a summary that links to its fields
+  for (const node of document.querySelectorAll(
+      '[role="alert"], .error, .errors, .field-error, [data-automation-id="errorMessage"]')) {
+    if (!shown(node) || node.querySelector('input, textarea, select')) continue;
+    const link = node.querySelector('a[href^="#"]');
+    const target = link && document.getElementById(link.getAttribute('href').slice(1));
+    add(target ? labelOf(target) : '', node.innerText || node.textContent);
+  }
+  return out;
+}"""
+
+SUMMARY_PAIRS = r"""() => {
+  const squash = s => (s || '').replace(/\s+/g, ' ').trim();
+  const out = {};
+  for (const dt of document.querySelectorAll('dt')) {
+    const dd = dt.nextElementSibling;
+    if (dd && dd.tagName === 'DD') out[squash(dt.innerText).slice(0, 200)] =
+      squash(dd.innerText).slice(0, 500);
+  }
+  for (const row of document.querySelectorAll('tr')) {
+    const cells = [...row.querySelectorAll('th, td')];
+    if (cells.length >= 2 && squash(cells[0].innerText))
+      out[squash(cells[0].innerText).slice(0, 200)] = squash(cells[1].innerText).slice(0, 500);
+  }
+  return out;
+}"""
+
+
+def validation_errors(page):
+    """The page's errors tied to their fields (Bit 7): [{label, message}]."""
+    try:
+        return page.evaluate(VALIDATION_ERRORS) or []
+    except Exception:  # noqa: BLE001 - mid-navigation: no reading is honest
+        return []
+
+
+def summary_pairs(page):
+    """A review step's shown answers, {label: shown}, for the sweep."""
+    try:
+        return page.evaluate(SUMMARY_PAIRS) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+BACK_LABELS = ["Back", "Previous", "Previous step", "Go back", "Zurück", "Terug",
+               "Retour", "Volver", "Indietro"]
+ADD_LABELS = ["Add another", "Add another employer", "Add another job",
+              "Add employment", "Add experience", "Add another education",
+              "Add education", "Add another school", "Add school"]
+ENTRY_LABELS = (  # repeat-block fields, by the entry value they take
+    (re.compile(r"^(job )?title$|^position( title)?$", re.I), "history", "title"),
+    (re.compile(r"^company( name)?$|^employer( name)?$|^organi[sz]ation$", re.I),
+     "history", "company"),
+    (re.compile(r"^school( or university)?$|^university$|^institution$|^school name$", re.I),
+     "education", "school"),
+    (re.compile(r"^degree$", re.I), "education", "degree"),
+)
+
+
+def add_repeat_blocks(page, fields, package):
+    """Add-another (Bit 7): open one block per profile entry the page has not
+    room for yet. Never removes a block, never adds beyond the entries, and
+    duplicate entries are refused by steps.repeat_plan. Returns how many
+    blocks were added (the caller re-inspects)."""
+    added = 0
+    for kind in ("history", "education"):
+        entries = package.get(kind) or []
+        if not entries:
+            continue
+        anchor = "title" if kind == "history" else "school"
+        blocks = sum(1 for f in fields
+                     if any(rx.search(f.get("label") or "") and k == kind and a == anchor
+                            for rx, k, a in ENTRY_LABELS))
+        plan = steps.repeat_plan(blocks, entries)
+        for _ in range(min(plan["add"], 8)):
+            _label, control = button(page, ADD_LABELS, same_ok=True)
+            if not control:
+                return added
+            try:
+                control.click(timeout=5000)
+            except Exception:  # noqa: BLE001 - the blocks already there still fill
+                return added
+            added += 1
+            settle(page)
+    return added
+
+
+def entry_overrides(items, package):
+    """Duplicate repeat-block labels take each entry's own value, in order:
+    the second Employer box is the second job, not the first again."""
+    counts = {}
+    for item in items:
+        for pattern, kind, attr in ENTRY_LABELS:
+            if not pattern.search(item.get("label") or ""):
+                continue
+            entries = steps.repeat_plan(0, package.get(kind) or [])["entries"]
+            at = counts.get((kind, attr), 0)
+            counts[(kind, attr)] = at + 1
+            if at < len(entries) and entries[at].get(attr):
+                item.update(status="answer", value=str(entries[at][attr]))
+            break
+    return items
+
 
 # ---------------------------------------------------------------- the walk
 
@@ -1618,17 +1741,64 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
     found["form_url"] = page.url  # where the form itself is, for opening it directly later
 
     reviewed = []
+    graph = steps.new_graph()
+    trace["graph"] = graph
+    filled_answers = {}  # label -> value Visaly put in, for the review sweep
+    backtracks = 0
     for _step in range(MAX_STEPS):
+        step_from = time.monotonic()
         blockers(page, fields)
         if receipt(page):
             raise ValueError("RECONCILE: a confirmation is visible before submitting.")
         page_text = page.locator("body").inner_text()[:20_000]
-        stage.say("Working out the answers")
-        items, missing = plan_step(fields, answers, documents, page_text)
+        progress = steps.parse_progress(page_text)
+        review_step = steps.is_review(page_text, fields)
+        if steps.draft_saved(page_text):
+            graph["draft_saved"] = True
+        # Conditional rounds (Bit 7): fill what is here, look again — an answer
+        # can reveal questions, require new ones, or feed a dependent list
+        # (country -> state). Repeat until the step stops changing, bounded.
+        items, missing, unfilled = [], [], []
+        filled_ok = set()  # (label, type, occurrence) already held on the page
+        for _round in range(4):
+            if add_repeat_blocks(page, fields, package):
+                settle(page)
+                fields = inspect(page)
+                page_text = page.locator("body").inner_text()[:20_000]
+            stage.say("Working out the answers")
+            items, missing = plan_step(fields, answers, documents, page_text)
+            items = entry_overrides(items, package)
+            missing = [label for label in missing
+                       if not any(i.get("label") == label
+                                  and i.get("status") in ("answer", "upload")
+                                  for i in items)]
+            stage.say("Filling in the form and attaching your CV")
+            # later rounds fill only what is new or still empty: re-filling a
+            # list that already holds its answer can toggle it shut
+            seen_count, todo = {}, []
+            for item in items:
+                mark = (item.get("label"), item.get("type"))
+                seen_count[mark] = seen_count.get(mark, 0) + 1
+                item["_mark"] = (*mark, seen_count[mark])
+                if item["_mark"] not in filled_ok or not item.get("value"):
+                    todo.append(item)
+            unfilled = fill(page, todo)
+            for item in todo:
+                if item.get("status") in ("answer", "upload") \
+                        and item.get("label") not in unfilled:
+                    filled_ok.add(item["_mark"])
+                    if item.get("status") == "answer":
+                        filled_answers[item["label"]] = item.get("value") or ""
+            settle(page)
+            again = inspect(page)
+            changed = steps.diff_fields(fields, again)
+            fields = again
+            if not (changed["revealed"] or changed["newly_required"]
+                    or changed["options_arrived"]):
+                break
+            trace.setdefault("conditional", []).append(changed)
         if missing:
             raise ValueError("FORM_INCOMPLETE: " + "; ".join(missing)[:200])
-        stage.say("Filling in the form and attaching your CV")
-        unfilled = fill(page, items)
         required_unfilled = [label for label in unfilled
                              if any(i.get("label") == label and i.get("required") for i in items)]
         if required_unfilled:
@@ -1644,10 +1814,40 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                 raise ValueError(
                     "FORM_INCOMPLETE: Visaly could not account for every box on this "
                     f"step, so nothing was sent: {names}"[:400])
+        # Review sweep (Bit 7): the summary must agree with what was filled,
+        # before any button that could send is pressed.
+        if review_step:
+            check = steps.review_check(summary_pairs(page), filled_answers)
+            graph["review"] = check
+            if check["mismatched"]:
+                raise ValueError(
+                    "FORM_REVIEW: the review page disagrees with what Visaly filled ("
+                    + ", ".join(check["mismatched"][:5])
+                    + "), so nothing was sent. Check it yourself.")
+        dispositions = {}
+        for item in items:
+            if item.get("status") in ("answer", "upload", "prefilled"):
+                dispositions[item["label"]] = "filled"
+            elif item.get("required"):
+                dispositions[item["label"]] = "parked-required"
+            else:
+                dispositions[item["label"]] = "parked"
+        branches = {i["label"]: i.get("value") for i in items
+                    if i.get("type") in ("radio", "select", "listbox", "checkbox")
+                    and i.get("status") == "answer"}
+        steps.record_step(
+            graph, url=page.url, title=page.title()[:120], progress=progress,
+            fields=fields, dispositions=dispositions, branches=branches,
+            timing_ms=int((time.monotonic() - step_from) * 1000), review=review_step)
+        visits = next((st["visits"] for st in graph["steps"]
+                       if st["id"] == graph["current"]), 1)
+        if visits > 4:  # the same step again and again: a loop, not progress
+            raise ValueError("FORM_VALIDATION: this step keeps coming back, "
+                             "so nothing was sent.")
         reviewed.append(
             {
                 "url": page.url,
-                "fields": [{k: v for k, v in item.items() if k not in ("id",)} for item in items],
+                "fields": [{k: v for k, v in item.items() if k not in ("id", "_mark")} for item in items],
                 "ledger": accounted["summary"] if accounted else {},
             }
         )
@@ -1662,6 +1862,13 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                     next_label, next_control = pick[:2]
                 elif pick:
                     submit_label, submit_control = pick[:2]
+        if next_control and review_step and not submit_control:
+            # A final step whose only way on says "Continue": pressing it may
+            # send the application. That press is the candidate's.
+            raise ValueError(
+                "FORM_REVIEW: this looks like the review step and its only button "
+                f"says {next_label!r}, which may send the application, so Visaly "
+                "filled everything and did not press it. Check it and press it yourself.")
         if next_control:
             before = fingerprint(page, fields)
             trace["next"].append(next_label)
@@ -1669,15 +1876,54 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
             settle(page)
             fields = inspect(page)
             if fingerprint(page, fields) == before:
-                message = validation_message(page)
-                raise ValueError(
-                    "FORM_VALIDATION: " + (message or "the step did not advance after Next.")
-                )
+                # Validation routing (Bit 7): tie errors to fields, put right
+                # what is only shape, go back for an earlier step's error,
+                # else park with the page's own words.
+                errors = validation_errors(page)
+                known = [label for st in graph["steps"] for label in st["fields"]]
+                routed = steps.route_validation(errors, fields, known)
+                fixed = False
+                for error in routed:
+                    if error["where"] != "this-step" or not error["fixable"]:
+                        continue
+                    item = next((i for i in items
+                                 if i.get("label") == error["label"]
+                                 and i.get("status") == "answer"), None)
+                    better = item and steps.fix_value(
+                        error["label"], item.get("value"), error["message"])
+                    if better and better != item.get("value"):
+                        item["value"] = better
+                        filled_answers[error["label"]] = better
+                        fixed = not fill(page, [item])
+                if fixed:
+                    next_control.click(timeout=10_000)
+                    settle(page)
+                    fields = inspect(page)
+                if fingerprint(page, fields) == before:
+                    earlier = [e for e in routed if e["where"] == "earlier-step"]
+                    _back_label, back_control = button(page, BACK_LABELS, same_ok=True)
+                    if earlier and back_control and backtracks < 2:
+                        backtracks += 1
+                        trace.setdefault("back", []).append(earlier[0]["label"])
+                        back_control.click(timeout=10_000)
+                        settle(page)
+                        fields = inspect(page)
+                        continue
+                    message = "; ".join(
+                        f"{e['label']}: {e['message']}" if e["label"] else e["message"]
+                        for e in routed) or validation_message(page)
+                    raise ValueError(
+                        "FORM_VALIDATION: " + (message or "the step did not advance after Next.")
+                    )
             if next_label == trace["guided"].get("next") and "next" not in trace["proved"]:
                 trace["proved"].append("next")
                 recipe = {**recipe, "next": [next_label, *recipe["next"]]}  # later steps: by code
             continue
         if not submit_control:
+            if graph.get("draft_saved"):
+                raise ValueError(
+                    "FORM_DRAFT: the site saved a draft and this step has no way on "
+                    "Visaly can press. Your answers are kept; open it again to carry on.")
             raise ValueError("FORM_AMBIGUOUS: no Next or Submit control on this step.")
         for _ in range(80):  # an upload still being read keeps Submit greyed out for a while
             if submit_control.is_enabled():
@@ -1802,6 +2048,12 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
         attempted["value"] = True
 
     observation, trace, outcome = None, {}, "parked"
+    # Step graph (Bit 7) kept with the fill session, so a walk that parks
+    # mid-form (login expired between steps, validation, review) resumes
+    # knowing where it got to. Degrades to nothing without a candidate db.
+    folder_path = Path(folder) if folder else None
+    if folder_path is not None:
+        fillsession.start(folder_path, package.get("application_id"), url, portal=portal)
     try:
         with sync_playwright() as driver:
             session = profile_dir(folder, portal, host) if folder else None
@@ -1840,6 +2092,17 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
                     browser.close()
     except ValueError as error:
         learn(folder, host, portal, trace, str(error).split(":", 1)[0])
+        if folder_path is not None and trace.get("graph"):
+            fillsession.record_steps(folder_path, package.get("application_id"),
+                                     trace["graph"])
+            if str(error).startswith("NEEDS_ACCOUNT"):
+                kind = fillsession.classify(hint=str(error).split("[", 1)[-1].split("]")[0]) \
+                    or "session_expired"
+                fillsession.wait_for_candidate(
+                    folder_path, package.get("application_id"), kind, url=url)
+            elif not attempted["value"]:
+                fillsession.transition(folder_path, package.get("application_id"),
+                                       "parked", reason=str(error)[:300])
         if not attempted["value"] or str(error).startswith("CAPTCHA_REFUSED"):
             raise  # nothing was sent: this is a stop, not an unconfirmed send
     except Error as error:
@@ -1850,6 +2113,11 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
             ) from error
     else:
         learn(folder, host, portal, trace, outcome)
+        if folder_path is not None and trace.get("graph"):
+            fillsession.record_steps(folder_path, package.get("application_id"),
+                                     trace["graph"])
+            if observation:
+                fillsession.transition(folder_path, package.get("application_id"), "done")
     return finish(observation)
 
 

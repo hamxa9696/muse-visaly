@@ -211,6 +211,152 @@ async (data) => {
   var inspectAll = __INSPECT__;
   var ledgerCheck = __LEDGER__;
   var lastLedger = null;
+
+  // Multi-step & conditional forms (Bit 7): the step graph as the helper
+  // sees it — progress the page claims, steps in order, branch answers, a
+  // review sweep. Labels and dispositions only, never answers; the server
+  // merges it into the fill session (steps.py is the same reading).
+  var stepGraph = {steps: [], transitions: [], current: null, stale: [],
+                   review: null, draft_saved: false};
+  var progressOf = function () {
+    var text = (document.body.innerText || '').slice(0, 4000);
+    var hit = text.match(/\bstep\s+(\d{1,2})\s+(?:of|\/)\s+(\d{1,2})\b/i) ||
+      text.match(/\bpage\s+(\d{1,2})\s+(?:of|\/)\s+(\d{1,2})\b/i) ||
+      text.match(/\bschritt\s+(\d{1,2})\s+von\s+(\d{1,2})\b/i) ||
+      text.match(/\b[ée]tape\s+(\d{1,2})\s+sur\s+(\d{1,2})\b/i) ||
+      text.match(/\bstap\s+(\d{1,2})\s+van\s+(\d{1,2})\b/i);
+    if (hit && +hit[1] >= 1 && +hit[1] <= +hit[2] && +hit[2] <= 30) {
+      return {current: +hit[1], total: +hit[2],
+              percent: Math.round(100 * hit[1] / hit[2])};
+    }
+    var bar = document.querySelector('[role=progressbar][aria-valuenow]');
+    if (bar) {
+      var now = +bar.getAttribute('aria-valuenow'),
+        most = +(bar.getAttribute('aria-valuemax') || 100);
+      if (most > 0 && now >= 0 && now <= most) {
+        return {percent: Math.round(100 * now / most)};
+      }
+    }
+    var pct = text.match(/\b(\d{1,3})\s*%\s*(complete|completed|done)\b/i);
+    return pct ? {percent: +pct[1]} : {};
+  };
+  var stepTitle = function () {
+    var head = document.querySelector('h1, h2');
+    return head ? String(head.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  };
+  var isReviewStep = function (list) {
+    var text = (document.body.innerText || '').slice(0, 4000);
+    return /\b(review|check|confirm)\b.{0,40}\b(application|answers|details|information|submission)\b|\bapplication summary\b|\bplease review\b/i
+      .test(text) && (list || []).length <= 3;
+  };
+  var recordStep = function (list, out, timingMs) {
+    var labels = list.map(function (f) { return String(f.label || '').slice(0, 200); })
+      .filter(Boolean);
+    var identity = location.pathname + '|' + labels.map(key).sort().join('|');
+    var dispositions = {}, branches = {};
+    list.forEach(function (f) {
+      var name = String(f.label || '').slice(0, 200);
+      if (!name) { return; }
+      dispositions[name] = out.left.indexOf(name) >= 0 || empty(f)
+        ? (f.required ? 'parked-required' : 'parked') : 'filled';
+      var want = answers[key(f.label)];
+      if (want && ['radio', 'select', 'listbox', 'checkbox'].indexOf(f.type) >= 0 &&
+          String(want).split(/\s+/).length <= 4) {
+        branches[name] = String(want).slice(0, 40);
+      }
+    });
+    var known = stepGraph.steps.filter(function (st) { return st.id === identity; })[0];
+    var entry = {id: identity, url: location.href, title: stepTitle(),
+      progress: progressOf(), fields: labels.slice(0, 60),
+      dispositions: dispositions, branches: branches,
+      review: isReviewStep(list), timing_ms: timingMs || null, visits: 1};
+    if (/draft (saved|autosaved)|saved as (a )?draft|progress saved/i
+        .test((document.body.innerText || '').slice(0, 4000))) {
+      stepGraph.draft_saved = true;
+    }
+    if (!known) {
+      if (stepGraph.steps.length < 40) { stepGraph.steps.push(entry); }
+      known = entry;
+    } else {
+      var changed = Object.keys(branches).some(function (k) {
+        return known.branches[k] && known.branches[k] !== branches[k];
+      });
+      if (changed) {  // an earlier branch answer changed: later steps are stale
+        var at = stepGraph.steps.indexOf(known);
+        stepGraph.steps.slice(at + 1).forEach(function (st) {
+          if (stepGraph.stale.indexOf(st.id) < 0) { stepGraph.stale.push(st.id); }
+        });
+      }
+      entry.visits = (known.visits || 1) + 1;
+      Object.assign(known, entry);
+      var staleAt = stepGraph.stale.indexOf(identity);
+      if (staleAt >= 0) { stepGraph.stale.splice(staleAt, 1); }
+    }
+    if (stepGraph.current && stepGraph.current !== identity) {
+      stepGraph.transitions.push([stepGraph.current, identity]);
+    }
+    stepGraph.current = identity;
+    return known;
+  };
+  var progressLine = function () {
+    if (stepGraph.steps.length < 2 && !progressOf().total) { return ''; }
+    var current = stepGraph.steps.filter(function (st) {
+      return st.id === stepGraph.current;
+    })[0];
+    var progress = (current && current.progress) || progressOf();
+    var at = current ? stepGraph.steps.indexOf(current) + 1 : progress.current;
+    var total = Math.max(progress.total || 0, stepGraph.steps.length);
+    if (!at || total < 2) { return ''; }
+    var line = 'Step ' + at + ' of ' + total;
+    if (current && current.title) { line += ' — ' + current.title; }
+    if (stepGraph.stale.length) {
+      line += '; an earlier answer changed, so later steps need another check';
+    }
+    if (stepGraph.draft_saved) { line += '; the site saved a draft'; }
+    return line;
+  };
+  var nextWords = function () {
+    var progress = progressOf();
+    if (progress.total && progress.current && progress.current < progress.total) {
+      return 'Check this step, then press Next yourself — Visaly fills the next step by itself.';
+    }
+    return 'Check everything, then press Submit yourself.';
+  };
+  // The review sweep: what the summary shows against what Visaly filled.
+  var reviewSweep = function () {
+    var shown = {};
+    document.querySelectorAll('dt').forEach(function (dt) {
+      var dd = dt.nextElementSibling;
+      if (dd && dd.tagName === 'DD') {
+        shown[key(dt.innerText)] = String(dd.innerText || '').replace(/\s+/g, ' ').trim();
+      }
+    });
+    document.querySelectorAll('tr').forEach(function (row) {
+      var cells = row.querySelectorAll('th, td');
+      if (cells.length >= 2 && key(cells[0].innerText)) {
+        shown[key(cells[0].innerText)] =
+          String(cells[1].innerText || '').replace(/\s+/g, ' ').trim();
+      }
+    });
+    var fold = function (v) {
+      return String(v || '').toLowerCase().replace(/[^0-9a-z]+/g, '');
+    };
+    var matched = [], mismatched = [], notShown = [];
+    Object.keys(answers).forEach(function (label) {
+      var want = answers[label];
+      if (!String(want || '').trim()) { return; }
+      var got = shown[key(label)];
+      if (got === undefined) { notShown.push(label); return; }
+      var digits = function (v) { return String(v).replace(/\D/g, ''); };
+      var same = fold(got) === fold(want) ||
+        (digits(got).length >= 7 && digits(want).length >= 7 &&
+         digits(got).slice(-9) === digits(want).slice(-9));
+      (same ? matched : mismatched).push(label);
+    });
+    stepGraph.review = {matched: matched, mismatched: mismatched,
+                        not_shown: notShown, clean: !mismatched.length};
+    return stepGraph.review;
+  };
   // a box the reader marked, also inside a web component's shadow root
   var deepOne = function (selector, root) {
     root = root || document;
@@ -872,6 +1018,15 @@ async (data) => {
     if (file || personal >= 2 || (visibleTyped.length >= 3 && !has('search')) ||
         (!has('search') && personal >= 1 && visibleTyped.length + questions >= 3) ||
         (!has('search') && questions >= 5)) { return 'form'; }
+    // A sparse step of a multi-step form (Bit 7): one name box and one choice
+    // is still the form when the page says "Step 1 of 3" and offers Next.
+    var progress = progressOf();
+    if (progress.total && progress.current &&
+        (personal >= 1 || questions >= 1) && !has('search') &&
+        deepAll('button, [role=button], input[type=submit]').some(function (el) {
+          return /^(next|continue|save and continue|weiter|volgende|suivant)$/i
+            .test(words(el));
+        })) { return 'form'; }
     if (has('email') && visibleTyped.length <= 2 && !has('search')) {
       // an email box with a "continue" or "sign up" button is a step towards an account; one
       // with "subscribe" (job alerts, a newsletter) is not the application at all
@@ -2004,6 +2159,12 @@ async (data) => {
       if (c.honeypot) { bits.push(c.honeypot + ' trap box(es) ignored'); }
       if (bits.length) { lines.push('Checked every box on the form: ' + bits.join(', ') + '.'); }
     }
+    var progress = progressLine();
+    if (progress) { lines.push(progress + '.'); }
+    if (stepGraph.review && stepGraph.review.mismatched.length) {
+      lines.push('The review page disagrees with what Visaly filled: ' +
+        stepGraph.review.mismatched.slice(0, 5).join(', ') + '. Check those before you submit.');
+    }
     if (waiting) { lines.push('Visaly fills them in by itself when the AI is free: keep this window open, or fill them yourself now.'); }
     note(lines, waiting ? 'wait' : names.length ? 'warn' : 'ok', {
       stats: stats,
@@ -2011,7 +2172,7 @@ async (data) => {
       left: names.slice(0, 5).map(function (n) { return {name: n, why: reasons && reasons[n]}; }),
       extra: Math.max(0, names.length - 5),
       ai: aiNow(),
-      next: 'Check everything, then press Submit yourself.'
+      next: nextWords()
     });
   };
   var filledEls = [];  // [element, value] to check once the page has had its say
@@ -2492,7 +2653,8 @@ async (data) => {
       done.seen.forEach(function (s) {
         s.left = leftNow.indexOf(String(s.label).replace(/^\*|\*\s*$/g, '').trim().slice(0, 70)) >= 0;
       });
-      ask('/seen', {app: data.app, url: location.href, fields: episode(done.seen, list, done)});
+      ask('/seen', {app: data.app, url: location.href, steps: stepGraph,
+        fields: episode(done.seen, list, done)});
     }
     done.gone = gone;
     return done;
@@ -3249,6 +3411,28 @@ async (data) => {
   marks(fields);
   var fillFrom = Date.now();
   var result = await step(fields, true);
+  // Conditional rounds (Bit 7): an answer can reveal questions on this same
+  // step (sponsorship -> details). Look again and fill what appeared, until
+  // the step stops changing, before the card says how it ended.
+  for (var round = 0; round < 3; round += 1) {
+    var nowFields = marks(inspect());
+    var freshFields = nowFields.filter(function (f) {
+      return key(f.label || f.type) && !handled[mark(f)] && f.type !== 'password';
+    });
+    if (!freshFields.length) { break; }
+    var moreResult = await step(freshFields, false);
+    result.filled += moreResult.filled;
+    result.attached = result.attached.concat(moreResult.attached || []);
+    result.left = result.left.filter(function (n) {
+      return moreResult.left.indexOf(n) < 0;
+    }).concat(moreResult.left);
+    Object.assign(result.reasons || {}, moreResult.reasons || {});
+    result.seen = (result.seen || []).concat(moreResult.seen || []);
+    result.ledger = moreResult.ledger || result.ledger;
+    result.inventories = moreResult.inventories || result.inventories;
+    fields = nowFields;
+  }
+  recordStep(fields, result, Date.now() - fillFrom);
   var timing = {find_ms: fillFrom - started, fill_ms: Date.now() - fillFrom,
     total_ms: Date.now() - started,
     slow: fillFrom - started > 8000 || Date.now() - fillFrom > 20000};
@@ -3290,9 +3474,124 @@ async (data) => {
           }
         }
       }
+      // Add-another (Bit 7): one block per history/education entry the page
+      // has not room for. Never removes a block; duplicates are the
+      // profile's own and are not added twice.
+      var addBlocks = async function () {
+        var kinds = [['history', /^(job )?title$|^position( title)?$/,
+                      /add another|add employment|add experience/i],
+                     ['education', /^school( or university)?$|^university$/,
+                      /add another|add education|add school/i]];
+        for (var k = 0; k < kinds.length; k += 1) {
+          var entries = data[kinds[k][0]] || [];
+          var blocks = now.filter(function (f) {
+            return kinds[k][1].test(key(f.label));
+          }).length;
+          var want = entries.length - blocks;
+          if (want <= 0 || later.addedFor === kinds[k][0] + ':' + entries.length) {
+            continue;
+          }
+          var button = deepAll('button, [role=button], a').filter(function (el) {
+            return shown(el) && kinds[k][2].test(words(el)) &&
+              !/remove|delete/i.test(words(el));
+          })[0];
+          if (!button) { continue; }
+          later.addedFor = kinds[k][0] + ':' + entries.length;
+          for (var i = 0; i < Math.min(want, 8); i += 1) {
+            button.click();
+            await quiet(40, 60, 400);
+          }
+          return true;
+        }
+        return false;
+      };
+      if (await addBlocks()) { return; }  // the new blocks wake the next round
+      // A branch answer the candidate changed on an earlier step: later
+      // steps were filled under the old branch, so they are filled again.
+      var branchNow = {};
+      now.forEach(function (f) {
+        if (['radio', 'select'].indexOf(f.type) < 0) { return; }
+        var el = byId(f.id);
+        var shownValue = f.type === 'radio'
+          ? (f.options || []).filter(function (o, i) { return isOn(byId(f.id + ':' + i)); })[0]
+          : (el && el.selectedOptions && el.selectedOptions[0] &&
+             el.selectedOptions[0].text);
+        if (shownValue) { branchNow[f.label] = String(shownValue).trim(); }
+      });
+      var knownStep = stepGraph.steps.filter(function (st) {
+        return st.id === stepGraph.current;
+      })[0];
+      if (knownStep && Object.keys(branchNow).some(function (label) {
+            return knownStep.branches[label] &&
+              key(knownStep.branches[label]) !== key(branchNow[label]);
+          })) {
+        var here = {};
+        now.forEach(function (f) { here[mark(f)] = true; });
+        Object.keys(handled).forEach(function (m) {
+          if (!here[m]) { delete handled[m]; }
+        });
+        recordStep(now, {left: []});
+        note(['An earlier answer changed.',
+          'Later steps were filled for the old answer, so Visaly will check ' +
+          'them again as you go through.'], 'warn', {next: nextWords()});
+      }
+      // Validation the page only shows after Next (Bit 7): routed to its
+      // fields on the card, and put right where it is only shape/AI-fixable.
+      var refusedNow = now.filter(function (f) {
+        var el = byId(f.id);
+        return el && el.isConnected && !empty(f) && errorOf(el, f.label);
+      });
+      var errorMark = refusedNow.map(function (f) {
+        return f.label + ':' + errorOf(byId(f.id), f.label);
+      }).join('|');
+      if (refusedNow.length && errorMark !== later.errorMark) {
+        later.errorMark = errorMark;
+        var outNow = {filled: 0, left: [], reasons: {}};
+        await mendRefused(now, outNow);
+        refusedNow.forEach(function (f) {
+          var el = byId(f.id), error = el && errorOf(el, f.label);
+          if (error && outNow.left.indexOf(leftName(f)) < 0) {
+            outNow.left.push(leftName(f));
+            outNow.reasons[leftName(f)] = 'the form shows an error here: ' +
+              error.slice(0, 140);
+          }
+        });
+        if (outNow.left.length) {
+          report(0, [], outNow.left, outNow.reasons, {more: true});
+        }
+        return;
+      }
+      // The review step (Bit 7): sweep the summary against what was filled,
+      // once per review page, and say plainly if they disagree.
+      if (isReviewStep(now)) {
+        var reviewId = location.pathname + '|' + now.map(function (f) {
+          return key(f.label);
+        }).sort().join('|');
+        if (later.reviewed !== reviewId) {
+          later.reviewed = reviewId;
+          var sweep = reviewSweep();
+          recordStep(now, {left: sweep.mismatched});
+          if (data.app) {
+            ask('/seen', {app: data.app, url: location.href, steps: stepGraph,
+                          fields: []});
+          }
+          report(0, [], sweep.mismatched, {}, {more: true});
+        }
+        return;
+      }
+      // A dependent list (country -> state) was empty of choices when first
+      // seen and handled as left; when its choices arrive it is tried again.
+      now.forEach(function (f) {
+        if (handled[mark(f)] && empty(f) && answers[key(f.label)] &&
+            ['select', 'listbox', 'radio'].indexOf(f.type) >= 0 &&
+            (f.options || []).length) {
+          delete handled[mark(f)];
+        }
+      });
       var fresh = now.filter(function (f) { return key(f.label || f.type) && !handled[mark(f)]; });
       if (!fresh.length) { return; }
       var next = await step(fresh, false);
+      recordStep(now, next);
       // the card always says how a new step ended: never left on "Finding answers"
       if (next.filled || next.attached.length || next.left.length) {
         report(next.filled, next.attached, next.left, next.reasons, {more: true, waiting: next.waiting});
@@ -3325,7 +3624,7 @@ async (data) => {
             timing: timing,
             ledger: result.ledger || null, inventories: result.inventories || null,
             why: 'Visaly found the form but could not fill any of it.', host: location.hostname, opened: openedWith,
-            consent: consentOutcome, cmp: consentCmp};
+            consent: consentOutcome, cmp: consentCmp, steps: stepGraph};
   }
   report(filled, attached, left, result.reasons, {waiting: result.waiting, needsCv: needsCv});
   if (timing.slow) {  // honest about a slow portal, once, without alarm
@@ -3336,5 +3635,5 @@ async (data) => {
   return {ok: true, timing: timing, filled: filled, filled_labels: (result.seen || []).filter(function (x) { return !x.left; }).map(function (x) { return x.label; }), attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
           ledger: result.ledger || null, inventories: result.inventories || null,
           needs_cv: needsCv, driven: navigator.webdriver === true, host: location.hostname, opened: openedWith,
-          consent: consentOutcome, cmp: consentCmp};
+          consent: consentOutcome, cmp: consentCmp, steps: stepGraph};
 }

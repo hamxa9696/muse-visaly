@@ -29,7 +29,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from . import db, ledger as ledger_mod
+from . import db, ledger as ledger_mod, steps as steps_mod
 
 STATES = ("ready", "filling", "waiting-login", "waiting-user", "verifying",
           "done", "parked", "expired")
@@ -135,6 +135,10 @@ def _row(record):
         out["ledger"] = json.loads(out.pop("ledger_json", None) or "{}")
     except ValueError:
         out["ledger"] = {}
+    try:
+        out["steps"] = json.loads(out.pop("steps_json", None) or "{}")
+    except ValueError:
+        out["steps"] = {}
     return out
 
 
@@ -298,13 +302,26 @@ def record_result(folder, app_id, result):
                 parked.append({"label": str(item["label"])[:300],
                                "reason": str(item.get("reason") or "")[:300]})
     fields["parked_json"] = json.dumps(parked[:100])
-    if result.get("ok") and (not summary or summary.get("filled_ok", True)):
+    # Step graph (Bit 7): merge what this attempt saw into the session's
+    # graph; a stale step or a review mismatch blocks "done" exactly as a
+    # required unaccounted box does.
+    graph = _merge_steps(folder, app_id, result.get("steps"))
+    if graph:
+        fields["steps_json"] = json.dumps(graph, ensure_ascii=False)[:30000]
+        line = steps_mod.graph_summary(graph)
+        if line:
+            fields["step"] = line[:200]
+    verdict = steps_mod.graph_verdict(graph) if graph else {"filled_ok": True}
+    if result.get("ok") and (not summary or summary.get("filled_ok", True)) \
+            and verdict["filled_ok"]:
         fields.update(state="done", gate_kind=None, reason=None)
     elif result.get("ok"):
-        names = ", ".join(summary.get("required_unaccounted") or [])[:200]
-        fields.update(state="parked",
-                      reason=("Some required boxes still need you"
-                              + (f": {names}" if names else "") + ".")[:300])
+        names = ", ".join((summary or {}).get("required_unaccounted") or [])[:200]
+        why = ("Some required boxes still need you"
+               + (f": {names}" if names else "") + ".") if names else \
+            "; ".join(verdict.get("reasons") or []) or \
+            "Some required boxes still need you."
+        fields.update(state="parked", reason=why[:300])
     else:
         # A route stop (Bit 6: already applied, closed, email-only, age gate,
         # paywall, geo wall) parks with its kind kept, so the card can say why.
@@ -321,6 +338,51 @@ def record_ledger(folder, app_id, summary):
         return None
     return _update(folder, app_id,
                    ledger_json=json.dumps(summary, ensure_ascii=False)[:20000])
+
+
+def _merge_steps(folder, app_id, reported):
+    """Fold a reported step graph (or one step) into the session's graph.
+
+    The helper reports the steps it has seen this visit; the walker reports
+    its whole walk. Either way the stored graph is the union, in first-seen
+    order, so resume after a closed browser still knows where the form got
+    to. Labels/dispositions only — anything answer-shaped is dropped."""
+    session = get(folder, app_id)
+    if session is None:
+        return None
+    graph = session.get("steps") or steps_mod.new_graph()
+    if not isinstance(reported, dict):
+        return graph if graph.get("steps") else None
+    seen = reported.get("steps") if isinstance(reported.get("steps"), list) else [reported]
+    for step in seen[:steps_mod.MAX_GRAPH_STEPS]:
+        if not isinstance(step, dict):
+            continue
+        fields = [{"label": label} for label in step.get("fields") or []]
+        steps_mod.record_step(
+            graph, url=step.get("url") or session.get("url") or "",
+            title=step.get("title") or "", progress=step.get("progress") or {},
+            fields=fields, dispositions=step.get("dispositions") or {},
+            branches=step.get("branches") or {},
+            timing_ms=step.get("timing_ms"), review=bool(step.get("review")))
+    if isinstance(reported.get("review"), dict):
+        graph["review"] = {k: reported["review"].get(k)
+                           for k in ("matched", "mismatched", "not_shown", "clean")}
+    if reported.get("draft_saved"):
+        graph["draft_saved"] = True
+    return graph
+
+
+def record_steps(folder, app_id, reported):
+    """Keep the step graph with its session (Bit 7) without moving state:
+    later rounds and resumed visits merge into the same graph."""
+    graph = _merge_steps(folder, app_id, reported)
+    if not graph:
+        return None
+    fields = {"steps_json": json.dumps(graph, ensure_ascii=False)[:30000]}
+    line = steps_mod.graph_summary(graph)
+    if line:
+        fields["step"] = line[:200]
+    return _update(folder, app_id, **fields)
 
 
 def reap(folder):
@@ -405,6 +467,7 @@ def heartbeat(folder, app_id):
     expires = _parse(session["expires_at"])
     return {"state": session["state"], "gate_kind": session.get("gate_kind"),
             "reason": session.get("reason"),
+            "progress": steps_mod.graph_summary(session.get("steps") or {}),
             "expires_in": max(0, int((expires - _now()).total_seconds())) if expires else 0}
 
 

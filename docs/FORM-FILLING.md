@@ -524,3 +524,63 @@ Honest limits: timings are local fixtures, not live portals; a real
 employer's slow network still takes as long as it takes — the gain is
 that Visaly no longer adds its own fixed waits on top, and says so when
 the portal is the slow part.
+
+## Multi-step & conditional forms end-to-end (Muse Visaly Bit 7)
+
+A form is a small state machine, and it is now read as one
+(`src/ja/steps.py`, shared by the helper and the automatic walker). Every
+step seen is recorded in a **step graph** kept with the Bit 1 fill session
+(migration 0013): order, the page's progress claim ("Step 2 of 5", a
+percentage, DE/FR/NL/ES wordings), fields and their dispositions, the
+branch choices taken, and how long the step took. Labels and dispositions
+only, never answers. If an earlier branch answer changes, the steps after
+it are marked **stale** — they were filled under the old branch — and are
+checked again as the candidate goes through; a stale step, a required
+parked box, or a review mismatch blocks the "filled/done" verdict exactly
+as a required unaccounted box does. The card tells the truth about where
+you are: "Step 2 of 3", and "press Next yourself — Visaly fills the next
+step by itself" instead of always saying Submit. A progress claim that
+contradicts the graph is never believed over it.
+
+- **Conditional logic**: after filling, the step is inventoried again and
+  what an answer revealed, made required, or fed with choices (a dependent
+  country → state list) is filled in the same visit, in bounded rounds,
+  until the step stops changing. Questions that stop applying are
+  dispositioned, not left stale. A dependent list handled as left while it
+  had no choices is retried when its choices arrive.
+- **Navigation**: next / back / save-and-exit / edit / submit are told
+  apart by their words. A review step whose only button says "Continue" —
+  a press that may send the application — is never pressed by Visaly; the
+  candidate checks and presses it. Save-and-continue and draft-saved
+  states are recognised and kept with the session.
+- **Validation**: errors are tied back to their fields (aria-invalid and
+  its message, error words beside the box, summary links). A format error
+  the worker can put right without changing meaning — a date in the shape
+  the page named, a salary without its commas, an email's case, a link's
+  missing scheme — is fixed once and the step advances; an error about an
+  earlier step goes Back (bounded) in the walker; everything else parks
+  with the page's own message in plain words. In the helper, validation
+  that only appears after the candidate presses Next is routed to its
+  fields on the card the same way.
+- **Review sweep**: the summary step's shown answers (definition lists,
+  tables) are compared with what Visaly filled, phone/date/number shapes
+  forgiven. A mismatch parks before anything is sent and is named on the
+  card; labels a summary abbreviates away are listed not-shown, not
+  failed. Edit-from-review remains the candidate's press in the helper.
+- **Add-another**: blocks are opened to match the profile's history and
+  education entries — never beyond them, duplicates refused, and a block
+  is never removed without the candidate. Duplicate labels take each
+  entry's own value in order (the second Employer box is the second job).
+- **Expiry and length**: signing out between steps parks waiting-login
+  with the graph kept, so resume knows where the form got to; long forms
+  run to 20 steps with a per-step timing budget, and a step that keeps
+  coming back is parked as a loop instead of pressed forever. A sparse
+  first step (a name box, one choice, "Step 1 of 3", Next) is recognised
+  as the form it is.
+
+Proof: `tests/test_steps.py` (pure readings, session persistence, and
+walker fixtures — conditional reveal + dependent list, validation fix,
+review mismatch, review Continue never pressed, add-another, expiry
+mid-step, eight steps then review) and the zoo's `flow-multistep` fixture
+(branching, conditional reveal, dependent country → state, progress card)
+at 6/6, Submit never pressed by the helper.

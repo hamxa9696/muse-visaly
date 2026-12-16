@@ -1025,7 +1025,7 @@ def filler_trace(request: Request, body: dict = Body(...)):
 def filler_seen(request: Request, body: dict = Body(...)):
     """From the helper: the questions one step of a form asked (Visaly's record of forms)."""
     if not handoff.seen(body.get("app"), body.get("url"), body.get("fields"),
-                        request.headers.get("x-visaly")):
+                        request.headers.get("x-visaly"), steps=body.get("steps")):
         fail("Unknown.", 404)
     return {"ok": True}
 

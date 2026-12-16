@@ -199,7 +199,9 @@ def payload(app_id):
         # gate will be waited for (the helper polls slowly, then resumes by itself)
         "session": ({"state": session["state"], "filled": session.get("filled") or [],
                      "parked": session.get("parked") or [],
-                     "ledger": session.get("ledger") or {}} if session else None),
+                     "ledger": session.get("ledger") or {},
+                     "steps": session.get("steps") or {},
+                     "progress": session.get("step") or ""} if session else None),
         "signin_wait": (fillsession.heartbeat(folder, app_id) or {}).get("expires_in")
                        if session else None,
         **cv_entries(folder / "applications" / app_id / "doc-model.json"),
@@ -1080,7 +1082,7 @@ def trace(body, given):
     return True
 
 
-def seen(app_id, url, fields, given):
+def seen(app_id, url, fields, given, steps=None):
     """From the helper: the questions one step of a form asked, for Visaly's record of forms
     (knowledge.py). Only for a form Visaly opened."""
     if not known(given) or not isinstance(fields, list):
@@ -1092,6 +1094,11 @@ def seen(app_id, url, fields, given):
         return False
     from .. import formlearn, knowledge  # noqa: PLC0415
 
+    if isinstance(steps, dict):  # the step graph (Bit 7), merged into the session
+        try:
+            fillsession.record_steps(state.folder(), app_id, steps)
+        except Exception:  # noqa: BLE001 - the graph never stops a fill
+            pass
     try:  # the step-by-step record: each question's source and outcome, never its answer
         formlearn.record_fields(state.folder(), app_id, url, fields)
     except Exception:  # noqa: BLE001 - the record never stops a form being filled

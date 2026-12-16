@@ -246,6 +246,42 @@ says "filled"; submit always left to the candidate.
 **Cases.** Branching by answer, steps added/removed dynamically, validation
 errors returning to earlier steps, save-and-continue portals, draft expiry.
 
+**Done.** `src/ja/steps.py` is the shared pure reading of a form as a state
+machine: progress ("Step 2 of 5", %, DE/FR/NL/ES), navigation words told
+apart (next/back/save-and-exit/edit/submit), review and draft recognition,
+the step graph (steps in order, per-step dispositions, branch choices,
+timing; a changed branch answer marks later steps stale until re-seen),
+conditional diffs (revealed/hidden/newly-required/dependent options),
+validation routing with safe format-only fixes, the review sweep, and
+add-another arithmetic (never removes, duplicates refused). The graph is
+kept with the Bit 1 fill session (migration 0013, labels/dispositions
+only); a stale step, a required parked box, or a review mismatch blocks
+"done" exactly as a required unaccounted box does, and the card says
+"Step 2 of 3" and "press Next yourself" instead of always saying Submit.
+Helper: conditional rounds fill reveals on the same step, dependent lists
+are retried when their choices arrive, validation shown after Next is
+routed to its fields, the review step is swept against what was filled,
+add-another blocks are opened to match the profile entries, a sparse
+first step ("Step 1 of 3" + Next) is recognised as the form, and a changed
+branch answer un-handles later steps so they are checked again. Walker:
+conditional rounds per step, add-another with per-entry values, validation
+errors tied to fields (format fixed once, earlier-step errors go Back,
+bounded), review mismatch parks before Submit, a review step whose only
+button says "Continue" is never pressed, expiry between steps parks
+waiting-login with the graph kept, loops and long forms (20 steps) handled.
+Proof: tests/test_steps.py (21 tests; 7 walker fixtures in real Chromium —
+conditional+dependent, validation fix, review mismatch, review Continue,
+add-another, expiry mid-step, 8 steps + review) and zoo fixture
+flow-multistep (branching, conditional reveal, dependent country->state,
+progress card; 6/6). Full suite 756 ran / 1 pre-existing error / 154
+skipped (baseline 734/1/146; +22 tests); bench 45/45 and zoo 22 fixtures
+all held or parked, Submit never pressed by the helper. Honest limits:
+review summaries that abbreviate or rename labels are listed not-shown,
+not failed; edit-from-review is the candidate's press in the helper (the
+walker parks on mismatch); walker browser tests need a sandbox-capable
+machine (CI Mac/Windows) — locally verified with sandbox off in a throwaway
+copy, product code unchanged. Next: Bit 8.
+
 ## Bit 8 — Vision rescue for the leftovers
 
 **Build.** When inventories disagree or a required control has no semantics:

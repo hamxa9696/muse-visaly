@@ -320,6 +320,33 @@
     "Earliest start date",
     "Resume"
    ]
+  },
+  {
+   "id": "flow-multistep",
+   "kind": "flow",
+   "name": "Multi-step branching flow",
+   "file": "fixtures/flow-multistep.html",
+   "controls": [
+    "Full name",
+    "Require sponsorship",
+    "Sponsorship details",
+    "Country",
+    "State",
+    "Employer"
+   ],
+   "candidate_click": "Next",
+   "steps": [
+    [
+     "Full name",
+     "Require sponsorship",
+     "Sponsorship details"
+    ],
+    [
+     "Country",
+     "State",
+     "Employer"
+    ]
+   ]
   }
  ]
 }

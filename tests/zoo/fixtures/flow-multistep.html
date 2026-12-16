@@ -1,0 +1,62 @@
+<title>Multi-step branching flow</title><h1>Apply: Project Manager</h1>
+<p id="progress">Step 1 of 3</p>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Require sponsorship": "Yes",
+  "Sponsorship details": "Skilled Worker visa",
+  "Country": "United Kingdom",
+  "State": "London",
+  "Employer": "Northwind Ltd"
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Require sponsorship": "Yes",
+  "Sponsorship details": "Skilled Worker visa",
+  "Country": "United Kingdom",
+  "State": "London",
+  "Employer": "Northwind Ltd"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+// Bit 7: branching + conditional reveal on step 1, a dependent
+// country -> state list on step 2, progress that says where you are.
+zooText('Full name', {required: true});
+var sponsor = zooChoices('Require sponsorship', ['Yes', 'No'], {required: true});
+var details = null;
+sponsor.addEventListener('change', function () {
+  var on = sponsor.querySelector('input:checked');
+  if (on && on.parentNode.textContent.trim() === 'Yes' && !details) {
+    details = zooText('Sponsorship details', {required: true});
+  }
+});
+var next = zooEl('button', {type: 'button'}, 'Next');
+next.addEventListener('click', function () {
+  document.querySelectorAll('.zoo-field').forEach(function (x) {
+    x.style.display = 'none';
+  });
+  next.style.display = 'none';
+  document.getElementById('progress').textContent = 'Step 2 of 3';
+  var country = zooNativeSelect('Country',
+    ['Ireland', 'United Kingdom', 'United States'], {required: true});
+  var state = zooNativeSelect('State', [], {required: true});
+  country.addEventListener('change', function () {
+    var options = country.value === 'United Kingdom'
+      ? ['London', 'Manchester'] : ['Dublin', 'Cork'];
+    state.innerHTML = '';
+    var prompt = document.createElement('option');
+    prompt.value = ''; prompt.textContent = 'Select…';
+    state.appendChild(prompt);
+    options.forEach(function (name) {
+      var opt = document.createElement('option');
+      opt.textContent = name; state.appendChild(opt);
+    });
+  });
+  zooText('Employer', {required: true});
+  var back = zooEl('button', {type: 'button'}, 'Back');
+  document.getElementById('form').appendChild(back);
+  zooSubmit('Submit');
+});
+document.getElementById('form').appendChild(next);
+</script>
