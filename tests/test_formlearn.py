@@ -121,7 +121,7 @@ class RecordTests(unittest.TestCase):
 
     def test_the_migration_adds_the_record(self):
         with transaction(self.folder) as connection:
-            self.assertEqual(15, connection.execute("PRAGMA user_version").fetchone()[0])  # +0015 live proof (Bit 11)
+            self.assertEqual(16, connection.execute("PRAGMA user_version").fetchone()[0])  # +0016 candidate lessons (Bit 16)
             names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
         self.assertTrue({"form_runs", "field_events", "structure_learning", "live_proof_runs"} <= names)
 

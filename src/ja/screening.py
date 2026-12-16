@@ -134,7 +134,9 @@ CONTACT_WORDS = re.compile(
     r"address|street|city|town|post ?code|zip( code)?|linkedin)\b")
 OTHER_IN_LABEL = re.compile(
     r"\breferee|\breference s?\b.{0,20}\b(name|e ?mail|phone|mobile|telephone|address|contact)|"
-    r"\bemergency\b|\bnext of kin\b|\bguardian|\bspouse\b|\breferr(er|ing|ed you)\b|"
+    r"\bemergency\b|\bnext of kin\b|\bguardian|\bspouse\b|\bpartner\b|\bwife\b|\bhusband\b|"
+    r"\b(mother|father|parent|family member)( s)?\b.{0,20}\b(name|e ?mail|phone|mobile|telephone|address|contact)|"
+    r"\breferr(er|ing|ed you)\b|"
     r"\b(manager|supervisor)( s)?\b.{0,20}\b(name|e ?mail|phone|mobile|telephone|address|contact)")
 OTHER_IN_SECTION = re.compile(
     r"\breferee|^references?\b|\b(professional|personal|character|employment|work) references?\b|"

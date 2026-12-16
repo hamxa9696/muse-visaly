@@ -980,3 +980,36 @@ gate with zero AI calls) and four zoo fixtures (`flow-scheduling`,
 scheduling shapes are simulated; a real employer's slot list must be
 given to `propose-slots` as JSON until live evidence (Bits 11/12)
 shows which scheduling pages to read directly.
+
+## Smarter still, measured: concept scorer + active learning (Muse Visaly Bit 16)
+
+Decision, on evidence: **no model download.** A new held-out bench
+(`HELD_OUT_2`, written before implementation) exposed the Bit 4 matcher:
+13/35 classify-only, with wrong fills including a partner-contact trap.
+Instead of Model2Vec/fastembed (model fetch, native wheels, installer
+weight on an 8 GB offline Mac/Windows product), the matcher gained a
+deterministic local semantic layer: taxonomy-derived concept features
+("rota/nights/weekends" meet shifts; "arrange a visa" meets sponsorship;
+"pay you would accept" meets desired salary, not current) inside the same
+TF-IDF cosine, same thresholds (0.55, margin 0.07), same traps. An
+optional external scorer may register behind `understand.register_scorer`
+as an extra; absence is the supported state and a broken extra can never
+break filling.
+
+Measured after: held-out-2 classify-only **29/34, zero wrong, zero trap
+fills**; worker (rules + matcher) **30/34**; original bench worker
+95/97 and held-out 35/35, zero wrong throughout; ~1.3 ms/label. The
+partner/wife/husband/parent contact trap is now guarded in
+`screening.another_person`, and consent/screening wordings never
+paraphrase-classify.
+
+Active learning: when a parked wording's best safe reading is weak but
+unambiguous (confidence ≥ 0.40, margin ≥ 0.08, safe category only), the
+candidate answering it inline confirms that reading as a
+candidate-provenance structure lesson (migration 0016): wording hash only,
+never the answer, never exported in a pack, undoable via
+`structure.forget_question` or the existing forget-learning controls.
+Sensitive, legal, other-person and consent wordings teach nothing. On the
+held-out bench, 2 of the 5 remaining classify misses produce correct
+proposals and none produce a wrong one, so one candidate answer removes
+those parks on every later form.

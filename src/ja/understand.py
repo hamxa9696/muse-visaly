@@ -1,4 +1,4 @@
-"""Smarter question understanding, worker first (Bit 4).
+"""Smarter question understanding, worker first (Bits 4 and 16).
 
 A self-contained paraphrase matcher over the question taxonomy and the answer
 bank: synonym/multilingual canonicalisation, then TF-IDF cosine over word and
@@ -107,6 +107,24 @@ PHRASES = [
     (r"shift pattern|work shifts", "shift work weekends"),
     (r"family employed|family.*organisation|family.*organization", "relatives work company"),
     (r"town or city", "city location"),
+    (r"arrange.*(visa|work authorisation|work authorization)|visa.*arrange",
+     "need sponsorship"),
+    (r"restrictive (covenant|covenants|agreement)|non compete|non solicitation",
+     "noncompete"),
+    (r"degree subject|main subject", "field of study"),
+    (r"full time", "fulltime"),
+    (r"part time", "parttime"),
+    (r"work for|employed by", "employer"),
+    (r"legally allowed|allowed to (work|take)", "authorised work"),
+    (r"come to your attention|learn about this", "hear about"),
+    (r"bring to|add to (our|the) team|strengths.*team", "good fit contribution"),
+    (r"after resigning|work after resign", "notice period"),
+    (r"free to join|available to join", "start date"),
+    (r"passport issued|issued your passport|country issued", "nationality passport"),
+    (r"complete university|completed university|finish university", "graduation"),
+    (r"pay you would accept|salary you would accept", "salary expectation"),
+    (r"move nearer|relocate nearer", "willing relocate"),
+    (r"age 18|reached 18|18 or older", "over 18"),
 ]
 
 WORDS = {
@@ -130,6 +148,12 @@ WORDS = {
     "licence": "licence", "license": "licence",
     "screening": "check", "travelling": "travel", "traveling": "travel",
     "attracted": "interested", "eighteen": "18", "altogether": "total",
+    "seeking": "desired", "sought": "desired", "seek": "desired",
+    "covenants": "noncompete", "covenant": "noncompete",
+    "rota": "shift", "nights": "night", "weekends": "weekend",
+    "fluent": "fluency", "resigning": "notice", "resign": "notice",
+    "institution": "university", "appeal": "interested",
+    "strengths": "strength", "background": "background",
     "employed": "work", "speaking": "speak", "happy": "willing",
 }
 
@@ -141,7 +165,7 @@ PROTOTYPES = {
     "first_name": ["first name", "given name", "your given name please"],
     "last_name": ["last name", "family name", "surname", "family name as in passport"],
     "email": ["email address", "best email to reach you", "email for correspondence"],
-    "phone": ["phone number", "mobile number", "contact number mobile preferred",
+    "phone": ["phone number", "mobile number", "mobile contact details", "contact number mobile preferred",
               "telephone number we can call you on"],
     "linkedin": ["linkedin profile", "linkedin profile link"],
     "website": ["personal website portfolio", "website or portfolio link"],
@@ -164,12 +188,15 @@ PROTOTYPES = {
                    "available to begin work"],
     "current_salary": ["current salary", "what do you earn in your present job",
                        "salary in your current role"],
-    "salary": ["salary expectation", "desired annual compensation",
+    "salary": ["salary expectation", "desired salary", "desired annual compensation",
                "what annual pay are you hoping for"],
     "total_years": ["total years of professional experience",
                     "how many years have you worked professionally in total"],
     "source": ["how did you hear about us", "where did you see this vacancy",
                "how did you come across this opening"],
+    "over_18": ["over 18", "are you 18 or older", "age 18 or over"],
+    "full_time": ["fulltime employment", "available to work fulltime",
+                  "seeking fulltime work"],
     "cover_letter": ["cover letter", "motivation letter", "message to the hiring team"],
 }
 
@@ -186,7 +213,7 @@ COMPOUND = re.compile(
 BANK_TRAP = re.compile(
     r"\b(referee|emergency|next of kin|guardian|spouse|gender|ethnic|disab|"
     r"passport number|bank account|date of birth|children|human or|bot|extension|"
-    r"dialling code|dialing code|country code)\b", re.I)
+    r"dialling code|dialing code|country code|privacy|consent|screening|background check|i confirm|i declare|i agree)\b", re.I)
 
 
 def fold(value):
@@ -207,6 +234,77 @@ def canonical(value):
     return " ".join(words)
 
 
+# Bit 16: deterministic local semantic expansion.  Words that mean the same
+# thing on job forms share a concept feature, so "rota", "nights" and
+# "weekends" meet the shifts prototypes without a model download.  Concepts
+# are derived from the taxonomy's own vocabulary; they are features in the
+# same TF-IDF cosine, behind the same thresholds.  A model scorer (e.g.
+# Model2Vec) may register behind `register_scorer` as an optional extra,
+# but is never required and never downloaded by default: measured on the
+# held-out bench, concept expansion closed the gap at zero install cost
+# (see docs/FORM-FILLING.md, Bit 16).
+CONCEPTS = {
+    "pay": {"salary", "remuneration", "compensation", "wage", "earnings", "pay"},
+    "desired_pay": {"desired", "expectation", "hoping", "accept", "seeking"},
+    "current_pay": {"current", "present", "earn", "earnings"},
+    "sponsorship": {"sponsor", "sponsorship", "visa", "arrange"},
+    "authorisation": {"authorised", "permit", "permission", "eligible",
+                      "entitled", "allowed", "legally"},
+    "passport": {"passport", "citizenship", "nationality", "citizen", "issued"},
+    "residence": {"live", "living", "residence", "resident", "based", "located", "city", "town"},
+    "relocation": {"relocate", "move", "moving", "nearer", "house"},
+    "notice": {"notice", "serve", "leaving", "resign", "resigning"},
+    "start": {"start", "begin", "join", "available", "free", "earliest",
+              "soonest", "date"},
+    "experience": {"experience", "years", "professional", "worked", "career",
+                   "long"},
+    "employer": {"employer", "company", "organisation", "organization", "firm"},
+    "education": {"university", "school", "college", "qualification",
+                  "education", "degree", "institution"},
+    "study": {"study", "studied", "subject", "major", "discipline", "field"},
+    "graduation": {"graduation", "graduated", "complete", "completed",
+                   "finish", "finished", "year"},
+    "language_list": {"languages"},
+    "language_level": {"fluency", "fluent", "proficiency", "level", "rate",
+                       "ability", "well"},
+    "contact_phone": {"phone", "mobile", "telephone", "call", "number"},
+    "contact_email": {"email", "mail"},
+    "name": {"name", "correspondence", "application", "documents", "legal"},
+    "source": {"hear", "learn", "saw", "found", "attention", "advertised",
+               "vacancy", "opening"},
+    "travel": {"travel", "travelling", "traveling", "trip", "requirement"},
+    "driving": {"driving", "licence", "license", "drive", "car", "vehicle"},
+    "shifts": {"shift", "shifts", "rota", "weekend", "night", "evening",
+               "schedule", "cover"},
+    "restriction": {"noncompete", "restrictive", "bound", "restriction",
+                    "clause", "limit"},
+    "contribution": {"bring", "contribute", "add", "strength", "fit",
+                     "suitable", "team", "contribution"},
+    "about": {"background", "about", "summary", "introduction", "yourself",
+              "profile"},
+    "age": {"age", "18", "older", "reached"},
+    "referral": {"referral", "referred", "recommend", "recommended",
+                 "employee"},
+    "employment_type": {"fulltime", "parttime", "permanent", "contract"},
+}
+_WORD_CONCEPTS = {}
+for _concept, _words in CONCEPTS.items():
+    for _word in _words:
+        _WORD_CONCEPTS.setdefault(_word, []).append(_concept)
+
+# Optional external scorer seam (Bit 16): a callable(label, texts)->0..1
+# registered by an optional extra.  Absence is the normal, supported state;
+# the concept scorer below is the default and needs no download.
+_EXTERNAL_SCORER = None
+
+
+def register_scorer(scorer):
+    """Register an optional embedding scorer, or None to clear it.  It is
+    blended only when present; thresholds and traps are unchanged."""
+    global _EXTERNAL_SCORER
+    _EXTERNAL_SCORER = scorer
+
+
 def tokens(value):
     return [w for w in canonical(value).split() if w not in STOP and len(w) > 1]
 
@@ -216,6 +314,12 @@ def _features(value):
     words = tokens(value)
     feats = Counter(words)
     feats.update(" ".join(pair) for pair in zip(words, words[1:]))
+    seen_concepts = set()
+    for word in words:
+        for concept in _WORD_CONCEPTS.get(word, ()):
+            if concept not in seen_concepts:
+                seen_concepts.add(concept)
+                feats[f"concept:{concept}"] += 2
     for word in words:  # character trigrams: spelling/wording wobble
         padded = f"#{word}#"
         feats.update(padded[i:i + 3] for i in range(len(padded) - 2))
@@ -262,8 +366,73 @@ def score(label, texts):
     mine, canon = _features(label), canonical(label)
     ranked = sorted(((_cosine(mine, _features(text), idf), text) for text in texts),
                     reverse=True)[:6]  # fuzzy only where cosine says it could matter
-    return max((0.65 * cosine + 0.35 * fuzz.token_set_ratio(canon, canonical(text)) / 100
+    best = max((0.65 * cosine + 0.35 * fuzz.token_set_ratio(canon, canonical(text)) / 100
                 for cosine, text in ranked), default=0.0)
+    if _EXTERNAL_SCORER is not None:
+        try:
+            external = float(_EXTERNAL_SCORER(label, texts))
+        except Exception:  # an optional extra must never break filling
+            external = 0.0
+        best = max(best, min(1.0, external))
+    return best
+
+
+
+def candidates(label, field=None, limit=3):
+    """Top category readings [(category, score)], traps excluded.
+
+    Same guards as classify; used by active learning to see what the
+    worker was unsure between when a question parks.
+    """
+    from . import screening  # noqa: PLC0415
+
+    field = field or {}
+    key = screening.input_key(label or "")
+    if not key or BANK_TRAP.search(fold(label)):
+        return []
+    if screening.another_person(label, field.get("section")):
+        return []
+    if screening.sensitive_category(key) or screening.automation_check(
+            label, field.get("options")):
+        return []
+    if COMPOUND.search(key):
+        return []
+    protos, _, _ = _index()
+    ranked = sorted(((score(label, texts), cat) for cat, texts in protos.items()
+                     if cat not in NEVER
+                     and (cat != "located_in" or field.get("options"))
+                     and (cat != "language_level"
+                          or field.get("type") in ("select", "radio", "combobox"))
+                     and (field.get("type") != "textarea" or cat in ESSAY)
+                     and (field.get("type") == "textarea" or cat not in ESSAY
+                          or cat == "cover_letter")), reverse=True)
+    return [(cat, round(value, 3)) for value, cat in ranked[:limit]]
+
+
+def propose(label, field=None):
+    """Active-learning proposal for a parked question, or None.
+
+    When the worker could not classify but one safe reading stands out
+    weakly, the candidate's own answer confirms that reading as a
+    structure lesson (Bit 9 rules: wording hash only, sensitive kinds
+    never).  Returns {category, confidence, runner_up}.
+    """
+    from . import structure  # noqa: PLC0415
+
+    category, _ = classify(label, field)
+    if category:
+        return None  # the worker already knows; nothing to learn
+    ranked = candidates(label, field)
+    if not ranked:
+        return None
+    category, confidence = ranked[0]
+    runner = ranked[1][1] if len(ranked) > 1 else 0.0
+    if category not in structure.SAFE_CATEGORIES:
+        return None
+    if confidence < 0.40 or confidence - runner < 0.08:
+        return None  # too weak or too ambiguous to learn from one answer
+    return {"category": category, "confidence": confidence,
+            "runner_up": ranked[1][0] if len(ranked) > 1 else None}
 
 
 def classify(label, field=None):
@@ -289,6 +458,9 @@ def classify(label, field=None):
     protos, _, _ = _index()
     ranked = sorted(((score(label, texts), cat) for cat, texts in protos.items()
                      if cat not in NEVER
+                     and (cat != "located_in" or field.get("options"))
+                     and (cat != "language_level"
+                          or field.get("type") in ("select", "radio", "combobox"))
                      and (field.get("type") != "textarea" or cat in ESSAY)
                      and (field.get("type") == "textarea" or cat not in ESSAY
                           or cat == "cover_letter")), reverse=True)

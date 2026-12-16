@@ -139,7 +139,7 @@ def _rows(folder, sql, args=()):
 
 
 def _note(folder, *, kind, fingerprint, host="", ats="", category="",
-          control_kind="", driver=None, ok=True, now=None):
+          control_kind="", driver=None, ok=True, now=None, provenance="own"):
     """Record one verified outcome (or one failure) for a structure entry.
 
     Own learning only; imported entries are reinforced or quarantined by
@@ -172,7 +172,7 @@ def _note(folder, *, kind, fingerprint, host="", ats="", category="",
                          "ats": ats if re.fullmatch(r"[a-z_]{2,30}", ats or "") else "",
                          "fingerprint": fingerprint, "category": category,
                          "control_kind": control_kind if control_kind in CONTROL_KINDS else "",
-                         "driver_json": driver_json, "provenance": "own",
+                         "driver_json": driver_json, "provenance": provenance,
                          "confidence": OWN_CONFIDENCE, "ok": 0, "failed": 0,
                          "local_ok": 0, "streak": 0, "quarantined": 0,
                          "first_seen": day, "last_seen": day, "last_verified": None}
@@ -194,7 +194,7 @@ def _note(folder, *, kind, fingerprint, host="", ats="", category="",
                 (kind == "question_kind" and entry["category"] != category)
                 or (kind == "kit_driver" and driver_json
                     and entry["driver_json"] not in ("", driver_json)))
-            if conflict and entry["provenance"] == "imported" and ok:
+            if conflict and entry["provenance"] == "imported" and ok:  # own/candidate wins
                 entry.update(category=category, driver_json=driver_json,
                              provenance="own", confidence=OWN_CONFIDENCE,
                              quarantined=0, streak=0)
@@ -238,6 +238,46 @@ def note_question(folder, label, category, *, control_kind="", host="", ats="",
     return _note(folder, kind="question_kind",
                  fingerprint=wording_fingerprint(label), host=host, ats=ats,
                  category=category, control_kind=control_kind, ok=ok, now=now)
+
+
+
+def confirm_question(folder, label, category, *, control_kind="", host="",
+                     now=None):
+    """Active learning (Bit 16): the candidate answered a parked question
+    whose reading the worker proposed; keep the wording->kind lesson as
+    structure only (hash, never words or the answer).  Sensitive kinds
+    and wordings are refused by the same guards as all structure learning.
+    Candidate-confirmed lessons are never exported in a pack."""
+    if not input_key(str(label or "")) or NEVER_LABEL.search(str(label or "")):
+        return None
+    if category not in SAFE_CATEGORIES:
+        return None
+    return _note(folder, kind="question_kind",
+                 fingerprint=wording_fingerprint(label), host=host,
+                 category=category, control_kind=control_kind, ok=True,
+                 now=now, provenance="candidate")
+
+
+def forget_question(folder, label, host=None):
+    """Undo one wording lesson (active-learning review/undo)."""
+    if not folder or not input_key(str(label or "")):
+        return {"forgotten": 0}
+    host = valid_host(host) if host else ""
+    try:
+        with transaction(folder) as connection:
+            if host:
+                gone = connection.execute(
+                    "DELETE FROM structure_learning WHERE kind='question_kind'"
+                    " AND fingerprint=? AND host=?",
+                    (wording_fingerprint(label), host)).rowcount
+            else:
+                gone = connection.execute(
+                    "DELETE FROM structure_learning WHERE kind='question_kind'"
+                    " AND fingerprint=?",
+                    (wording_fingerprint(label),)).rowcount
+    except (ValueError, OSError, sqlite3.Error):
+        return {"forgotten": 0}
+    return {"forgotten": gone}
 
 
 def clean_driver(driver):

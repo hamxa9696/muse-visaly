@@ -60,6 +60,7 @@ def transaction(folder, *, create=False):
                 "0013_fill_steps.sql",
                 "0014_structure_learning.sql",
                 "0015_live_proof.sql",
+                "0016_candidate_lessons.sql",
             )
             if version > len(migrations):
                 raise ValueError(f"Unsupported database schema version {version}.")

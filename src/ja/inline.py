@@ -20,7 +20,7 @@ card, the queue card, an AI answer they want to correct:
 
 import json
 
-from . import desktop, fillsession, screening, status as status_mod
+from . import desktop, fillsession, screening, status as status_mod, structure, understand
 
 
 def _record_path(folder, app_id):
@@ -67,11 +67,22 @@ def answer(folder, app_id, answers):
         if allowed:
             banked = bool(screening.remember(folder, label, value).get("saved"))
             why = "" if banked else "kept for this application only"
+        learned = None
+        if allowed:
+            # Active learning (Bit 16): a parked wording the worker was
+            # unsure about becomes a structure lesson once the candidate
+            # answers it, so it never parks for the same reason again.
+            proposal = understand.propose(label, {"type": "text"})
+            if proposal and structure.confirm_question(
+                    folder, label, proposal["category"],
+                    host=(session or {}).get("host", "")):
+                learned = proposal["category"]
         prepared[label] = value
         sources[label] = "candidate"  # the candidate's edit wins over the AI's
         session_answers[label] = value
         parked = [item for item in parked if item["label"] != label]
-        saved.append({"label": label, "banked": banked, "reason": why})
+        saved.append({"label": label, "banked": banked, "reason": why,
+                          "learned": learned})
     record["answers"] = prepared
     record["sources"] = sources
     record["unknown"] = sorted(set(record.get("unknown") or [])

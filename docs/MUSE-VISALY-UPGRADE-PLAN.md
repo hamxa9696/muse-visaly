@@ -612,14 +612,20 @@ availability|propose-slots|confirm-slot|reference|classify|
 onboarding-plan`; four zoo fixtures join the gate. Bits 11/12 remain
 pending live evidence.
 
-## Bit 16 — Embedding + active learning, measured
+## Bit 16 — Embedding + active learning, measured — DONE
 
-Replace/extend the Bit 4 paraphrase matcher with local embeddings behind
-the same interface, only if measured better on the labelled bench and
-live-proof understanding failures, within the 8 GB/offline installer
-budget. Active learning: when the worker is unsure between two readings,
-ask the candidate once in plain words and bank the lesson as structure
-(Bit 9 rules), so the same wording never needs asking twice.
+Decision on evidence: no model download. A new held-out bench written
+before implementation scored the Bit 4 matcher 13/35 classify-only with
+wrong fills; a deterministic taxonomy-concept semantic layer inside the
+same TF-IDF matcher (same thresholds/traps, optional external scorer seam
+behind `register_scorer`, absence supported) reached 29/34 classify-only
+and 30/34 worker, zero wrong and zero trap fills, ~1.3 ms/label, zero
+install cost. Model2Vec/fastembed remain unjustified unless live-proof
+understanding failures say otherwise. Active learning: a parked wording
+with a weak-but-unambiguous safe reading becomes a candidate-confirmed
+structure lesson (hash only, never exported, undoable) when the candidate
+answers it inline; sensitive/consent/other-person wordings teach nothing.
+Bench: 2 of 5 remaining misses propose correctly, none wrongly.
 
 ## Bit 17 — Vision quality / local model
 
