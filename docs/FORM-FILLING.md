@@ -887,3 +887,52 @@ passing; they never block. No hint, or an SSO identity-provider chooser
 page, means no claim at all. Visaly never signs anyone out and never
 types credentials. Bits 11 (live runs) and 12 (hardening from that
 evidence) remain pending live evidence; Bit 13 does not fake either.
+
+## Non-web forms: PDF, Word and apply-by-email (Muse Visaly Bit 14)
+
+The same worker/accounting/truth rules beyond web pages
+(`src/ja/docforms.py`). Every field a document asks is inventoried and
+dispositioned through the Bit 2 ledger — filled only when read back
+from the written copy, otherwise parked with a plain reason — so a
+document is called filled only when no required field is unaccounted
+for. Answers come from the same order as a web form: bank, rules,
+paraphrase, learned structure, then the AI as backup for what the
+worker cannot decide (`ja forms document --no-ai` is worker-only).
+
+- **PDF AcroForm**: text, multiline, comb (length-capped), checkbox,
+  radio groups, single/multi choice, date and salary formatting,
+  duplicate labels accounted separately. A filled copy is written to
+  the candidate's data folder (`documents/`, named "… — filled by
+  Visaly (check before sending).pdf"); the original is never touched
+  and nothing is submitted. Encrypted PDFs park (Visaly never handles
+  passwords); scanned/image-only PDFs park as needing the candidate's
+  eyes — no OCR download is justified on an 8 GB machine.
+- **Word (.docx)**: form tables (label cell beside a blank answer
+  cell), `{{placeholder}}` and `[placeholder]` tokens, and Word
+  content controls (structured document tags) are filled in a copy,
+  keeping the answer cell's formatting reasonably. A document with no
+  form shape parks as a document, not a form.
+- **Google Forms / Typeform / Microsoft Forms**: zoo fixtures
+  (`service-google-forms`, `service-typeform`, `service-ms-forms`)
+  reproduce sections with Next, div-drawn radio choices, one-question-
+  at-a-time with OK/Enter advance, branching follow-ups and rating
+  buttons; the existing helper fills them and Submit is never pressed.
+  Login walls on these services are Bit 1's resumable sessions.
+- **Apply by email**: `ja forms email-draft` parses the posting's
+  questions from its body, answers them under the candidate's covering
+  words, attaches the CV/cover letter, and writes a draft `.eml`.
+  It is never sent — the candidate opens, checks and sends it.
+
+Sensitive, legal, declaration, consent and signature fields always
+park for the candidate on documents: Visaly never signs, never forges
+a signature, and never ticks a declaration. Dependencies are the
+already-shipped optional render ones (pypdf, python-docx); when they
+are missing the document parks with that reason instead of failing.
+Proof: `tests/test_docforms.py` (generated fictional PDF/DOCX, read-
+back assertions, encrypted/scanned parks, email draft never sent) and
+the three service fixtures in the zoo gate. Limits: PDF field labels
+come from the field's alternate name or its coded name, so a form with
+meaningless field names and no alternate names will park more; DOCX
+free-text blanks without table/placeholder/control shape are not
+guessed at; real Google/Typeform/Microsoft pages are simulated, not
+live-proven (Bits 11/12 still pending live evidence).

@@ -554,13 +554,35 @@ SSO chooser means no claim; helper and walker both check. Zoo fixture
 `kit-guided` (closed component + sandboxed other-origin frame) joins
 the gate. Bits 11/12 remain pending live evidence, not faked.
 
-## Bit 14 — Non-web forms
+## Bit 14 — Non-web forms — DONE
 
 The same worker/accounting/truth rules beyond web pages: PDF AcroForm
 fields, DOCX form fields/tables, Google Forms, Microsoft Forms, Typeform,
 and email-apply (compose the application email with documents attached,
 candidate presses send). Each shape gets zoo-style fixtures; anything
 unreadable parks with a reason, never a silent skip.
+
+**Built (2026-12-16).** `src/ja/docforms.py`: PDF AcroForm (text,
+multiline, comb, checkbox, radio groups, single/multi choice, date and
+salary formatting, duplicate labels) filled into a clearly named copy
+in the candidate's data folder, every value read back from the written
+copy before it counts as filled, original untouched, nothing submitted;
+encrypted PDFs park (no passwords handled), scanned/image-only PDFs
+park as needing the candidate's eyes (no OCR download justified).
+DOCX form tables, `{{placeholder}}`/`[placeholder]` tokens and Word
+content controls filled in a copy with formatting kept reasonably.
+Google Forms (sections, div-drawn radios), Typeform (one question at a
+time, OK/Enter advance) and Microsoft Forms (branching, rating buttons)
+join the zoo gate; login walls remain Bit 1 sessions. Apply-by-email:
+posting questions parsed, answered under the candidate's words, CV/cover
+attached, written as a draft `.eml` that is never sent. Every field is
+dispositioned through the Bit 2 ledger; sensitive, legal, declaration,
+consent and signature fields always park — Visaly never signs or
+declares. Worker first, AI backup, via the same screening resolution;
+CLI `ja forms document` / `ja forms email-draft`. No new dependency
+(pypdf/python-docx were already the optional render extra). Proof:
+`tests/test_docforms.py` plus the three service zoo fixtures. Bits
+11/12 remain pending live evidence.
 
 ## Bit 15 — Adjacent steps: scheduling, references, onboarding
 

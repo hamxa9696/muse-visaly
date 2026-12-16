@@ -1,0 +1,65 @@
+<title>Google Forms</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Require sponsorship": "No",
+  "Notice period": "1 month",
+  "Why this role": "It fits my operations experience."
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Require sponsorship": "No",
+  "Notice period": "1 month",
+  "Why this role": "It fits my operations experience."
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+// Google Forms shape: titled sections, required asterisks, short-answer
+// boxes, and radio choices drawn as divs with role=radio (no native
+// input). The second section only appears after Next; Submit is the
+// candidate's.
+var section1 = document.createElement('div');
+section1.innerHTML = '<h2>Section 1 of 2 — About you</h2>';
+document.getElementById('form').appendChild(section1);
+zooText('Full name', {required: true});
+zooText('Email', {type: 'email', required: true});
+(function () {
+  var w = zooWrap('Require sponsorship', true);
+  var group = zooEl('div', {role: 'radiogroup', 'aria-labelledby': w.labelId});
+  var value = '';
+  ['Yes', 'No'].forEach(function (choice) {
+    var opt = zooEl('div', {role: 'radio', tabindex: '0',
+      'aria-checked': 'false', 'aria-label': choice,
+      style: 'padding:6px;cursor:pointer'}, choice);
+    opt.addEventListener('click', function () {
+      value = choice;
+      [].slice.call(group.children).forEach(function (x) {
+        x.setAttribute('aria-checked', String(x === opt));
+      });
+    });
+    group.appendChild(opt);
+  });
+  w.wrap.appendChild(group);
+  benchField('Require sponsorship', function () { return value; });
+})();
+var next = zooEl('button', {type: 'button'}, 'Next');
+next.addEventListener('click', function () {
+  section1.style.display = 'none';
+  document.querySelectorAll('.zoo-field').forEach(function (x) {
+    x.style.display = 'none';
+  });
+  next.style.display = 'none';
+  var head = document.createElement('h2');
+  head.textContent = 'Section 2 of 2 — Availability';
+  document.getElementById('form').appendChild(head);
+  zooText('Notice period', {required: true});
+  zooText('Why this role', {textarea: true});
+  var back = zooEl('button', {type: 'button'}, 'Back');
+  document.getElementById('form').appendChild(back);
+  zooSubmit('Submit');
+});
+document.getElementById('form').appendChild(next);
+</script>

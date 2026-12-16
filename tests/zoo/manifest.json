@@ -379,6 +379,45 @@
     "Skill level",
     "Extra questions"
    ]
+  },
+  {
+   "id": "service-google-forms",
+   "kind": "service",
+   "name": "Google Forms",
+   "file": "fixtures/service-google-forms.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "Require sponsorship",
+    "Notice period",
+    "Why this role"
+   ],
+   "candidate_click": "Next"
+  },
+  {
+   "id": "service-typeform",
+   "kind": "service",
+   "name": "Typeform",
+   "file": "fixtures/service-typeform.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "Phone",
+    "Notice period"
+   ],
+   "candidate_click": "OK"
+  },
+  {
+   "id": "service-ms-forms",
+   "kind": "service",
+   "name": "Microsoft Forms",
+   "file": "fixtures/service-ms-forms.html",
+   "controls": [
+    "Full name",
+    "Require sponsorship",
+    "Sponsorship details",
+    "Spreadsheet skill"
+   ]
   }
  ]
 }

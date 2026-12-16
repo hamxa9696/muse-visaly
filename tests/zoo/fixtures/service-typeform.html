@@ -1,0 +1,38 @@
+<title>Typeform</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Phone": "+44 7700 900123",
+  "Notice period": "1 month"
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Phone": "+44 7700 900123",
+  "Notice period": "1 month"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+// Typeform shape: one question at a time (a contact-info question holds
+// name/email/phone on one screen), OK (or Enter) advances, the next
+// question replaces the last. Submit at the end is the candidate's.
+var first = zooText('Full name', {required: true});
+zooText('Email', {type: 'email', required: true});
+zooText('Phone', {type: 'tel'});
+var ok = zooEl('button', {type: 'button'}, 'OK');
+function advance() {
+  document.querySelectorAll('.zoo-field').forEach(function (x) {
+    x.style.display = 'none';
+  });
+  ok.style.display = 'none';
+  zooText('Notice period', {required: true});
+  zooSubmit('Submit');
+}
+ok.addEventListener('click', advance);
+first.addEventListener('keydown', function (event) {
+  if (event.key === 'Enter') { event.preventDefault(); advance(); }
+});
+document.getElementById('form').appendChild(ok);
+</script>

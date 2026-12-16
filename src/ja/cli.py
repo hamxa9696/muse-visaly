@@ -249,6 +249,37 @@ def parser():
     live_fixture.add_argument("--id", default="live-capture-1")
     live_fixture.add_argument("--out-dir", type=Path,
                               help="write <id>.html and <id>.manifest.json here")
+    # Non-web forms (Bit 14): PDF/DOCX filled copies, email drafts.
+    # Nothing is submitted or sent; the candidate reviews and sends.
+    document = form_steps.add_parser(
+        "document", parents=[shared],
+        help="fill a copy of a PDF or Word (.docx) application form; "
+             "the original is untouched and nothing is sent")
+    document.add_argument("file", type=Path)
+    document.add_argument("--app", help="application id for profile/job facts")
+    document.add_argument("--out-dir", type=Path,
+                          help="where the filled copy goes "
+                               "(default: your data folder, documents/)")
+    document.add_argument("--no-ai", action="store_true",
+                          help="worker only, no AI backup for unknown answers")
+    email_draft = form_steps.add_parser(
+        "email-draft", parents=[shared],
+        help="compose an apply-by-email draft (.eml) with documents "
+             "attached; you open, check and send it yourself")
+    email_draft.add_argument("--to", required=True)
+    email_draft.add_argument("--subject", required=True)
+    email_draft.add_argument("--app", help="application id for profile/job facts")
+    email_draft.add_argument("--questions", type=Path,
+                             help="text file with the posting's questions")
+    email_draft.add_argument("--body", type=Path,
+                             help="text file with your covering words")
+    email_draft.add_argument("--attach", type=Path, action="append", default=[],
+                             help="document to attach (repeatable)")
+    email_draft.add_argument("--out-dir", type=Path,
+                             help="where the draft goes "
+                                  "(default: your data folder, documents/)")
+    email_draft.add_argument("--no-ai", action="store_true",
+                             help="worker only, no AI backup")
     run = commands.add_parser("run", parents=[shared])
     run.add_argument("--phase", choices=("auto", "daily", "slot", "all"), default="auto")
     run.add_argument("--host", choices=("auto", *hosts.HOSTS))
@@ -448,6 +479,26 @@ def execute(args):
                            "manifest": str(manifest_path),
                            "entry": made["manifest_entry"]}
             return 0, made
+        if args.action in ("document", "email-draft"):
+            from . import docforms  # noqa: PLC0415
+
+            host = None
+            if not args.no_ai:
+                try:
+                    host = hosts.detect_host()
+                except hosts.HostError:
+                    host = None  # worker only; unknown answers park
+            facts = docforms.facts_for(folder, args.app)
+            out_dir = args.out_dir or folder / "documents"
+            if args.action == "document":
+                return 0, docforms.fill_document(
+                    args.file, facts, out_dir=out_dir, host=host)
+            return 0, docforms.email_draft(
+                facts, to=args.to, subject=args.subject,
+                questions_text=(args.questions.read_text("utf-8")
+                                if args.questions else ""),
+                body=args.body.read_text("utf-8") if args.body else "",
+                attachments=args.attach, out_dir=out_dir, host=host)
         if args.action == "learn":
             return 0, formlearn.learn(folder)
         if args.action == "structure":
