@@ -398,7 +398,8 @@ async (data) => {
       (same ? matched : mismatched).push(label);
     });
     stepGraph.review = {matched: matched, mismatched: mismatched,
-                        not_shown: notShown, clean: !mismatched.length};
+                        not_shown: notShown, clean: !mismatched.length,
+                        swept_at: new Date().toISOString()};
     return stepGraph.review;
   };
   // a box the reader marked, also inside a web component's shadow root
@@ -2342,6 +2343,33 @@ async (data) => {
     }
     return 'Only you know these answers';
   };
+  // Bit 18: consent/declaration ticks are candidate-only. Visaly ticks one
+  // only under the candidate's own accept-privacy setting; a tick it did
+  // not make and the candidate did not make (a pre-ticked box) is flagged.
+  var candidateTicked = new WeakSet();
+  document.addEventListener('click', function (e) {
+    if (e.isTrusted && e.target) { candidateTicked.add(e.target); }
+  }, true);
+  var DECLARATION = /\bi (confirm|declare|agree|consent|certify|understand|acknowledge)\b|declaration|consent|privacy (notice|policy)|terms (and|&)|i have read/i;
+  var declarationsNow = function () {
+    var out = [];
+    deepAll('input[type=checkbox]').forEach(function (el) {
+      var label = '';
+      var wrap = el.closest('label');
+      if (wrap) { label = wrap.innerText || ''; }
+      if (!label && el.id) {
+        var lab = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+        if (lab) { label = lab.innerText || ''; }
+      }
+      label = String(label).replace(/\s+/g, ' ').trim().slice(0, 300);
+      if (!label || !DECLARATION.test(label)) { return; }
+      out.push({label: label, ticked: !!el.checked,
+        ticked_by: !el.checked ? '' : candidateTicked.has(el) ? 'candidate'
+          : intended.has(el) ? 'candidate-setting' : '',
+        required: !!el.required || el.getAttribute('aria-required') === 'true'});
+    });
+    return out.slice(0, 20);
+  };
   var report = function (filled, attached, left, reasons, opts) {
     opts = opts || {};
     var names = left.filter(function (n, i) { return left.indexOf(n) === i; });
@@ -2349,7 +2377,11 @@ async (data) => {
     // Hard rule (Bit 10, enforcing Bits 2/7 in wording): never "filled" while
     // a required box is parked/unaccounted/uninspectable, a step is stale,
     // the review page disagrees, or the CV would not attach.
-    var blocked = names.length > 0 || !!opts.needsCv ||
+    var declarations = declarationsNow();
+    var declarationBlock = declarations.some(function (d) {
+      return (d.ticked && !d.ticked_by) || (!d.ticked && d.required);
+    });
+    var blocked = names.length > 0 || !!opts.needsCv || declarationBlock ||
       !!(lastLedger && lastLedger.filled_ok === false) ||
       !!(stepGraph.stale && stepGraph.stale.length) ||
       !!(stepGraph.review && stepGraph.review.mismatched.length);
@@ -2379,6 +2411,21 @@ async (data) => {
     }
     var progress = progressLine();
     if (progress) { lines.push(progress + '.'); }
+    var guesses = Object.keys(bestGuess).map(function (k) { return bestGuess[k]; });
+    if (guesses.length) {
+      lines.push('AI best guess \u2014 check ' + (guesses.length === 1 ? 'this' : 'these') +
+        ' carefully: ' + guesses.slice(0, 5).join(', ') + '.');
+    }
+    declarations.forEach(function (d) {
+      if (d.ticked && !d.ticked_by) {
+        lines.push('Check this declaration: \u201c' + d.label.slice(0, 120) +
+          '\u201d appears ticked, but Visaly never ticks declarations and has ' +
+          'no record of you ticking it.');
+      } else if (!d.ticked && d.required) {
+        lines.push('Only you can tick this, if it is true: \u201c' +
+          d.label.slice(0, 120) + '\u201d.');
+      }
+    });
     if (stepGraph.review && stepGraph.review.mismatched.length) {
       lines.push('The review page disagrees with what Visaly filled: ' +
         stepGraph.review.mismatched.slice(0, 5).join(', ') + '. Check those before you submit.');
@@ -3521,12 +3568,13 @@ async (data) => {
   };
   // What Visaly's reply said beyond the answers: which ones the AI wrote (marked on the page
   // for the candidate to check) and why a question is left to the candidate.
-  var aiWrote = {}, aiWhy = {};
+  var aiWrote = {}, aiWhy = {}, bestGuess = {};  // Bit 18: AI best guesses, warned about explicitly
   (data.ai || []).forEach(function (label) { aiWrote[key(label)] = true; });
   var heard = function (reply) {
     var from = (reply && reply.sources) || {};
     Object.keys((reply && reply.answers) || {}).forEach(function (label) {
-      aiWrote[key(label)] = from[label] === 'model';
+      aiWrote[key(label)] = from[label] === 'model' || from[label] === 'best-guess';
+      if (from[label] === 'best-guess') { bestGuess[key(label)] = label; }
     });
     Object.keys((reply && reply.why) || {}).forEach(function (label) { aiWhy[key(label)] = String(reply.why[label]); });
   };
@@ -3998,7 +4046,8 @@ async (data) => {
             timing: timing,
             ledger: result.ledger || null, inventories: result.inventories || null,
             why: 'Visaly found the form but could not fill any of it.', host: location.hostname, opened: openedWith,
-            consent: consentOutcome, cmp: consentCmp, steps: stepGraph};
+            consent: consentOutcome, cmp: consentCmp, steps: stepGraph,
+            declarations: declarationsNow()};
   }
   report(filled, attached, left, result.reasons,
     {waiting: result.waiting, needsCv: needsCv, slow: timing.slow});
@@ -4006,5 +4055,6 @@ async (data) => {
           ledger: result.ledger || null, inventories: result.inventories || null,
           needs_cv: needsCv, driven: navigator.webdriver === true, host: location.hostname, opened: openedWith,
           consent: consentOutcome, cmp: consentCmp, steps: stepGraph,
+          declarations: declarationsNow(),
           guided: guidedResults, account_confirmed: accountConfirmed};
 }

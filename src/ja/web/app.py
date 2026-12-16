@@ -1352,6 +1352,17 @@ def answer_inline(app_id: str, body: dict = Body(...)):
     return inline.answer(state.folder(), app_id, answers)
 
 
+@app.get("/api/applications/{app_id}/trust-check")
+def trust_check(app_id: str):
+    """The Bit 18 pre-submit trust check: every answer with provenance,
+    blockers, warnings, duplicates, attachments and declarations.
+    Information only — it never submits anything."""
+    from .. import trustcheck
+
+    check = desk.trust_for(app_id)
+    return {**check, "export": trustcheck.export_markdown(check)}
+
+
 @app.post("/api/filler/decline/{app_id}")
 def filler_decline(app_id: str, request: Request, body: dict = Body(...)):
     """From the Visaly panel: decline a waiting job, with a reason."""

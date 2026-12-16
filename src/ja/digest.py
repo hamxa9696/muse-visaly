@@ -10,7 +10,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from html import escape
 
-from . import desktop, fillsession, status as status_mod, tracking
+from . import desktop, fillsession, status as status_mod, tracking, trustcheck
 from .db import transaction
 
 ADVICE = {
@@ -185,7 +185,10 @@ def collect(folder, since, until=None):
     status_items = []
     for session in session_rows:
         item = describe(session["app_id"])
-        derived = status_mod.derive(session, queue=queues.get(session["app_id"]))
+        derived = status_mod.derive(
+            session, queue=queues.get(session["app_id"]),
+            trust=trustcheck.from_record({}, session,
+                                         app_id=session["app_id"]))
         data["status_fingerprints"][session["app_id"]] = derived["fingerprint"]
         status_items.append({**item, "app_id": session["app_id"],
                              "status": derived,

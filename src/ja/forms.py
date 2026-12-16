@@ -2203,7 +2203,7 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
         # before any button that could send is pressed.
         if review_step:
             check = steps.review_check(summary_pairs(page), filled_answers)
-            graph["review"] = check
+            graph["review"] = {**check, "swept_at": datetime.now(UTC).isoformat()}
             if check["mismatched"]:
                 raise ValueError(
                     "FORM_REVIEW: the review page disagrees with what Visaly filled ("

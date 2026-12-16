@@ -1031,3 +1031,70 @@ Sensitive, legal, other-person and consent wordings teach nothing. On the
 held-out bench, 2 of the 5 remaining classify misses produce correct
 proposals and none produce a wrong one, so one candidate answer removes
 those parks on every later form.
+
+## Pre-submit trust check (Muse Visaly Bit 18)
+
+One final check before the candidate presses Submit anywhere
+(`src/ja/trustcheck.py`). It is information only: nothing in this bit
+submits, ticks, merges or deletes anything.
+
+- **Every answer, with provenance**: candidate / rule (from the profile) /
+  learned / AI / AI best guess / assisted (guided or vision), from the
+  sources Visaly already records (`answers.json` sources, best-guess labels
+  kept by the helper path, ledger assisted labels). Where no source was
+  recorded the check says "source not recorded — check it" rather than
+  guessing. Best guesses carry an explicit "check this carefully" warning
+  on the desk, the in-page card and the export; AI answers stay marked as
+  before. Long lists group by check-first then provenance, collapse past
+  eight, and always show true counts.
+- **Changed since review**: when the review step is swept, the session
+  keeps answer *hashes* with the sweep time (`review_snapshot`). An answer
+  edited afterwards — by the candidate inline, a worker refill or the AI —
+  is flagged changed-since-review and blocks "ready" until the review page
+  is swept again; re-reporting the old sweep never clears the flag.
+- **Ready verdict, Bit 10's words**: `status.derive` takes the trust
+  check's blockers as its own, so card, desk, panel and digest cannot
+  disagree. Required parked/unaccounted/uninspectable, a stale step, a
+  review mismatch, a missing CV the form expects, unresolved validation,
+  a changed-since-review answer or a declaration problem all block
+  "Ready to submit — after your final check".
+- **Possible duplicate**: same employer + role exact, or fuzzy (similar
+  role/employer, or same host with a near-identical role), from sent and
+  declined/dismissed history. Same host with a different role raises no
+  alarm. Declined applications are worded as set aside, not sent. It is a
+  warning only; the candidate decides.
+- **Attachments**: which CV/cover-letter version is attached (name,
+  version and date as known); missing blocks ready, a mismatched
+  name/version warns. Before any fill reports, documents are listed as
+  written for the application, not claimed attached.
+- **Sensitive + declarations**: diversity, legal/declaration, work
+  authorisation, salary, convictions and other-person answers are flagged
+  "check this" and never re-banked by flagging. Consent/declaration ticks
+  are candidate-only: the helper reports each tick and who made it
+  (candidate, the candidate's own accept-privacy setting, or nobody
+  Visaly knows); a tick with no candidate action is flagged prominently
+  and blocks ready, as does a required unticked declaration.
+- **Edit + keep a copy**: one-tap edit from the check reuses the guarded
+  inline path (candidate provenance, banking guard, best-guess cleared,
+  edit timestamped, check updated). "Keep a copy of this check (.md)"
+  downloads a plain markdown summary with provenance and warnings — the
+  candidate's own copy, stored only where they save it; passwords and
+  codes are never in it.
+- **Accessibility**: verdict announced once per change (`aria-live` keyed
+  by the check's fingerprint), keyboard-reachable groups and edits with
+  visible focus, existing contrast and reduced-motion rules kept;
+  beautified within the current identity only.
+
+Proof: `tests/test_trustcheck.py` (17 tests: provenance incl. honest
+unknown, verdict gating, changed-since-review by hash and timestamp,
+duplicate exact/fuzzy/same-host-different-role/declined, missing and
+wrong-version CV, declaration by candidate/setting/foreign tick,
+sensitive flags, grouping counts, export without secrets, review
+snapshot + inline edit integration, surfaces carry the verdict). Full
+suite 914 ran / 1 pre-existing error (`test_web_batch_writes` child-pipe)
+ / 171 skipped (baseline 897/1/171; +17). Limits: the snapshot hashes the
+prepared answers, so a value the page itself transformed (a choice
+reworded by the form) is judged by the review sweep, not the snapshot;
+declaration tick attribution is only as good as the helper's observation
+of the page; duplicate history covers applications Visaly knows about.
+Bits 11/12 remain pending live proof on the user's Mac.

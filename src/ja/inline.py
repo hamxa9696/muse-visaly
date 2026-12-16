@@ -19,8 +19,10 @@ card, the queue card, an AI answer they want to correct:
 """
 
 import json
+from datetime import UTC, datetime
 
-from . import desktop, fillsession, screening, status as status_mod, structure, understand
+from . import (desktop, fillsession, screening, status as status_mod,
+               structure, trustcheck, understand)
 
 
 def _record_path(folder, app_id):
@@ -79,6 +81,14 @@ def answer(folder, app_id, answers):
                 learned = proposal["category"]
         prepared[label] = value
         sources[label] = "candidate"  # the candidate's edit wins over the AI's
+        # Bit 18: their edit is no longer a best guess, and it is
+        # timestamped so the trust check can flag it changed-since-review
+        record["best_guesses"] = [x for x in record.get("best_guesses") or []
+                                  if x != label]
+        record.setdefault("trust_edits", []).append(
+            {"label": label, "by": "candidate",
+             "at": datetime.now(UTC).isoformat()})
+        record["trust_edits"] = record["trust_edits"][-100:]
         session_answers[label] = value
         parked = [item for item in parked if item["label"] != label]
         saved.append({"label": label, "banked": banked, "reason": why,
@@ -100,5 +110,7 @@ def answer(folder, app_id, answers):
         session = fillsession.get(folder, app_id)
     ai = {label: source for label, source in sources.items()
           if label in prepared}
-    return {"saved": saved,
-            "status": status_mod.derive(session, parked=parked, ai=ai)}
+    trust = trustcheck.from_record(record, session, app_id=app_id)
+    return {"saved": saved, "trust": trust,
+            "status": status_mod.derive(session, parked=parked, ai=ai,
+                                        trust=trust)}

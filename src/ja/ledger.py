@@ -189,6 +189,7 @@ def reconcile(inventories, outcomes=None):
         "required_unaccounted": [p["label"] for p in required_unaccounted][:20],
         "parked": parked[:20],
         "assisted": sum(1 for e in entries if e.get("assisted")),
+        "assisted_labels": [e["label"] for e in entries if e.get("assisted")][:20],
         "complete": all(e["disposition"] in DISPOSITIONS for e in entries),
         "filled_ok": filled_ok,
         "submit_ok": submit_ok,

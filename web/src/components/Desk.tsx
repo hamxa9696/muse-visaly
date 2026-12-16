@@ -19,7 +19,18 @@ export type AppStatus = {
   parked: { key: string; label: string; count: number; labels: string[]; more: number }[];
   ai: { label: string; source: string }[];
 };
+export type TrustItem = { label: string; value: string; provenance: string; provenance_words: string; flags: string[] };
+export type TrustCheck = {
+  ready: boolean; headline: string; detail: string; blockers: string[]; warnings: string[];
+  groups: { key: string; label: string; count: number; collapsed: boolean; items: TrustItem[] }[];
+  counts: { answers: number; check_first: number; ai: number; best_guess: number; changed_since_review: number };
+  duplicates: { kind: string; level: string; words: string }[];
+  attachments: { kind: string; label: string; attached: boolean | null; name: string; version: string; date: string }[];
+  declarations: { label: string; ticked: boolean; ticked_by_candidate: boolean }[];
+  fingerprint: string;
+};
 type NeedRow = Base & {
+  trust?: TrustCheck;
   headline: string; todo: string; actions: Action[]; questions: string[]; at: string | null;
   status?: AppStatus;
   tab: { state: string; filled: number; missing: string[]; note: string; home?: string | null } | null;
@@ -107,6 +118,96 @@ function Docs({ row }: { row: Base }) {
       {answers && <Link to={`/applications/${row.app_id}`} className="flex items-center gap-1 font-medium text-teal-700 hover:underline"><ListChecks className="size-3.5" />Answers</Link>}
       {row.url && <a href={row.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-muted hover:text-ink"><ExternalLink className="size-3.5" />Posting</a>}
     </span>
+  );
+}
+
+/** Bit 18: the pre-submit trust check. Information only — Visaly never
+    submits from here. Groups collapse with true counts; the verdict is
+    announced once per change (keyed by its fingerprint). */
+function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
+  const toast = useToast();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const trust = row.trust;
+  if (!trust || (!trust.counts.answers && !trust.blockers.length)) return null;
+  const saveExport = async () => {
+    try {
+      const r = await api<{ export: string }>(`/applications/${row.app_id}/trust-check`);
+      const url = URL.createObjectURL(new Blob([r.export], { type: "text/markdown" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = "pre-submit-check.md"; a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) { toast((e as Error).message, "error"); }
+  };
+  return (
+    <section aria-label="Pre-submit check" className="mt-4 border-t border-line pt-3">
+      <div key={trust.fingerprint} aria-live="polite">
+        <p className={`text-[13.5px] font-semibold ${trust.ready ? "text-emerald-800" : "text-amber-900"}`}>
+          {trust.headline}
+        </p>
+        <p className="mt-0.5 max-w-[70ch] text-[13px] leading-relaxed text-ink/75">{trust.detail}</p>
+      </div>
+      {trust.warnings.length > 0 && (
+        <ul className="mt-2 space-y-1">
+          {trust.warnings.map((w) => (
+            <li key={w} className="flex gap-1.5 text-[12.5px] text-amber-900">
+              <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />{w}
+            </li>))}
+        </ul>
+      )}
+      {trust.attachments.length > 0 && (
+        <p className="mt-2 text-[12.5px] text-ink/75">
+          {trust.attachments.map((a) => `${a.label}: ${a.attached ? "attached" : a.attached === false ? "not attached" : "written for this application"}${a.name ? ` (${a.name}${a.version ? `, ${a.version}` : ""}${a.date ? `, ${a.date}` : ""})` : ""}`).join(" · ")}
+        </p>
+      )}
+      {trust.declarations.length > 0 && (
+        <ul className="mt-2 space-y-1 text-[12.5px] text-ink/75">
+          {trust.declarations.map((d) => (
+            <li key={d.label}>Declaration (only you can tick it): {d.label} — {d.ticked_by_candidate ? "ticked by you" : d.ticked ? "ticked — check who ticked it" : "not ticked"}</li>))}
+        </ul>
+      )}
+      {trust.groups.map((g) => (
+        <details key={g.key} className="group mt-2" open={!g.collapsed && g.key === "check-first"}>
+          <summary className="cursor-pointer list-none text-[12.5px] font-semibold text-ink/80 focus-visible:outline-2 focus-visible:outline-teal-700">
+            {g.label} ({g.count})<span className="ml-2 font-normal text-teal-700 group-open:hidden">Show</span>
+          </summary>
+          <ul className="mt-1.5 divide-y divide-line">
+            {g.items.map((item) => (
+              <li key={item.label} className="flex items-start gap-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-muted">
+                    {item.label}
+                    <span className="ml-2 font-medium text-teal-800">{item.provenance_words}</span>
+                    {item.flags.includes("changed-since-review") && <span className="ml-2 font-semibold text-amber-900">Changed since the review page was checked</span>}
+                    {item.flags.includes("check-this") && <span className="ml-2 font-semibold text-amber-900">Check this</span>}
+                  </div>
+                  {editing === item.label ? (
+                    <span className="mt-1.5 flex flex-wrap items-start gap-2">
+                      <textarea rows={2} value={draft} autoFocus onChange={(e) => setDraft(e.target.value)}
+                        aria-label={`Edit your answer to ${item.label}`} className="input min-h-[44px] min-w-56 flex-1" />
+                      <button className="btn btn-primary h-9 px-3" onClick={async () => {
+                        try {
+                          await api(`/applications/${row.app_id}/answer-inline`, { answers: { [item.label]: draft } });
+                          toast("Your answer now stands. The check above has been updated.");
+                          setEditing(null); reload();
+                        } catch (e) { toast((e as Error).message, "error"); }
+                      }}>Save my answer</button>
+                      <button className="btn btn-ghost h-9 px-3" onClick={() => setEditing(null)}>Cancel</button>
+                    </span>
+                  ) : (
+                    <div className="mt-0.5 whitespace-pre-wrap break-words text-[13.5px] text-ink">{item.value}</div>
+                  )}
+                </div>
+                <button onClick={() => { setEditing(item.label); setDraft(item.value); }}
+                  className="btn btn-ghost h-8 shrink-0 px-2.5 text-xs" aria-label={`Edit the answer to ${item.label}`}>Edit</button>
+              </li>))}
+          </ul>
+        </details>
+      ))}
+      <button onClick={saveExport} className="mt-3 h-9 rounded-xl px-2.5 text-[13px] font-medium text-teal-700 hover:underline">
+        Keep a copy of this check (.md)
+      </button>
+    </section>
   );
 }
 
@@ -240,6 +341,7 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
           </ul>
         </details>
       )}
+      <TrustCheck row={row} reload={reload} />
       <div className="mt-4 flex flex-wrap items-center gap-2.5">
         {first && <button onClick={() => act(first)} disabled={!!busy || (first === "open" && filling) || (first === "answer" && !answered)} className="btn btn-primary h-10 px-4">
           {busy === first || (first === "open" && filling) ? <Loader2 className="size-4 animate-spin" /> : first === "retry" ? <RotateCw className="size-4" /> : first === "sent" ? <Check className="size-4" /> : <ExternalLink className="size-4" />}{label[first]}

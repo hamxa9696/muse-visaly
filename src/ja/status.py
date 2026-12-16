@@ -180,7 +180,7 @@ def _progress(session):
 
 def derive(session=None, *, parked=None, ai=None, error="", connected=True,
            route="", gate_kind="", slow=False, needs_cv=False, waiting_ai=0,
-           queue=None, now=None):
+           queue=None, now=None, trust=None):
     """The one status. `session` is a fillsession record (or None); the rest
     are live facts only the calling surface knows. Returns a plain dict every
     surface renders as-is: state, headline, detail, tone, needs_you, actions,
@@ -199,6 +199,12 @@ def derive(session=None, *, parked=None, ai=None, error="", connected=True,
                               if session.get("gate_kind") in fillsession.REASONS
                               else "")
     blockers = _blockers(session, parked, needs_cv)
+    # Bit 18: the pre-submit trust check's blockers are this model's
+    # blockers — a surface cannot say "filled"/"ready" over a stale
+    # review, a missing CV, unresolved validation or a declaration that
+    # appears ticked without the candidate.
+    if trust:
+        blockers = list(dict.fromkeys(blockers + list(trust.get("blockers") or [])))
     groups = group_parked(parked)
     ai_items = _ai_items(ai)
     progress = _progress(session)
@@ -214,7 +220,14 @@ def derive(session=None, *, parked=None, ai=None, error="", connected=True,
                 "ai": ai_items, "blockers": blockers, "progress": progress,
                 "host": host, "gate_kind": gate_kind or None,
                 "route": route or None, "slow": bool(slow),
-                "fingerprint": fingerprint}
+                "fingerprint": fingerprint,
+                "trust": ({"ready": bool(trust.get("ready")),
+                           "headline": trust.get("headline") or "",
+                           "blockers": trust.get("blockers") or [],
+                           "warnings": trust.get("warnings") or [],
+                           "counts": trust.get("counts") or {},
+                           "fingerprint": trust.get("fingerprint")}
+                          if trust else None)}
 
     ai_note = (f"{len(ai_items)} answer{'s' if len(ai_items) != 1 else ''} "
                "written by the AI are marked: check or edit them before you "
@@ -301,6 +314,10 @@ def derive(session=None, *, parked=None, ai=None, error="", connected=True,
     if state == "done" or session.get("ok"):
         detail = "Check everything, then press Submit yourself: Visaly never " \
                  "presses it."
+        if trust and trust.get("ready"):
+            detail = trust["headline"] + ". " + detail
+            if trust.get("warnings"):
+                detail += " " + trust["warnings"][0]
         if progress:
             detail = progress + ". " + detail
         if ai_note:

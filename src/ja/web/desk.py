@@ -9,7 +9,7 @@ import json
 import re
 from pathlib import Path
 
-from .. import fillsession, status as status_mod
+from .. import fillsession, status as status_mod, trustcheck
 from . import autopilot, campaign, decline, state
 
 # code -> (label on the chip, tone). Tones: teal = Visaly is working, amber = your turn,
@@ -171,7 +171,44 @@ def _sent(connection):
 
 
 
-def _status(app_id, code, need, tab, answers, queues):
+def _record(app_id):
+    try:
+        record = json.loads((state.folder() / "applications" / app_id
+                             / "answers.json").read_text("utf-8"))
+        return record if isinstance(record, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _documents_with_dates(app_id, documents):
+    out = []
+    for doc in documents or []:
+        row = dict(doc)
+        path = state.folder() / "applications" / str(app_id) / str(doc.get("file") or "")
+        try:
+            from datetime import UTC, datetime
+            row["date"] = datetime.fromtimestamp(
+                path.stat().st_mtime, UTC).date().isoformat()
+        except OSError:
+            pass
+        out.append(row)
+    return out
+
+
+def trust_for(app_id, company="", title="", documents=(), history=()):
+    """The Bit 18 pre-submit trust check for one application, from its
+    record + fill session. Information only; never submits."""
+    try:
+        session = fillsession.get(state.folder(), app_id)
+    except Exception:  # noqa: BLE001
+        session = None
+    return trustcheck.from_record(
+        _record(app_id), session, company=company, title=title,
+        history=history, app_id=app_id,
+        documents=_documents_with_dates(app_id, documents))
+
+
+def _status(app_id, code, need, tab, answers, queues, trust=None):
     """The one truthful status (Bit 10) for a desk row, from its fill session
     where there is one; the desk's own stop is the fallback reading, worded
     by the same model so the surfaces cannot disagree."""
@@ -199,7 +236,7 @@ def _status(app_id, code, need, tab, answers, queues):
     ai = [a["label"] for a in answers if a.get("ai")]
     error = tab.get("note") if tab and tab.get("state") == "failed" else ""
     return status_mod.derive(session, parked=parked, ai=ai, error=error or "",
-                             queue=queues.get(app_id))
+                             queue=queues.get(app_id), trust=trust)
 
 def view():
     status = campaign.status()
@@ -285,6 +322,19 @@ def view():
             now.append({**base(item), "task_id": None, "code": "queued",
                         "step": STEP_OF[item["stage"]], "progress": None, "since": item.get("at")})
 
+    declined_rows = []
+    try:
+        with state.db() as connection:
+            for row in connection.execute(
+                    "SELECT a.id, j.job_json FROM applications a JOIN jobs j "
+                    "ON j.id = a.job_id WHERE a.park_reason LIKE ?",
+                    (decline.PREFIX + "%",)):
+                job = json.loads(row["job_json"] or "{}")
+                declined_rows.append({"app_id": row["id"],
+                                      "company": job.get("company") or "",
+                                      "title": job.get("title") or ""})
+    except Exception:  # noqa: BLE001 - history is a warning aid, never a blocker
+        declined_rows = []
     yours, seen = [], set()
 
     def need_row(basis, need, at):
@@ -308,9 +358,17 @@ def view():
             actions = ["retry", "own"]
         headline, todo = _todo(code, {**(need or {}), "own": own}, tab, basis["company"])
         answers = _answers(app_id) if "own" in actions else []
-        status = _status(app_id, code, need, tab, answers, queues)
+        history = ([{"app_id": r["app_id"], "company": r["company"],
+                     "title": r["title"], "state": "sent", "at": r.get("at")}
+                    for r in sent]
+                   + [{"app_id": r.get("app_id"), "company": r.get("company"),
+                       "title": r.get("title"), "state": "dismissed"}
+                      for r in declined_rows])
+        trust = trust_for(app_id, basis["company"], basis["title"],
+                          basis.get("documents") or [], history)
+        status = _status(app_id, code, need, tab, answers, queues, trust=trust)
         return {**basis, "code": code, "headline": headline, "todo": todo, "actions": actions,
-                "status": status,
+                "status": status, "trust": trust,
                 "questions": (need or {}).get("questions") or [],
                 "email": (need or {}).get("email"), "form": (need or {}).get("form"),
                 "tab": tab and {k: tab.get(k) for k in ("state", "filled", "missing", "reasons", "note", "home")},

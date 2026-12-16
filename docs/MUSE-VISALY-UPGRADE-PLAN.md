@@ -655,7 +655,7 @@ broke the walker when boxes parked. Signature/robot/sign-in/sensitive
 controls remain never touched. Real model quality remains to be measured
 on the candidate's writer/machine and live forms (Bits 11/12).
 
-## Bit 18 — Pre-submit trust check
+## Bit 18 — Pre-submit trust check — DONE
 
 One final, candidate-facing check before they press Submit anywhere:
 every required box filled or explicitly left, review page agrees with
@@ -663,3 +663,49 @@ answers, CV attached is the right version, AI-written answers marked,
 nothing stale after edits, no duplicate application. A short truthful
 summary in Bit 10's language — the last gate is information, never an
 auto-submit.
+
+**Built (2026-12-16).** `src/ja/trustcheck.py`: every answer listed with
+provenance (candidate / rule / learned / AI / best-guess / assisted, and
+"source not recorded" honestly where none was kept); best guesses warned
+explicitly on desk, card and export. Review sweep snapshots answer hashes
+in the fill session, so answers edited afterwards (candidate inline,
+worker refill, AI) flag changed-since-review and block "ready" until
+re-swept; re-reporting the old sweep never clears it. The ready verdict
+gates through Bit 10's status model itself (`status.derive(trust=...)`),
+so card/desk/panel/digest share one wording: required
+parked/unaccounted/uninspectable, stale step, review mismatch, missing
+CV, unresolved validation and declaration problems block ready.
+Duplicate warning: exact/fuzzy employer+role and same-host history,
+declined/dismissed respected as set-aside, same-host-different-role no
+false alarm, warning only. Attachments show name/version/date; missing
+blocks, mismatched warns. Sensitive answers (diversity, legal, work
+authorisation, salary, convictions, other-person) flagged "check this"
+without re-banking. Declaration/consent ticks are candidate-only: the
+helper reports who ticked each (candidate, candidate's accept-privacy
+setting, or unknown); a tick with no candidate action blocks ready
+prominently. One-tap edit reuses the guarded inline path and updates the
+check; a markdown export the candidate keeps carries provenance and
+warnings and never a password or code. Desk UI beautified within the
+existing identity (hairlines, grouped collapse with true counts,
+aria-live once per verdict change, keyboard focus, reduced motion kept);
+web bundle rebuilt. Proof: `tests/test_trustcheck.py` (17 tests); full
+suite 914 ran / 1 pre-existing error / 171 skipped (baseline 897/1/171);
+bench + zoo render gate passed (31 zoo fixtures). Limits: snapshot hashes
+prepared answers (page-transformed values are the review sweep's job);
+declaration attribution is helper-observed; duplicate history is what
+Visaly knows. **Bits 11/12 remain PENDING live proof** — harness built,
+live runs on the user's Mac still owed; not done, not faked.
+
+## Bits 11–18 status
+
+| Bit | What | Status | Commit |
+|---|---|---|---|
+| 11 | Live proof harness + live-test pack | **PENDING live proof** (harness built; runs owed on user's Mac) | `f4e5943d1155` |
+| 12 | Real ATS hardening from live evidence | **PENDING** Bit 11 evidence | — |
+| 13 | Guided mode + wrong-account | Done | `f29c99f1d3e4` |
+| 14 | Non-web forms | Done | `b4e1fa7d5a6e` |
+| 15 | Scheduling, references, onboarding | Done | `fbae34a0eb24` |
+| 16 | Embedding + active learning, measured | Done | `10e95407ded4` |
+| 17 | Vision quality / local model | Done | `0832450386a8` |
+| 18 | Pre-submit trust check | Done | this commit |
+

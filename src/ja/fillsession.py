@@ -29,7 +29,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from . import db, ledger as ledger_mod, steps as steps_mod
+from . import db, ledger as ledger_mod, steps as steps_mod, trustcheck
 
 STATES = ("ready", "filling", "waiting-login", "waiting-user", "verifying",
           "done", "parked", "expired")
@@ -316,9 +316,35 @@ def record_result(folder, app_id, result):
         line = steps_mod.graph_summary(graph)
         if line:
             fields["step"] = line[:200]
+    # Bit 18 trust facts the helper/walker observed on the page: which
+    # files attached, declaration ticks and who ticked them, unresolved
+    # validation. Kept with the step graph (labels only, no answers).
+    if graph is not None or result.get("declarations") or result.get("attached"):
+        graph = graph or steps_mod.new_graph()
+        facts = {}
+        if isinstance(result.get("attached"), list):
+            facts["attached"] = [str(a)[:40] for a in result["attached"]][:10]
+        if result.get("needs_cv") is not None:
+            facts["needs_cv"] = bool(result["needs_cv"])
+        if isinstance(result.get("declarations"), list):
+            facts["declarations"] = [
+                {"label": str(d.get("label") or "")[:300],
+                 "ticked": bool(d.get("ticked")),
+                 "ticked_by": str(d.get("ticked_by") or "")[:30],
+                 "required": d.get("required") is not False}
+                for d in result["declarations"] if isinstance(d, dict)][:20]
+        if isinstance(result.get("validation"), list):
+            facts["validation"] = [
+                {"label": str(v.get("label") or "")[:300],
+                 "message": str(v.get("message") or "")[:300]}
+                for v in result["validation"] if isinstance(v, dict)][:20]
+        if facts:
+            graph["trust"] = {**(graph.get("trust") or {}), **facts}
+            fields["steps_json"] = json.dumps(graph, ensure_ascii=False)[:30000]
     verdict = steps_mod.graph_verdict(graph) if graph else {"filled_ok": True}
+    trust_blocked = bool(graph and (graph.get("trust") or {}).get("needs_cv"))
     if result.get("ok") and (not summary or summary.get("filled_ok", True)) \
-            and verdict["filled_ok"]:
+            and verdict["filled_ok"] and not trust_blocked:
         fields.update(state="done", gate_kind=None, reason=None)
     elif result.get("ok"):
         names = ", ".join((summary or {}).get("required_unaccounted") or [])[:200]
@@ -385,6 +411,17 @@ def _merge_steps(folder, app_id, reported):
     if isinstance(reported.get("review"), dict):
         graph["review"] = {k: reported["review"].get(k)
                            for k in ("matched", "mismatched", "not_shown", "clean")}
+        # Bit 18: snapshot answer hashes at the moment the review page was
+        # swept, so a later edit (candidate, worker refill or AI) is
+        # flagged changed-since-review. Only a newly swept review (a new
+        # swept_at) re-snapshots: re-reporting the old sweep after an edit
+        # must not quietly clear the flag.
+        swept_at = reported["review"].get("swept_at")
+        old = graph.get("review_snapshot") or {}
+        if swept_at and swept_at != old.get("swept_at"):
+            graph["review_snapshot"] = {
+                "swept_at": str(swept_at)[:40],
+                "hashes": trustcheck.snapshot_hashes(session.get("answers") or {})}
     if reported.get("draft_saved"):
         graph["draft_saved"] = True
     return graph

@@ -656,12 +656,18 @@ def more(app_id, fields, given, job=None, best=False):
         # a best guess is for this page, outlined to check: never kept with the
         # application, so it cannot refill a later page unasked
         guessed = set(report.get("guessed") or [])
+        # Bit 18: the best-guess *labels* are kept for the trust check's
+        # warning; the guessed values still never are.
         record = keep_answers(state.folder(), app_id, asked,
-                              {k: v for k, v in values.items() if k not in guessed}, report)
+                              {k: v for k, v in values.items() if k not in guessed}, report,
+                              best_guesses=sorted(guessed))
         return {"answers": {label: str(value) for label, value in values.items()},
                 "unanswered": [p["label"] for p in report.get("parked", [])],
                 # where each answer came from: "model" marks the ones the AI wrote
-                "sources": {label: source_of(label, report, record) for label in values},
+                "sources": {label: ("best-guess" if label in guessed
+                                    else source_of(label, report, record))
+                            for label in values},
+                **({"best_guesses": sorted(guessed)} if guessed else {}),
                 # why a question is left to the candidate, where Visaly can say more
                 "why": {p["label"]: p["why"] for p in report.get("parked", []) if p.get("why")},
                 "busy": getattr(answer, "busy", None) or False,

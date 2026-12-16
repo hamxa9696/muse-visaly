@@ -68,6 +68,15 @@
       'state' + (form.status && form.status.tone === 'error' ? ' error'
         : form.status && form.status.tone !== 'ok' ? ' warn' : ''));
     box.append(done);
+    // Bit 18: the same pre-submit verdict as the desk/card, from status
+    if (form.status && form.status.trust) {
+      const trust = form.status.trust;
+      const line = make('div', trust.headline +
+        (trust.warnings && trust.warnings.length ? '. ' + trust.warnings[0] : ''),
+        'state' + (trust.ready ? '' : ' warn'));
+      line.setAttribute('aria-live', 'polite');
+      box.append(line);
+    }
     if ((form.missing || []).length) {
       box.append(make('div', 'Still for you to answer on the page:', 'tip'));
       const list = make('ul', '', 'left');
