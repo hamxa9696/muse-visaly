@@ -1,0 +1,48 @@
+<title>Add-another, conditional, duplicate labels</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Employer": "Northwind Ltd",
+  "Job title": "Engineer",
+  "Require sponsorship": "Yes",
+  "Sponsorship details": "Skilled Worker visa"
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Employer": "Northwind Ltd",
+  "Job title": "Engineer",
+  "Require sponsorship": "Yes",
+  "Sponsorship details": "Skilled Worker visa"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('Full name',{required:true});
+zooText('Email',{type:'email',required:true});
+zooText('Employer',{});
+zooText('Job title',{});
+var add=zooEl('button',{type:'button'},'Add another employer');
+add.addEventListener('click',function(){
+  zooText('Employer',{});
+  zooText('Job title',{});
+});
+document.getElementById('form').appendChild(add);
+var sponsor=zooChoices('Require sponsorship',['Yes','No'],{});
+var detailsWrap=document.createElement('div'); detailsWrap.style.display='none';
+document.getElementById('form').appendChild(detailsWrap);
+sponsor.addEventListener('change',function(){
+  var on=sponsor.querySelector('input:checked');
+  if(on && on.parentNode.textContent.trim()==='Yes' && !detailsWrap.firstChild){
+    detailsWrap.style.display='';
+    var lab=document.createElement('label'); lab.textContent='Sponsorship details ';
+    var input=document.createElement('input'); input.required=true;
+    lab.appendChild(input); detailsWrap.appendChild(lab);
+    benchControlled(input,'Sponsorship details');
+  }
+});
+zooSubmit();
+
+</script>

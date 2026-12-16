@@ -98,9 +98,18 @@ def reconcile(inventories, outcomes=None):
                 order.append(identity)
             held["sources"] = sorted(set(held["sources"]) | {source})
             held["members"] += 1
-            # the fullest label any inventory gives it; a group keeps its question
+            # the fullest label any inventory gives it; a group keeps its
+            # question (a phone composite is the number's question, never
+            # its country-code menu's)
             label = str(entry.get("label") or "").strip()
-            if len(label) > len(held["label"]):
+            calling = re.search(r"country code|calling code", label, re.I)
+            held_calling = re.search(r"country code|calling code",
+                                     held["label"], re.I)
+            if label and not calling and (held_calling or not held["label"] or
+                                          (not identity.startswith("group:") and
+                                           len(label) > len(held["label"]))):
+                held["label"] = label[:300]
+            elif label and not held["label"]:
                 held["label"] = label[:300]
             held["type"] = held["type"] or str(entry.get("type") or "")
             held["role"] = held["role"] or str(entry.get("role") or "")
@@ -123,7 +132,7 @@ def reconcile(inventories, outcomes=None):
         if outcome == "filled" and (held["type"] in ("file", "listbox", "combobox",
                                                      "radio", "checkbox", "dateparts")
                                     or held["role"] in ("combobox", "listbox", "radio",
-                                                        "checkbox")):
+                                                        "checkbox", "switch")):
             # a label alone never proves a typing box still holds its answer:
             # value_present, read back from the page, does that
             held["filled"] = True

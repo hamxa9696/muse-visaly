@@ -1,0 +1,325 @@
+{
+ "version": 1,
+ "fixtures": [
+  {
+   "id": "kit-native",
+   "kind": "kit",
+   "name": "Native HTML",
+   "file": "fixtures/kit-native.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "Country of residence",
+    "Skills",
+    "Years of experience",
+    "Current employer"
+   ]
+  },
+  {
+   "id": "kit-react-select",
+   "kind": "kit",
+   "name": "React Select",
+   "file": "fixtures/kit-react-select.html",
+   "controls": [
+    "Full name",
+    "Seniority",
+    "Skills",
+    "Location (city)",
+    "Department"
+   ]
+  },
+  {
+   "id": "kit-virtual",
+   "kind": "kit",
+   "name": "Virtualised and async lists",
+   "file": "fixtures/kit-virtual.html",
+   "controls": [
+    "Full name",
+    "Primary skill",
+    "School",
+    "Department"
+   ]
+  },
+  {
+   "id": "kit-mui",
+   "kind": "kit",
+   "name": "MUI",
+   "file": "fixtures/kit-mui.html",
+   "controls": [
+    "Full name",
+    "Email address",
+    "Work type",
+    "Notice period",
+    "Available from",
+    "Willing to travel"
+   ]
+  },
+  {
+   "id": "kit-antd",
+   "kind": "kit",
+   "name": "Ant Design",
+   "file": "fixtures/kit-antd.html",
+   "controls": [
+    "Full name",
+    "Department",
+    "Start date",
+    "Work pattern",
+    "Languages"
+   ]
+  },
+  {
+   "id": "kit-radix-headless",
+   "kind": "kit",
+   "name": "Radix / Headless UI",
+   "file": "fixtures/kit-radix-headless.html",
+   "controls": [
+    "Full name",
+    "Notice period",
+    "Relocate",
+    "Right to work",
+    "Consent to contact"
+   ]
+  },
+  {
+   "id": "kit-chakra-prime",
+   "kind": "kit",
+   "name": "Chakra / PrimeReact",
+   "file": "fixtures/kit-chakra-prime.html",
+   "controls": [
+    "Full name",
+    "Country",
+    "Skills",
+    "Date of birth",
+    "Postcode"
+   ]
+  },
+  {
+   "id": "kit-select2-chosen",
+   "kind": "kit",
+   "name": "Select2 / Chosen",
+   "file": "fixtures/kit-select2-chosen.html",
+   "controls": [
+    "Full name",
+    "Country of residence",
+    "Languages"
+   ]
+  },
+  {
+   "id": "kit-dates-phone",
+   "kind": "kit",
+   "name": "Datepickers and intl phone",
+   "file": "fixtures/kit-dates-phone.html",
+   "controls": [
+    "Full name",
+    "Date of birth",
+    "Available from",
+    "Mobile number",
+    "Start date"
+   ]
+  },
+  {
+   "id": "kit-rich-upload",
+   "kind": "kit",
+   "name": "Rich text, dropzone, signature",
+   "file": "fixtures/kit-rich-upload.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "Resume",
+    "Additional information",
+    "Signature"
+   ],
+   "parked": [
+    "Signature"
+   ],
+   "candidate_answers": {
+    "Notice period": "1 month"
+   },
+   "after_controls": [
+    "Notice period"
+   ]
+  },
+  {
+   "id": "kit-dynamic",
+   "kind": "kit",
+   "name": "Add-another, conditional, duplicate labels",
+   "file": "fixtures/kit-dynamic.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "Employer",
+    "Job title",
+    "Require sponsorship",
+    "Sponsorship details"
+   ],
+   "candidate_click": "Add another employer",
+   "after_controls": [
+    "Employer",
+    "Job title"
+   ]
+  },
+  {
+   "id": "ats-greenhouse",
+   "kind": "ats",
+   "name": "Greenhouse",
+   "file": "fixtures/ats-greenhouse.html",
+   "controls": [
+    "First name",
+    "Last name",
+    "Email",
+    "Phone",
+    "Resume",
+    "LinkedIn profile",
+    "How did you hear about this job?",
+    "Cover letter",
+    "Gender"
+   ]
+  },
+  {
+   "id": "ats-lever",
+   "kind": "ats",
+   "name": "Lever",
+   "file": "fixtures/ats-lever.html",
+   "controls": [
+    "Resume",
+    "Full name",
+    "Email",
+    "Phone",
+    "Current company",
+    "LinkedIn URL",
+    "Additional information"
+   ]
+  },
+  {
+   "id": "ats-ashby",
+   "kind": "ats",
+   "name": "Ashby",
+   "file": "fixtures/ats-ashby.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "Location",
+    "Authorised to work",
+    "Require sponsorship",
+    "Resume"
+   ]
+  },
+  {
+   "id": "ats-workday",
+   "kind": "ats",
+   "name": "Workday (multi-step)",
+   "file": "fixtures/ats-workday.html",
+   "controls": [
+    "First name",
+    "Last name",
+    "Email",
+    "Phone",
+    "Country",
+    "Job title",
+    "Employer",
+    "Years of experience"
+   ],
+   "candidate_click": "Next",
+   "steps": [
+    [
+     "First name",
+     "Last name",
+     "Email",
+     "Phone",
+     "Country"
+    ],
+    [
+     "Job title",
+     "Employer",
+     "Years of experience"
+    ]
+   ]
+  },
+  {
+   "id": "ats-smartrecruiters",
+   "kind": "ats",
+   "name": "SmartRecruiters",
+   "file": "fixtures/ats-smartrecruiters.html",
+   "controls": [
+    "First name",
+    "Last name",
+    "Email",
+    "Phone",
+    "City",
+    "Notice period",
+    "Resume"
+   ]
+  },
+  {
+   "id": "ats-icims",
+   "kind": "ats",
+   "name": "iCIMS",
+   "file": "fixtures/ats-icims.html",
+   "controls": [
+    "First name",
+    "Last name",
+    "Email",
+    "Country",
+    "State",
+    "Zip code",
+    "Resume"
+   ]
+  },
+  {
+   "id": "ats-taleo",
+   "kind": "ats",
+   "name": "Taleo",
+   "file": "fixtures/ats-taleo.html",
+   "controls": [
+    "First name",
+    "Last name",
+    "Email",
+    "Date of birth",
+    "Highest education",
+    "Resume"
+   ]
+  },
+  {
+   "id": "ats-successfactors",
+   "kind": "ats",
+   "name": "SuccessFactors",
+   "file": "fixtures/ats-successfactors.html",
+   "controls": [
+    "First name",
+    "Last name",
+    "Email",
+    "Country",
+    "Available from",
+    "Resume"
+   ]
+  },
+  {
+   "id": "ats-workable",
+   "kind": "ats",
+   "name": "Workable",
+   "file": "fixtures/ats-workable.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "Phone",
+    "Resume",
+    "Cover letter",
+    "Summary"
+   ]
+  },
+  {
+   "id": "ats-bamboohr",
+   "kind": "ats",
+   "name": "BambooHR",
+   "file": "fixtures/ats-bamboohr.html",
+   "controls": [
+    "First name",
+    "Last name",
+    "Email",
+    "Phone",
+    "Earliest start date",
+    "Resume"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,30 @@
+<title>Workable</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Phone": "+44 7700 900123",
+  "Summary": "Engineer with eight years of experience.",
+  "Resume": null,
+  "Cover letter": null
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Phone": "+44 7700 900123",
+  "Summary": "Engineer with eight years of experience.",
+  "Resume": "CV",
+  "Cover letter": "Cover letter"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('Full name',{required:true}); zooText('Email',{type:'email',required:true});
+zooIntlTel('Phone',{});
+zooUpload('Resume',{dropzone:true,required:true});
+zooUpload('Cover letter',{dropzone:true});
+zooRich('Summary',{});
+zooSubmit('Submit application');
+
+</script>

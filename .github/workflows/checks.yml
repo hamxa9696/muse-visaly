@@ -26,10 +26,15 @@ jobs:
           python -m playwright install chromium
       - name: Unit tests
         run: python -m unittest discover -s tests -q
-      - name: Form-filling bench (the helper fills every kind of control, in a real browser)
+      - name: Form-filling bench and form zoo (the helper fills every kind of control, in a real browser)
+        # run even when an unrelated unit test is red, so the form gate is
+        # never silently skipped
+        if: ${{ !cancelled() }}
         env:
           JA_TEST_RENDER: "1"
-        run: python -m unittest discover -s tests -p "test_bench.py" -v
+          PYTHONPATH: ../src
+        run: python -m unittest test_bench test_zoo -v
+        working-directory: tests
       - name: Writer check runs (no writer on this machine is expected)
         shell: bash
         run: python -m ja.writer_check || [ $? -eq 3 ]

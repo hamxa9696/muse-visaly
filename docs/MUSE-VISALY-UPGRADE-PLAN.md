@@ -114,7 +114,7 @@ pages, no fixed sleeps added. Limit: a plain-div click handler with no role
 or tab stop is invisible to all three inventories (Bit 8 vision rescue).
 Next: Bit 3.
 
-## Bit 3 — The form zoo: proof, per control kit and ATS
+## Bit 3 — The form zoo: proof, per control kit and ATS — DONE
 
 **Build.** Fixture pages reproducing each kit's real behaviour (native,
 React Select, MUI, Ant Design, Radix, Headless UI, Chakra, PrimeReact,
@@ -126,6 +126,20 @@ controls; worker fills or parks each with a reason; read-back verifies.
 **Cases.** Searchable/async dropdowns, type-ahead from server, masked
 inputs, segmented date/phone, multi-select chips, yes/no button pairs,
 add-another blocks, file upload variants, signature pads (park).
+
+**Evidence.** `tests/zoo/`: 21 fixtures (11 kit/dynamic, 10 ATS), 123
+expected controls, manifest-indexed, self-contained vanilla JS (no CDN or
+vendored framework), fictional profile only. Gate in `tests/test_zoo.py`
+(real Chromium under `JA_TEST_RENDER`, CI render step on Windows/Mac):
+ledger inventory finds 100% of expected controls per fixture, values read
+back from page state, required signature parks and blocks the filled
+verdict, Submit never pressed. Driver/ledger fixes the zoo forced are
+listed in `docs/FORM-FILLING.md` (dropdown-heavy form detection,
+multi-selects and tick groups taking every named choice, switches,
+sliders, readonly calendar picking, segmented dates, intl-tel dial-code
+choice, virtualised-list scrolling, ledger naming for list buttons /
+pressed groups / uploads / signature). Limit: faithful simulations, not
+live kits/ATS. Next: Bit 4.
 
 ## Bit 4 — Smarter question understanding (worker first, AI backup)
 

@@ -1,0 +1,30 @@
+<title>Taleo</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "First name": "Alex",
+  "Last name": "Rivera",
+  "Email": "alex@example.com",
+  "Date of birth": "1990-04-15",
+  "Highest education": "Bachelor's degree",
+  "Resume": null
+ },
+ "read": {
+  "First name": "Alex",
+  "Last name": "Rivera",
+  "Email": "alex@example.com",
+  "Date of birth": "1990-04-15",
+  "Highest education": "Bachelor's degree",
+  "Resume": "CV"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('First name',{required:true}); zooText('Last name',{required:true});
+zooText('Email',{type:'email',required:true});
+zooSegmentedDate('Date of birth',{});
+zooNativeSelect('Highest education',["High school","Bachelor's degree","Master's degree","Doctorate"],{});
+zooUpload('Resume',{button:'Attach file',required:true});
+zooSubmit('Submit');
+
+</script>

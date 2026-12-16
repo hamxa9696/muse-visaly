@@ -382,7 +382,8 @@ async (data) => {
     // a date asked as day, month and year lists: one question, named by its box
     var parts = {};
     out.forEach(function (f) {
-      var part = f.type === 'select' && (key(f.label).match(/^(day|month|year)$/) || [])[1];
+      var part = ['select', 'text', 'number'].indexOf(f.type) >= 0 &&
+        (key(f.label).match(/^(day|month|year)$/) || [])[1];
       // (inspect runs before the helpers further down are set: the page is asked directly)
       var el = part && deepOne('[data-rc="' + f.id + '"]');
       var box = el && el.closest('fieldset, [role=group]');
@@ -665,7 +666,15 @@ async (data) => {
     var has = function (r) { return roles.indexOf(r) >= 0; };
     var file = fields.some(function (f) { return f.type === 'file'; });
     var personal = ['name', 'email', 'phone'].filter(has).length;
-    if (file || personal >= 2 || (visibleTyped.length >= 3 && !has('search'))) { return 'form'; }
+    // a form drawn mostly as lists and choices (React Select, Workday) has few
+    // typed boxes: its questions still make it a form, unless it is a search
+    var questions = fields.filter(function (f) {
+      return ['listbox', 'select', 'radio', 'checkbox', 'date', 'dateparts', 'range']
+        .indexOf(f.type) >= 0;
+    }).length;
+    if (file || personal >= 2 || (visibleTyped.length >= 3 && !has('search')) ||
+        (!has('search') && personal >= 1 && visibleTyped.length + questions >= 3) ||
+        (!has('search') && questions >= 5)) { return 'form'; }
     if (has('email') && visibleTyped.length <= 2 && !has('search')) {
       // an email box with a "continue" or "sign up" button is a step towards an account; one
       // with "subscribe" (job alerts, a newsletter) is not the application at all
@@ -1099,8 +1108,13 @@ async (data) => {
     }
     if (!el || el.tagName !== 'INPUT') { return el ? words(el) : ''; }
     var holder = el.closest('[class*=control], [class*=container]');
-    var v = holder && holder.parentElement &&
-      holder.parentElement.querySelector('[class*=single-value], [class*=singleValue]');
+    var scope = holder && holder.parentElement;
+    var chips = scope && scope.querySelectorAll(
+      '[class*=multi-value], [class*=multiValue], [class*=Chip]');
+    if (chips && chips.length) {
+      return [].slice.call(chips).map(words).join(', ');
+    }
+    var v = scope && scope.querySelector('[class*=single-value], [class*=singleValue]');
     return v ? words(v) : '';
   };
   // Education lists that offer "Other" for a school or subject they do not know; their
@@ -1237,7 +1251,7 @@ async (data) => {
         await wait(120);
         before = optionsOf(el).map(words).join('|');
         typeInto(el, tries[i]);
-      } else { el.click(); }
+      } else if (el.getAttribute('aria-expanded') !== 'true') { el.click(); }
       var choices = await settled(el, typing && tries[i] ? 3000 : 1200, before, function (items) {
         var said = items.map(words);
         return (fits.want !== undefined && bestOption(said, fits.want) >= 0) || said.some(fits);
@@ -1249,6 +1263,27 @@ async (data) => {
       }
       var best = fits.want === undefined ? -1 : bestOption(choices.map(words), fits.want);
       var pick = best >= 0 ? choices[best] : choices.filter(function (o) { return fits(words(o)); })[0];
+      if (!pick && choices.length) {
+        // a virtualised list renders only a window of its choices: scroll it
+        // through, reading each window, until the choice wanted is drawn
+        var scroller = choices[0].parentElement;
+        while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 4 &&
+               /auto|scroll/.test(getComputedStyle(scroller).overflowY))) {
+          scroller = scroller.parentElement;
+        }
+        for (var step = 0; scroller && step < 40 && !pick; step += 1) {
+          var beforeTop = scroller.scrollTop;
+          scroller.scrollTop = beforeTop + Math.max(60, scroller.clientHeight - 24);
+          scroller.dispatchEvent(new Event('scroll', {bubbles: true}));
+          await wait(90);
+          choices = optionsOf(el);
+          seenIn(el, choices);
+          best = fits.want === undefined ? -1 : bestOption(choices.map(words), fits.want);
+          pick = best >= 0 ? choices[best]
+            : choices.filter(function (o) { return fits(words(o)); })[0];
+          if (scroller.scrollTop === beforeTop) { break; }
+        }
+      }
       if (!pick && other && (!typing || i === tries.length - 1)) {
         pick = choices.filter(function (o) { return /^other\b/.test(key(words(o))); })[0];
       }
@@ -1308,6 +1343,115 @@ async (data) => {
     if (!el) { return false; }
     if (el.tagName === 'INPUT') { return el.checked; }
     return el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
+  };
+  // A readonly date box with a calendar button (MUI, Ant, PrimeReact): open
+  // the calendar, walk its months to the answer's, press the day. Only the
+  // day press sets the page's own state; writing the box would not.
+  var pickDate = async function (el, want) {
+    var d = dateOf(want);
+    if (!d) { return false; }
+    var opener = null;
+    for (var box = el.parentElement, up = 0; box && up < 4 && !opener; up += 1) {
+      opener = [].slice.call(box.querySelectorAll('button')).filter(function (b) {
+        return /calendar|choose date|open.*date|date.*picker/i
+          .test(b.getAttribute('aria-label') || '') ||
+          b.getAttribute('aria-haspopup') === 'dialog';
+      })[0];
+      box = box.parentElement;
+    }
+    if (!opener) { return false; }
+    opener.click();
+    await wait(250);
+    for (var hop = 0; hop < 36; hop += 1) {
+      var panels = deepAll('[role=dialog], [role=grid], [class*=calendar i], [class*=datepicker i]')
+        .filter(shown);
+      var panel = panels[panels.length - 1];
+      if (!panel) { break; }
+      var head = String(panel.getAttribute('aria-label') || panel.innerText || '');
+      var said = head.match(new RegExp('(' + MONTHS.join('|') + ')[a-z]*\\s+(\\d{4})', 'i'));
+      var grid = panel.querySelector('[role=grid]') || panel;
+      var gridSaid = String(grid.getAttribute('aria-label') || '')
+        .match(new RegExp('(' + MONTHS.join('|') + ')[a-z]*\\s+(\\d{4})', 'i'));
+      said = gridSaid || said;
+      if (said) {
+        var at = MONTHS.indexOf(said[1].toLowerCase().slice(0, 3)) + 1;
+        var diff = (d.year - (+said[2])) * 12 + (d.month - at);
+        if (diff !== 0) {
+          var nav = [].slice.call(panel.querySelectorAll('button')).filter(function (b) {
+            return (diff > 0 ? /next/i : /prev/i)
+              .test(b.getAttribute('aria-label') || b.textContent || '');
+          })[0];
+          if (!nav) { break; }
+          nav.click();
+          await wait(90);
+          continue;
+        }
+      }
+      var days = [].slice.call(panel.querySelectorAll(
+        'button, [role=gridcell], [role=button], td')).filter(function (b) {
+        return shown(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true';
+      });
+      var day = days.filter(function (b) {
+        var label = b.getAttribute('aria-label') || '';
+        return new RegExp('^' + d.day + '\\s+' + MONTHS[d.month - 1], 'i').test(label) ||
+          new RegExp(MONTHS[d.month - 1] + '[a-z]*\\s+' + d.day + '\\b', 'i').test(label);
+      })[0] || days.filter(function (b) {
+        return words(b) === String(d.day) &&
+          !/outside|other-month|disabled/i.test(String(b.className || ''));
+      })[0];
+      if (!day) { break; }
+      day.click();
+      await wait(180);
+      return !!el.value;
+    }
+    el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    return false;
+  };
+  // A phone box with its own country-code menu (intl-tel-input): the menu
+  // holds the +code as state beside the number, so the code is chosen there
+  // and only the national part is typed. Returns what to type.
+  var callingCode = async function (el, want) {
+    var m = String(want || '').match(/^\+(\d{1,4})[\s\-.]?(.*)$/);
+    if (!m) { return want; }
+    var button = null;
+    for (var box = el.parentElement, up = 0; box && up < 4 && !button; up += 1) {
+      button = [].slice.call(box.querySelectorAll('button')).filter(function (b) {
+        return /country code|calling code|dial/i.test(b.getAttribute('aria-label') || '');
+      })[0];
+      box = box.parentElement;
+    }
+    if (!button) { return want; }
+    var national = m[2].replace(/^[\s\-.]+/, '');
+    if ((button.getAttribute('aria-label') || '').indexOf('+' + m[1]) >= 0 ||
+        words(button) === '+' + m[1]) { return national; }
+    button.click();
+    await wait(200);
+    var options = deepAll('[role=option], [role=menuitem]').filter(shown);
+    var hit = options.filter(function (o) {
+      return words(o).indexOf('+' + m[1]) >= 0;
+    })[0];
+    if (!hit) {
+      var search = deepAll('input').filter(function (i) {
+        return shown(i) && i !== el &&
+          /search|country/i.test((i.getAttribute('aria-label') || '') + ' ' +
+            (i.getAttribute('placeholder') || ''));
+      })[0];
+      if (search) {
+        typeInto(search, '+' + m[1]);
+        await wait(250);
+        options = deepAll('[role=option], [role=menuitem]').filter(shown);
+        hit = options.filter(function (o) {
+          return words(o).indexOf('+' + m[1]) >= 0;
+        })[0];
+      }
+    }
+    if (!hit) {
+      el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+      return want;
+    }
+    hit.click();
+    await wait(150);
+    return national;
   };
   var tick = async function (el) {
     if (!isOn(el)) { el.click(); }
@@ -1797,6 +1941,26 @@ async (data) => {
           if (f.required) { leave(f, f.type === 'radio' ? null : el); } else { keepAsked(f, el); }
           continue;
         }
+        if (f.type === 'radio' && f.many) {  // tick boxes: every choice named
+          var named = String(want).split(/[,;\n]/).map(function (x) { return x.trim(); })
+            .filter(Boolean);
+          var wantedAt = named.map(function (one) { return bestOption(f.options, one); });
+          if (wantedAt.some(function (at) { return at < 0; })) {
+            if (f.required) { leave(f, null, 'nomatch'); } else { keepAsked(f, null); }
+            continue;
+          }
+          var allOn = true;
+          for (var oi = 0; oi < f.options.length; oi += 1) {
+            var boxEl = byId(f.id + ':' + oi);
+            if (!boxEl) { continue; }
+            if (wantedAt.indexOf(oi) >= 0) { allOn = (await tick(boxEl)) && allOn; }
+            else if (isOn(boxEl)) { boxEl.click(); }
+            unmark(boxEl);
+          }
+          if (!allOn) { leave(f, null, 'page'); continue; }
+          done.filled += 1;
+          continue;
+        }
         if (f.type === 'radio') {
           var at = bestOption(f.options, want);
           if (at < 0) { if (f.required) { leave(f, null, 'nomatch'); } else { keepAsked(f, null); } continue; }
@@ -1814,6 +1978,14 @@ async (data) => {
           ['day', 'month', 'year'].forEach(function (part) {
             var sel = f.parts[part] !== undefined && byId(f.parts[part]);
             if (!sel || !when) { return; }
+            if (sel.tagName === 'INPUT') {  // segmented boxes: DD / MM / YYYY
+              var text = part === 'year' ? String(when[part])
+                : ('0' + when[part]).slice(-2);
+              put(sel, text);
+              filledEls.push([sel, text]);
+              if (!sel.value) { allSet = false; }
+              return;
+            }
             var o = partOption(sel, part, when[part]);
             if (o) { put(sel, o.value); filledEls.push([sel, o.value]); } else { allSet = false; }
           });
@@ -1823,16 +1995,38 @@ async (data) => {
         }
         if (!el) { continue; }
         if (f.type === 'checkbox') {
-          if (['yes', 'true', 'checked'].indexOf(want.toLowerCase()) >= 0) {
+          var says = want.toLowerCase();
+          if (['yes', 'true', 'checked', 'on'].indexOf(says) >= 0) {
             if (!(await tick(el))) { leave(f, el, 'page'); continue; }
+            unmark(el);
+            done.filled += 1;
+          } else if (['no', 'false', 'unchecked', 'off'].indexOf(says) >= 0) {
+            if (isOn(el)) { el.click(); await wait(120); }
+            if (isOn(el)) { leave(f, el, 'page'); continue; }
             unmark(el);
             done.filled += 1;
           }
           continue;
         }
         if (f.type === 'select') {
-          var option = el.options[bestOption([].slice.call(el.options).map(function (o) { return o.text; }), want)];
-          if (!option) { leave(f, el, 'nomatch'); continue; }
+          var optionTexts = [].slice.call(el.options).map(function (o) { return o.text; });
+          if (el.multiple) {  // every choice named, none of the others
+            var picks = String(want).split(/[,;\n]/).map(function (x) { return x.trim(); })
+              .filter(Boolean)
+              .map(function (one) { return el.options[bestOption(optionTexts, one)]; });
+            if (!picks.length || picks.some(function (o) { return !o || o.disabled; })) {
+              leave(f, el, 'nomatch'); continue;
+            }
+            [].slice.call(el.options).forEach(function (o) {
+              o.selected = picks.indexOf(o) >= 0;
+            });
+            changed(el);
+            unmark(el);
+            done.filled += 1;
+            continue;
+          }
+          var option = el.options[bestOption(optionTexts, want)];
+          if (!option || option.disabled) { leave(f, el, 'nomatch'); continue; }
           put(el, option.value);
           unmark(el);
           filledEls.push([el, option.value]);
@@ -1842,6 +2036,40 @@ async (data) => {
         if (f.type === 'listbox') {  // a list that opens: open it (typing to narrow it) and pick
           var fits = fitsFor(f.label, want);
           if (fits(shownValue(el))) { done.filled += 1; continue; }
+          var parts = String(want).split(/[,;\n]/).map(function (x) { return x.trim(); })
+            .filter(Boolean);
+          var multi = el.getAttribute('aria-multiselectable') === 'true' ||
+            !!(el.closest('[class*=control], [class*=container]') &&
+               el.closest('[class*=control], [class*=container]').parentElement &&
+               el.closest('[class*=control], [class*=container]').parentElement
+                 .querySelector('[class*=multi-value], [class*=multiValue], [class*=Chip]'));
+          if (!multi && parts.length > 1 && el.tagName === 'INPUT') {
+            // the list itself says whether it takes many: open it and look
+            openTyping(el);
+            await wait(200);
+            var listId = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
+            var listBox = listId && byIdDeep(listId);
+            multi = !!(listBox && listBox.getAttribute('aria-multiselectable') === 'true');
+            if (!multi) {
+              el.dispatchEvent(new KeyboardEvent('keydown',
+                {key: 'Escape', keyCode: 27, bubbles: true}));
+              await wait(80);
+            }
+          }
+          if (multi && parts.length > 1) {
+            var every = true;
+            for (var pi = 0; pi < parts.length; pi += 1) {
+              if (key(shownValue(el)).indexOf(key(parts[pi])) >= 0) { continue; }
+              every = await choose(el, searchesFor(f.label, parts[pi]),
+                fitsFor(f.label, parts[pi]), false) && every;
+            }
+            el.dispatchEvent(new KeyboardEvent('keydown',
+              {key: 'Escape', keyCode: 27, bubbles: true}));
+            el.blur();
+            if (every) { unmark(el); done.filled += 1; continue; }
+            retry.push({f: f, el: el, want: want, kind: 'listbox'});
+            continue;
+          }
           if (await choose(el, searchesFor(f.label, want), fits, EDU_OTHER.test(k))) {
             unmark(el);
             done.filled += 1;
@@ -1856,7 +2084,25 @@ async (data) => {
           done.filled += 1;
           continue;
         }
+        if (f.type === 'range') {  // a slider: the number, within its own bounds
+          var num = oneNumber(want);
+          if (!num) { leave(f, el, 'nomatch'); continue; }
+          var lo = parseFloat(el.min), hi = parseFloat(el.max), atNum = parseFloat(num);
+          if (!isNaN(lo)) { atNum = Math.max(lo, atNum); }
+          if (!isNaN(hi)) { atNum = Math.min(hi, atNum); }
+          put(el, String(atNum));
+          if (parseFloat(el.value) !== atNum) { leave(f, el, 'page'); continue; }
+          unmark(el);
+          done.filled += 1;
+          continue;
+        }
         if (['text', 'email', 'tel', 'url', 'number', 'date', 'textarea'].indexOf(f.type) >= 0) {
+          if (el.readOnly && f.datepicker) {
+            if (await pickDate(el, want)) { unmark(el); done.filled += 1; }
+            else { leave(f, el, 'page'); }
+            continue;
+          }
+          if (f.type === 'tel') { want = await callingCode(el, want); }
           if (f.type === 'text') {  // a date box with a shape of its own
             want = shaped(want, [el.getAttribute('placeholder'), f.hint, f.label].join(' '));
           }

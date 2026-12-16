@@ -1,0 +1,28 @@
+<title>Datepickers and intl phone</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Date of birth": "1990-04-15",
+  "Available from": "2027-02-01",
+  "Mobile number": "+353 87 123 4567",
+  "Start date": "2027-03-01"
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Date of birth": "1990-04-15",
+  "Available from": "02/01/2027",
+  "Mobile number": "+353871234567",
+  "Start date": "01/03/2027"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('Full name',{required:true});
+zooSegmentedDate('Date of birth',{required:true});
+zooCalendar('Available from',{format:'mdy',placeholder:'MM/DD/YYYY',month:1,year:2027});
+zooIntlTel('Mobile number',{required:true});
+zooText('Start date',{placeholder:'DD/MM/YYYY'});
+zooSubmit();
+
+</script>

@@ -1,0 +1,34 @@
+<title>Lever</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Phone": "+44 7700 900123",
+  "Current company": "Northwind Ltd",
+  "LinkedIn URL": "https://www.linkedin.com/in/example",
+  "Resume": null,
+  "Additional information": "Available in one month."
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Phone": "+44 7700 900123",
+  "Current company": "Northwind Ltd",
+  "LinkedIn URL": "https://www.linkedin.com/in/example",
+  "Resume": "CV",
+  "Additional information": "Available in one month."
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooUpload('Resume',{dropzone:true,button:'Upload resume',required:true,onFile:function(){
+  setTimeout(function(){var inputs=document.querySelectorAll('input');
+    inputs[1].value='Parsed Wrongname'; inputs[1].dispatchEvent(new Event('input',{bubbles:true}));},350);}});
+zooText('Full name',{required:true}); zooText('Email',{type:'email',required:true});
+zooText('Phone',{type:'tel'}); zooText('Current company',{});
+zooText('LinkedIn URL',{type:'url'});
+zooRich('Additional information',{});
+zooSubmit('Submit application');
+
+</script>

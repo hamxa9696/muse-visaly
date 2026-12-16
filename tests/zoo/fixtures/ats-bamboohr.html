@@ -1,0 +1,29 @@
+<title>BambooHR</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "First name": "Alex",
+  "Last name": "Rivera",
+  "Email": "alex@example.com",
+  "Phone": "+44 7700 900123",
+  "Earliest start date": "2027-02-01",
+  "Resume": null
+ },
+ "read": {
+  "First name": "Alex",
+  "Last name": "Rivera",
+  "Email": "alex@example.com",
+  "Phone": "+44 7700 900123",
+  "Earliest start date": "2027-02-01",
+  "Resume": "CV"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('First name',{required:true}); zooText('Last name',{required:true});
+zooText('Email',{type:'email',required:true}); zooText('Phone',{type:'tel'});
+zooText('Earliest start date',{placeholder:'YYYY-MM-DD'});
+zooUpload('Resume',{button:'Choose file',required:true});
+zooSubmit('Submit application');
+
+</script>

@@ -354,3 +354,48 @@ were added. Honest limits: a control with no role, no tab stop and no native
 element (a click handler on a plain div) is invisible to all three
 inventories — that is Bit 8's vision rescue; a closed component or
 cross-origin frame can be accounted and parked, not read.
+
+## The form zoo: proof per control kit and ATS (Muse Visaly Bit 3)
+
+`tests/zoo/` holds 21 self-contained fixture pages (123 expected controls)
+reproducing each kit's real behaviour in vanilla JS — native HTML, React
+Select, MUI, Ant Design, Radix/Headless UI, Chakra/PrimeReact,
+Select2/Chosen, calendar and segmented datepickers, intl-tel-input phone,
+rich text, dropzones, virtualised and async lists, masked inputs,
+multi-select chips, yes/no button pairs, add-another blocks, a signature
+pad — and each ATS shape (Greenhouse, Lever, Ashby, Workday multi-step,
+SmartRecruiters, iCIMS, Taleo, SuccessFactors, Workable, BambooHR) as a
+structural/behavioural reproduction. No CDN or vendored framework (the
+driver is what is under test; nothing is fetched in tests, same on Mac and
+Windows), no scraped employer pages, fictional profile only. The manifest
+(`tests/zoo/manifest.json`) indexes kit/ATS, expected controls and parked
+dispositions so future bits add fixtures easily; `tests/zoo/README.md`
+explains how.
+
+Gate (`tests/test_zoo.py`, real Chromium under `JA_TEST_RENDER`, in CI on
+Windows and Mac): per fixture the Bit 2 ledger inventory finds 100% of the
+expected controls (duplicates counted), the worker fills each one verified
+by reading the page's own state back, or parks it with a reason — the
+required signature pad parks and blocks the filled verdict — and Submit is
+never pressed. Static manifest tests run everywhere.
+
+The zoo forced these general driver/ledger fixes (behaviour-based, no
+fixture hacks): a form drawn mostly as lists/choices is recognised as a
+form; multi-selects (native, chips, Select2) take every named choice and
+only those; tick-box groups tick every named choice; switches are read and
+set both ways; sliders are set within their bounds with events; readonly
+calendar datepickers are opened, month-walked and day-pressed; segmented
+DD/MM/YYYY boxes fill as one date; an intl-tel country menu is chosen by
+dial code and only the national number typed; virtualised lists are
+scrolled window by window until the choice is drawn; an already-open list
+is not toggled shut when picking the next chip; the ledger counts listbox
+buttons, pressed-button groups, switches, file uploads and signature
+canvases as the questions they are (named by their group/legend, phone
+composites by the number's label), and an open choice list is not a second
+question. Existing values are replaced (clearable combobox, wrong email),
+async/type-ahead options are waited for, grouped options work and disabled
+ones are never taken, conditional and add-another fields are filled on
+later rounds, an upload parse-prefill overwrite is put back, and DMY/MDY/
+ISO date shapes are honoured. Honest limit: these are faithful simulations,
+not the real kits or live ATS pages — real-kit drift is what the bench's
+saved forms and later bits keep proving against.

@@ -1,0 +1,28 @@
+<title>Chakra / PrimeReact</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Country": "United Kingdom",
+  "Skills": "Python, SQL",
+  "Date of birth": "1990-04-15",
+  "Postcode": "SW1A 1AA"
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Country": "United Kingdom",
+  "Skills": "Python, SQL",
+  "Date of birth": "15/04/1990",
+  "Postcode": "SW1A 1AA"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('Full name',{required:true});
+zooListButton('Country',['Ireland','United Kingdom','United States','Germany'],{filter:true,required:true});
+zooCombo('Skills',['Python','SQL','Go','Rust'],{multi:true});
+zooText('Date of birth',{placeholder:'DD/MM/YYYY',mask:'date'});
+zooText('Postcode',{mask:'postcode'});
+zooSubmit();
+
+</script>

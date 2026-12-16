@@ -1,0 +1,31 @@
+<title>MUI</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Email address": "alex@example.com",
+  "Work type": "Hybrid",
+  "Notice period": "1 month",
+  "Available from": "2027-02-01",
+  "Willing to travel": "Yes"
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Email address": "alex@example.com",
+  "Work type": "Hybrid",
+  "Notice period": "1 month",
+  "Available from": "01/02/2027",
+  "Willing to travel": "Yes"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('Full name',{required:true});
+zooText('Email address',{type:'email',required:true});
+zooCombo('Work type',['Remote','Hybrid','On site'],{activedescendant:true,required:true});
+zooListButton('Notice period',['Immediately','2 weeks','1 month','3 months'],{});
+zooCalendar('Available from',{readonly:true});
+zooChoices('Willing to travel',[],{kind:'switch'});
+zooSubmit();
+
+</script>

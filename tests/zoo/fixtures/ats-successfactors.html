@@ -1,0 +1,30 @@
+<title>SuccessFactors</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "First name": "Alex",
+  "Last name": "Rivera",
+  "Email": "alex@example.com",
+  "Country": "United Kingdom",
+  "Available from": "2027-02-01",
+  "Resume": null
+ },
+ "read": {
+  "First name": "Alex",
+  "Last name": "Rivera",
+  "Email": "alex@example.com",
+  "Country": "United Kingdom",
+  "Available from": "01/02/2027",
+  "Resume": "CV"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('First name',{required:true}); zooText('Last name',{required:true});
+zooText('Email',{type:'email',required:true});
+zooCombo('Country',['Ireland','United Kingdom','United States','Germany'],{required:true});
+zooCalendar('Available from',{});
+zooUpload('Resume',{button:'Upload',required:true});
+zooSubmit('Submit application');
+
+</script>

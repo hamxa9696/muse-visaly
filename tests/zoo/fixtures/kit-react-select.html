@@ -1,0 +1,28 @@
+<title>React Select</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Seniority": "Senior",
+  "Skills": "Python, SQL",
+  "Location (city)": "London",
+  "Department": "Engineering"
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Seniority": "Senior",
+  "Skills": "Python, SQL",
+  "Location (city)": "London",
+  "Department": "Engineering"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('Full name',{required:true});
+zooCombo('Seniority',['Junior','Mid-level','Senior','Lead'],{required:true,existing:'Junior',clearable:true});
+zooCombo('Skills',['Python','SQL','Go','Rust','Java'],{multi:true,clearable:true});
+zooCombo('Location (city)',['Leeds','Lisbon','London','London, Ontario','Los Angeles'],{remote:true,delay:700});
+zooCombo('Department',[{text:'Engineering',group:'Product'},{text:'Design',group:'Product'},{text:'Sales',group:'Commercial'},{text:'Support',group:'Commercial',disabled:true}],{});
+zooSubmit();
+
+</script>

@@ -1,0 +1,31 @@
+<title>Native HTML</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Country of residence": "United Kingdom",
+  "Skills": "Python, SQL",
+  "Years of experience": "8",
+  "Current employer": "Northwind Ltd"
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com",
+  "Country of residence": "United Kingdom",
+  "Skills": "Python, SQL",
+  "Years of experience": "8",
+  "Current employer": "Northwind Ltd"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('Full name',{required:true});
+zooText('Email',{type:'email',required:true,value:'wrong@example.com'});
+zooNativeSelect('Country of residence',[{text:'Ireland',group:'Europe'},{text:'United Kingdom',group:'Europe'},{text:'United States',group:'Americas'},{text:'Canada',group:'Americas',disabled:true}],{required:true});
+zooNativeSelect('Skills',['Python','SQL','Go','Rust'],{multi:true});
+zooSlider('Years of experience',{min:0,max:20});
+zooText('Current employer',{value:'Old Employer'});
+zooSubmit();
+
+</script>

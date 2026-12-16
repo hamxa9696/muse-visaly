@@ -1,0 +1,38 @@
+<title>Greenhouse</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "First name": "Alex",
+  "Last name": "Rivera",
+  "Email": "alex@example.com",
+  "Phone": "+44 7700 900123",
+  "LinkedIn profile": "https://www.linkedin.com/in/example",
+  "How did you hear about this job?": "LinkedIn",
+  "Gender": "Prefer not to say",
+  "Resume": null,
+  "Cover letter": "I build reliable systems."
+ },
+ "read": {
+  "First name": "Alex",
+  "Last name": "Rivera",
+  "Email": "alex@example.com",
+  "Phone": "+44 7700 900123",
+  "LinkedIn profile": "https://www.linkedin.com/in/example",
+  "How did you hear about this job?": "LinkedIn",
+  "Gender": "Prefer not to say",
+  "Resume": "CV",
+  "Cover letter": "I build reliable systems."
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('First name',{required:true}); zooText('Last name',{required:true});
+zooText('Email',{type:'email',required:true}); zooText('Phone',{type:'tel'});
+zooUpload('Resume',{button:'Attach',required:true});
+zooText('LinkedIn profile',{type:'url'});
+zooCombo('How did you hear about this job?',['Company website','Employee referral','LinkedIn','Other'],{});
+zooText('Cover letter',{textarea:true});
+zooNativeSelect('Gender',['Female','Male','Non-binary','Prefer not to say'],{});
+zooSubmit('Submit application');
+
+</script>

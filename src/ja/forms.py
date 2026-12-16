@@ -190,7 +190,7 @@ INSPECT = r"""() => {
   deep('[data-rc]').forEach(el => el.removeAttribute('data-rc'));
   const selector = 'input, select, textarea, [role=combobox]:not(input), ' +
     'button[aria-haspopup=listbox], button[aria-haspopup=menu][aria-labelledby], ' +
-    '[contenteditable=true], [contenteditable=""]';
+    '[role=switch], [contenteditable=true], [contenteditable=""]';
   // a list's prompt, not an answer: an empty value, or a value or text that says none was
   // chosen (JazzHR: "-- No answer --" with the value resumator_no_selection)
   const unpicked = o => o.value === '' || /no_?selection|^null$|^none$/i.test(o.value) ||
@@ -201,15 +201,27 @@ INSPECT = r"""() => {
     return box ? [...box.querySelectorAll('[role=option], [role=menuitemradio], [role=menuitemcheckbox], [role=menuitem]')]
       .map(text).filter(Boolean).slice(0, 80) : [];
   };
+  const tag0 = el => el.tagName;
   for (const el of deep(selector)) {
     if (el.closest('header, nav, footer, [role=search], [role=navigation]')) continue;
-    if (el.disabled || el.readOnly) continue;
+    if (el.disabled) continue;
+    // a readonly date box is still a question when a calendar button beside
+    // it opens the picker (MUI, Ant, PrimeReact); other readonly boxes are
+    // the page's own words, not questions
+    const datepicker = !!(el.readOnly && tag0(el) === 'INPUT' &&
+      (/\b(dd|mm|yyyy)\b/i.test(el.getAttribute('placeholder') || '') ||
+       /date|dob|birth|available|start/i.test(fieldLabel(el)) ||
+       (el.parentElement && [...el.parentElement.querySelectorAll('button')]
+         .some(b => /calendar|choose date/i.test(b.getAttribute('aria-label') || '')))));
+    if (el.readOnly && !datepicker) continue;
     const tag = el.tagName;
     // a text editor (rich text: Quill, Draft, ProseMirror) is a long text box; its inner
     // paragraphs are part of it
     const rich = el.isContentEditable && !['INPUT', 'TEXTAREA'].includes(tag);
     if (rich && el.parentElement && el.parentElement.isContentEditable) continue;
-    const type = rich ? 'textarea' : tag === 'INPUT' ? el.type
+    const type = rich ? 'textarea'
+      : el.getAttribute('role') === 'switch' ? 'checkbox'
+      : tag === 'INPUT' ? el.type
       : (tag === 'BUTTON' || el.getAttribute('role') === 'combobox') ? 'listbox'
       : tag.toLowerCase();
     if (type === 'password') { if (visible(el)) out.push({id: -1, type: 'password'}); continue; }
@@ -251,7 +263,9 @@ INSPECT = r"""() => {
       options: tag === 'SELECT'
         ? [...el.options].filter(o => !unpicked(o)).map(o => o.text.trim())
         : tag === 'BUTTON' ? menuChoices(el) : [],
-      value: type === 'checkbox' ? (el.checked ? 'yes' : '')
+      ...(datepicker ? {datepicker: true} : {}),
+      value: type === 'checkbox'
+        ? ((el.checked || el.getAttribute('aria-checked') === 'true') ? 'yes' : '')
         : tag === 'SELECT' ? (el.selectedOptions[0] && !unpicked(el.selectedOptions[0]) ? squash(el.selectedOptions[0].text) : '')
         : type === 'listbox' ? '' : rich ? squash(el.innerText) : (el.value || ''),
       ...(rich ? {rich: true} : {}),
@@ -263,7 +277,8 @@ INSPECT = r"""() => {
   const on = o => o.getAttribute('aria-checked') === 'true' || o.getAttribute('aria-pressed') === 'true';
   for (const box of deep('[role=radiogroup], [role=group], fieldset')) {
     if (box.closest('header, nav, footer') || !visible(box)) continue;
-    const opts = [...box.querySelectorAll('[role=radio], [role=checkbox], button[aria-pressed]')]
+    const opts = [...box.querySelectorAll(
+      '[role=radio], [role=checkbox]:not([role=switch]), button[aria-pressed]:not([role=switch])')]
       .filter(o => !o.hasAttribute('data-rc') && o.parentElement.closest('[role=radiogroup], [role=group], fieldset') === box &&
         !o.querySelector('input') && visible(o));
     if (!opts.length) continue;
@@ -356,7 +371,8 @@ LEDGER_JS = r"""(outcomes) => {
     const box = closestUp(el, 'fieldset, [role=radiogroup], [role=group]');
     if (!box) return '';
     const legend = box.querySelector && box.querySelector('legend');
-    return squash((legend && textOf(legend)) || box.getAttribute('aria-label') || '');
+    return squash((legend && textOf(legend)) || box.getAttribute('aria-label') ||
+      accName(box) || '');
   };
   const IMPLICIT = {SELECT: 'combobox', TEXTAREA: 'textbox', BUTTON: 'button', SUMMARY: 'button'};
   const roleOf = el => {
@@ -411,6 +427,10 @@ LEDGER_JS = r"""(outcomes) => {
     if ('value' in el) return !!String(el.value || '').trim();
     if (el.isContentEditable) return !!squash(el.textContent);
     if (el.getAttribute && el.getAttribute('aria-checked') === 'true') return true;
+    if (el.getAttribute && ['listbox', 'menu'].includes(el.getAttribute('aria-haspopup') || '')) {
+      const shownText = textOf(el);
+      return !!shownText && !/^(select|choose|please select)/i.test(shownText);
+    }
     if (el.getAttribute && el.getAttribute('aria-valuenow')) return true;
     return false;
   };
@@ -430,7 +450,11 @@ LEDGER_JS = r"""(outcomes) => {
     if (seen.has(el) || closestUp(el, '#visaly-note')) continue;
     seen.add(el);
     const tag = el.tagName, type = (el.type || '').toLowerCase(), role = roleOf(el);
-    if (role && SKIP_ROLES.has(role) && !QUESTION_ROLES.has(role)) continue;
+    if (role && SKIP_ROLES.has(role) && !QUESTION_ROLES.has(role) &&
+        tag !== 'CANVAS') continue;
+    // an open choice list belongs to the box that opened it; only a list a
+    // person can tab to and operate itself is its own question
+    if ((role === 'listbox' || role === 'menu') && el.tabIndex < 0) continue;
     if (tag.includes('-') && (el.shadowRoot || el.querySelector(SEL))) continue;
     const native = ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'A', 'SUMMARY'].includes(tag);
     const custom = tag.includes('-');
@@ -457,6 +481,12 @@ LEDGER_JS = r"""(outcomes) => {
     if (!label && !codeLike(squash(el.name || el.id || '')))
       label = squash(el.name || el.id || '');
     label = label.replace(/\s*\*\s*$/, '').slice(0, 200);
+    if (['listbox', 'menu'].includes(el.getAttribute('aria-haspopup') || '')) {
+      const shownText = textOf(el);
+      if (shownText && label.toLowerCase().endsWith(shownText.toLowerCase()))
+        label = label.slice(0, label.length - shownText.length).trim();
+      label = label.replace(/\s*(select|choose)( an? option)?\.{0,3}$/i, '').trim() || label;
+    }
     const required = !!el.required || el.getAttribute('aria-required') === 'true' ||
       !!(closestUp(el, '[aria-required="true"]')) || /\*\s*$/.test(accName(el));
     const entry = {id: idOf(el), label, type: type || tag.toLowerCase(), role,
@@ -465,18 +495,34 @@ LEDGER_JS = r"""(outcomes) => {
     // groups and composites count once
     if ((type === 'radio' || type === 'checkbox') && el.name)
       entry.group = type + ':' + el.name;
-    else if (role === 'radio' || role === 'checkbox') {
+    else if (role === 'radio' || role === 'checkbox' ||
+             (tag === 'BUTTON' && el.hasAttribute('aria-pressed'))) {
       const box = closestUp(el, '[role=radiogroup], [role=group], fieldset');
-      if (box) entry.group = 'drawn:' + idOf(box);
+      if (box) {
+        entry.group = 'drawn:' + idOf(box);
+        const named = groupLabel(el);
+        if (named) label = named.replace(/\s*\*\s*$/, '');
+        entry.label = label;
+      }
     }
     const datePart = /\b(day|month|year|dd|mm|yyyy)\b/i.test(label + ' ' + (el.name || ''));
-    if (datePart && closestUp(el, 'fieldset, [role=group]'))
+    if (datePart && closestUp(el, 'fieldset, [role=group]')) {
       entry.group = 'date:' + idOf(closestUp(el, 'fieldset, [role=group]'));
-    if (/calling code|country code|dial/i.test(label) || type === 'tel') {
-      const box = el.parentElement;
-      if (box && box.querySelector('input[type=tel]') &&
-          /calling code|country code|dial/i.test(box.textContent || ''))
-        entry.group = 'phone:' + idOf(box);
+      const named = groupLabel(el);
+      if (named) { label = named.replace(/\s*\*\s*$/, ''); entry.label = label; }
+    }
+    if (/calling code|country code|dial/i.test(label + ' ' +
+          (el.getAttribute('aria-label') || '')) || type === 'tel') {
+      for (let box = el.parentElement, depth = 0; box && depth < 4;
+           box = box.parentElement, depth += 1) {
+        if (box.querySelector && box.querySelector('input[type=tel]') &&
+            [...box.querySelectorAll('button')].some(b =>
+              /calling code|country code|dial/i.test(b.getAttribute('aria-label') || ''))) {
+          entry.group = 'phone:' + idOf(box);
+          if (type === 'tel') entry.label = label;
+          break;
+        }
+      }
     }
     if (el.getAttribute && el.getAttribute('aria-setsize'))
       entry.note = 'a long list shown a part at a time';
@@ -506,7 +552,11 @@ LEDGER_JS = r"""(outcomes) => {
       entry.label = label || tag.toLowerCase();
       entry.expected = ['dom'];
     } else if (tag === 'CANVAS') {
-      if (/sign/i.test(label + ' ' + (el.className || ''))) entry.signature = true;
+      if (/sign/i.test(label + ' ' + (el.className || ''))) {
+        entry.signature = true;
+        entry.label = label.replace(/\s*signature pad$/i, '').trim() || 'Signature';
+        label = entry.label;
+      }
       else if (el.tabIndex >= 0 || role || label) {
         entry.uninspectable = 'Visaly cannot look inside this drawn box: fill it in yourself';
         entry.label = label || 'a drawn box';
@@ -521,7 +571,12 @@ LEDGER_JS = r"""(outcomes) => {
       entry.expected = ['dom'];
     } else if (trapLike(el)) {
       entry.honeypot = true; entry.expected = ['dom'];
-    } else if (NAV_ROLES.has(role) || tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') {
+    } else if (!QUESTION_ROLES.has(role) &&
+               type !== 'file' &&
+               !(tag === 'BUTTON' && el.hasAttribute('aria-pressed') &&
+                 closestUp(el, '[role=radiogroup], [role=group], fieldset')) &&
+               !['listbox', 'menu'].includes(el.getAttribute('aria-haspopup') || '') &&
+               (NAV_ROLES.has(role) || tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY')) {
       entry.question = false;
       entry.not_question_reason = inNav(el) ? 'site navigation' : 'a button or link, not a question';
       entry.expected = ['dom', 'a11y'];
@@ -555,7 +610,9 @@ LEDGER_JS = r"""(outcomes) => {
     if (entry.question && valuePresent(el)) entry.value_present = true;
     if (entry.question && filledLabels.has(label.toLowerCase()) &&
         (['file', 'listbox', 'combobox', 'radio', 'checkbox'].includes(type) ||
-         ['combobox', 'listbox', 'radio', 'checkbox'].includes(role))) entry.filled = true;
+         ['combobox', 'listbox', 'radio', 'checkbox', 'switch'].includes(role) ||
+         ['listbox', 'menu'].includes(el.getAttribute('aria-haspopup') || '')))
+      entry.filled = true;
     if (entry.question && reasons[label] && !entry.parked_reason)
       entry.parked_reason = String(reasons[label]).slice(0, 300);
     if (inDom) add('dom', entry);
@@ -572,7 +629,10 @@ LEDGER_JS = r"""(outcomes) => {
       held.required = held.required || e.required;
       held.value_present = held.value_present || e.value_present;
       held.filled = held.filled || e.filled;
-      if (e.label && e.label.length > (held.label || '').length) held.label = e.label;
+      if (e.label && (!held.label ||
+          (key.startsWith('group:phone:') && /country code|calling code/i.test(held.label)) ||
+          (!key.startsWith('group:') && e.label.length > held.label.length)))
+        held.label = e.label;
       merged.set(key, held);
     }
   }
