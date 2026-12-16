@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .. import desktop, forms, formtypes, hosts, naming, run, screening, tracking
+from .. import desktop, fillsession, forms, formtypes, hosts, naming, run, screening, tracking
 from ..applylinks import eures_how, resolve
 from . import state
 
@@ -125,7 +125,8 @@ _slots, _lock = {}, threading.Lock()  # app -> the form being opened, until the 
 # app -> {at, data}: a form that asked the candidate to sign in. The helper waits on the page and
 # fills it once they have, even after the page has loaded again (Workday signs in, then moves on).
 _signin = {}
-SIGNIN_WAIT = 1800  # seconds a sign-in is waited for
+SIGNIN_WAIT = 1800  # legacy in-memory window; the durable session (fillsession.py)
+# keeps waiting for a week, across browser and app restarts
 _stale = {}  # home -> when a helper of an earlier build last asked for forms
 
 
@@ -154,6 +155,11 @@ def payload(app_id):
         saved = json.loads((folder / "applications" / app_id / "answers.json").read_text("utf-8"))
     except (OSError, ValueError):
         saved = {}
+    session = fillsession.get(folder, app_id)
+    if session and session.get("answers"):
+        # the session's copy rescues prepared answers if answers.json was lost;
+        # anything saved since still wins
+        saved = {**saved, "answers": {**session["answers"], **(saved.get("answers") or {})}}
     url = forms.safe_url(resolve(saved.get("form_url") or package.get("apply_url"),
                                  package.get("company")) or "")
     how = eures_how(url)
@@ -183,6 +189,12 @@ def payload(app_id):
         # answers an earlier, looser rule wrote: taken out of the page if they are still there
         "withdrawn": withdrawn(saved.get("answers") or {}),
         "files": documents,
+        # the resumable session: what was already filled/parked, and how long a
+        # gate will be waited for (the helper polls slowly, then resumes by itself)
+        "session": ({"state": session["state"], "filled": session.get("filled") or [],
+                     "parked": session.get("parked") or []} if session else None),
+        "signin_wait": (fillsession.heartbeat(folder, app_id) or {}).get("expires_in")
+                       if session else None,
         **cv_entries(folder / "applications" / app_id / "doc-model.json"),
         **learned_parts(url),
     }
@@ -426,6 +438,12 @@ def pending(home, given, build=None):
                 if slot["result"] is None and time.time() - slot["at"] < WAIT]
         live += [{"app": app, "url": kept["data"]["url"]} for app, kept in _signin.items()
                  if app not in _slots and time.time() - kept["at"] < SIGNIN_WAIT]
+        known_apps = {form["app"] for form in live}
+        # durable sessions still waiting for the candidate's sign-in, however long
+        # ago they parked: any page load in Visaly's browser can resume them
+        live += [{"app": kept["app_id"], "url": kept["url"], "waiting": True}
+                 for kept in fillsession.waiting(state.folder())
+                 if kept["app_id"] not in known_apps]
         if not current:  # an earlier helper is still running: open_filled says so at once
             _stale[home] = time.time()
     return {"forms": live if current else [], "receipts": RECEIPTS}
@@ -624,7 +642,10 @@ def _live(app_id, given):
     if not known(given) or not APP_ID.fullmatch(str(app_id)):
         return False
     with _lock:
-        return app_id in _slots or app_id in _handed() or app_id in _signin
+        if app_id in _slots or app_id in _handed() or app_id in _signin:
+            return True
+    session = fillsession.get(state.folder(), app_id)
+    return bool(session and session["state"] in ("filling", *fillsession.WAITING))
 
 
 def _host_of(app_id):
@@ -926,34 +947,91 @@ def panel(given):
 
 
 def answers(app_id, given):
-    """For the helper: the answers and files for a form it found."""
+    """For the helper: the answers and files for a form it found. A form whose
+    session was waiting for the candidate's sign-in is resumed here, whenever
+    the candidate got through the gate: single-flight, so duplicate tabs or
+    triggers cannot fill it twice."""
     if not known(given):
         return None
     with _lock:
         slot = _slots.get(app_id)
-        if not slot or slot["result"] is not None or time.time() - slot["at"] >= WAIT:
-            kept = _signin.get(app_id)
-            return kept["data"] if kept and time.time() - kept["at"] < SIGNIN_WAIT else None
-        slot["asked"] = True
-        return slot["data"]
+        if slot and slot["result"] is None and time.time() - slot["at"] < WAIT:
+            slot["asked"] = True
+            return slot["data"]
+        kept = _signin.get(app_id)
+        if kept and time.time() - kept["at"] < SIGNIN_WAIT:
+            return kept["data"]
+    folder = state.folder()
+    if fillsession.claim(folder, app_id) is None:
+        return None  # no waiting session, or another resume already holds it
+    try:
+        return payload(app_id)
+    except ValueError as error:  # sent meanwhile, or the form is gone: park honestly
+        fillsession.transition(folder, app_id, "parked", reason=str(error)[:300])
+        return None
+
+
+def session(app_id, given):
+    """For the helper watching a gated page: still waiting, and for how long."""
+    if not known(given) or not APP_ID.fullmatch(str(app_id)):
+        return None
+    return fillsession.heartbeat(state.folder(), app_id)
+
+
+_resuming = threading.Lock()
+
+
+def _resume_others(host, exclude):
+    """One sign-in unblocks every form waiting on the same portal: open them one
+    at a time, oldest first, in the background. Single-flight, so a stampede of
+    tabs or triggers cannot happen; each form that parks again simply waits."""
+    if not host or not _resuming.acquire(blocking=False):
+        return
+    def work():
+        try:
+            seen = {exclude}
+            while True:
+                waiting = [kept for kept in fillsession.waiting(state.folder(), host=host)
+                           if kept["app_id"] not in seen]
+                if not waiting:
+                    return
+                for kept in waiting:
+                    seen.add(kept["app_id"])
+                    try:
+                        open_filled(kept["app_id"])
+                    except ValueError:
+                        pass  # parked again with its reason; the next one still goes
+        finally:
+            _resuming.release()
+    threading.Thread(target=work, daemon=True, name="visaly-resume-waiting").start()
 
 
 def done(app_id, result, given):
     """From the helper: what it filled in."""
-    if not known(given):
+    if not known(given) or not isinstance(result, dict):
         return False
+    folder = state.folder()
     with _lock:
         slot = _slots.get(app_id)
-        if not slot or slot["result"] is not None:
-            kept = _signin.get(app_id)
-            if not kept or time.time() - kept["at"] >= SIGNIN_WAIT or not isinstance(result, dict):
-                return False
-            if result.get("ok"):  # filled once the candidate signed in: handed over as usual
-                hosts = sorted({h for h in (urlsplit(kept["data"]["url"]).hostname, result.get("host")) if h})
-                _handed(lambda handed: handed.update({app_id: {"at": time.time(), "hosts": hosts}}))
+        live = bool(slot and slot["result"] is None)
+        kept = _signin.get(app_id)
+        if live:
+            slot["result"] = result
+    if not live:
+        # a resumed session (or the legacy in-memory sign-in wait) reporting back
+        current = fillsession.get(folder, app_id)
+        if not kept and not (current and current["state"] in ("filling", *fillsession.WAITING)):
+            return False
+        if result.get("ok"):  # filled once the candidate signed in: handed over as usual
+            url = (kept or {}).get("data", {}).get("url") or (current or {}).get("url") or ""
+            hosts = sorted({h for h in (urlsplit(url).hostname, result.get("host")) if h})
+            _handed(lambda handed: handed.update({app_id: {"at": time.time(), "hosts": hosts}}))
+            with _lock:
                 _signin.pop(app_id, None)
+            fillsession.record_result(folder, app_id, result)
+            _resume_others((current or {}).get("host") or (hosts[0] if hosts else ""), app_id)
         else:
-            slot["result"] = result if isinstance(result, dict) else {"ok": False}
+            fillsession.record_result(folder, app_id, result)
     _episode_end(app_id, result)
     return True
 
@@ -1291,6 +1369,9 @@ def open_filled(app_id, say=lambda text: None):
     """Open the form in a plain browser whose helper fills it in. Returns what the helper
     did. No program drives the browser: nothing here can press Submit."""
     data = payload(app_id)
+    fillsession.start(state.folder(), app_id, data["url"], answers=data.get("answers"),
+                      portal=data.get("platform") or "")
+    fillsession.transition(state.folder(), app_id, "filling")
     home, name = "window", "Visaly's browser"
     folder, build = helper(home)
     try:
@@ -1344,27 +1425,22 @@ def open_filled(app_id, say=lambda text: None):
     if result.get("signin"):
         with _lock:  # the helper fills it there once the candidate has signed in
             _signin[app_id] = {"at": time.time(), "data": data}
-        gate = result.get("gate")
-        if gate == "robot":
-            raise ValueError("The employer's site shows a robot check. Complete it yourself in "
-                             "that window: Visaly then fills in the form by itself.")
-        if gate == "consent":
-            raise ValueError("The employer's site asks for your consent before its form. Give "
-                             "it there yourself if you agree: Visaly then fills in the form.")
-        if gate:
-            raise ValueError("The employer's site asks for your email first, to make you an "
-                             "account there. Enter it and continue yourself: Visaly then fills "
-                             "in the form by itself.")
-        raise ValueError("The employer's page asks you to sign in. Sign in there with your own "
-                         "account: Visaly then fills in the form by itself.")
+        kind = result.get("gate_kind") or (
+            result.get("gate") if result.get("gate") in fillsession.REASONS else "signin")
+        # durable from here: however long the candidate takes, the session waits
+        fillsession.wait_for_candidate(state.folder(), app_id, kind, url=data["url"])
+        raise ValueError(fillsession.REASONS[kind])
     opened = result.get("opened") if isinstance(result.get("opened"), dict) else {}
     if opened.get("label"):  # the button that opened the form: tried first here from now on
         forms.remember_start(state.folder(), urlsplit(data["url"]).hostname, _plain(opened["label"], 120),
                              taught=bool(opened.get("ai")))
     if not result.get("ok"):
+        fillsession.record_result(state.folder(), app_id, result)
         raise ValueError(result.get("why") or "The form could not be filled in.")
     hosts = sorted({host for host in (urlsplit(data["url"]).hostname, result.get("host")) if host})
+    fillsession.record_result(state.folder(), app_id, result)
     with _lock:  # from now the helper may report the employer's confirmation for this form
         _handed(lambda kept: kept.update({app_id: {"at": time.time(), "hosts": hosts}}))
+    _resume_others((urlsplit(data["url"]).hostname or "").lower(), app_id)
     _front(browser_binary(), profile())
     return {**result, "home": home}

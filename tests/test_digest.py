@@ -89,7 +89,7 @@ class DigestTests(unittest.TestCase):
         self.assertIn("usage limit", page := Path(result["html"]).read_text())
         login = [item for item in needs if "ja portal login" in item]
         self.assertEqual(1, len(login))  # one sign-in per portal, every waiting job retried
-        self.assertIn("ja retry b1 b2", login[0])
+        self.assertIn("fills them in by itself", login[0])
         self.assertFalse(any("usage limit" in item for item in needs))
         self.assertTrue(any("ja answer" in item and "ja retry b3" in item for item in needs))
         self.assertTrue(any("Maybe Co" in item and "no confirmation" in item for item in needs))

@@ -130,8 +130,9 @@ def _help(kind, detail):
     if "NEEDS_ACCOUNT" in upper or any(word in head for word in ("ACCOUNT", "LOGIN", "SIGN")):
         return ("signin", "Sign in to the employer's site",
                 [open_step, "Sign in there, or create an account with your own email and "
-                 "password. Visaly never signs in for you; Visaly's browser keeps you signed in.",
-                 "Finish the form and press Submit.", done_step],
+                 "password, whenever suits you. Visaly never signs in for you; once you "
+                 "have, it fills the form in by itself.",
+                 "Check the filled form and press Submit.", done_step],
                 ["own", "retry", "sent"])
     if any(code in upper for code in ("SENSITIVE_QUESTION", "UNANSWERED", "NEEDS_", "UNSUPPORTED",
                                       "UNRESOLVED REQUIRED FIELDS")):

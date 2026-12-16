@@ -1,0 +1,201 @@
+# Muse Visaly — upgrade plan (Lego, one bit at a time)
+
+Repo: `hamxa9696/muse-visaly` (private). Only Muse works in this repo, at the
+user's direction. Original `hamxa9696/visaly` (Claude's) stays untouched, so
+fix quality can be compared side by side.
+
+## The goal, in one sentence
+
+Wherever a form sits — public page, behind a login, behind SSO/2FA, in an
+iframe, in a multi-step portal — the **worker** (deterministic, non-AI) fills
+everything it can, the **AI is only the backup** for what the worker cannot
+decide, and nothing is ever missed silently or lost when life interrupts
+(login an hour later, session expiry, browser closed, AI silent).
+
+## Rules of execution (user's instruction, 2026-12-16)
+
+1. One small bit at a time. No hurrying, no big-bang rewrites.
+2. Each bit covers all its cases and edge cases before it is called done.
+3. Each bit integrates seamlessly with what exists — Lego on Lego.
+4. Each bit ships as its own commit to muse-visaly with tests proving it,
+   and a plain-words report to the user. Only then does the next bit start.
+5. Boundaries never move: Muse never handles passwords, never bypasses
+   CAPTCHA/robot checks, never auto-submits. The candidate logs in
+   themselves; the worker resumes around them.
+
+## Where we start (already true today)
+
+- Complete standalone product + robustness fixes (AI timeout/crash parks
+  only its batch, per-question salvage, small batches, circuit breaker,
+  low-confidence parking, local-model fallback, read-back verification).
+- Portal login exists (`ja portal login`, persistent browser profile per
+  portal/host); sign-in walls park as `NEEDS_ACCOUNT`; digest tells the
+  candidate to sign in once and run `ja retry` manually.
+- Question taxonomy, answer bank, site recipes, learning episodes, bench
+  45/45 controls, 654 tests.
+
+The gaps this plan closes, in order:
+
+---
+
+## Bit 1 — Resumable fill sessions: login whenever, fill automatically — DONE
+
+**Problem.** Today a form behind a login parks and waits for a manual
+`ja retry`. If the candidate logs in an hour later (or tomorrow), nothing
+notices. Session expiry mid-form, browser closed, or app restarted can lose
+the thread of what was filled, what was parked, and why.
+
+**Build.**
+- A durable *fill session* record per application: target URL/portal/host,
+  state machine (`ready → filling → waiting-login → waiting-user →
+  verifying → done/parked`), answers prepared, fields filled/parked with
+  reasons, step reached, timestamps, expiry. Survives app/browser restart.
+- Login-wall detection as a first-class state, not an error: sign-in form,
+  SSO redirect, 2FA/email-code screen, account-creation wall, session-expired
+  bounce — each recognised, parked with a plain reason, candidate notified
+  once (not nagged).
+- A watcher: when the candidate completes login in the portal browser
+  (whenever that is — minutes or hours later), detect the authenticated
+  state and **automatically resume filling** from the saved session —
+  worker first, AI only for undecided questions — without re-asking
+  answered questions or re-filling verified fields.
+- Idempotent resume: re-entering a half-filled form reconciles page state
+  vs session record (page kept values / page wiped values / new conditional
+  fields appeared) before writing anything.
+
+**Cases & edge cases.** Login before starting; login mid-form; session
+expires between steps; SSO in a popup/new tab; 2FA; email verification
+link; account must be created first; wrong account logged in; portal logs
+out after N minutes idle; browser closed while waiting; app restarted
+while waiting; candidate logs in but navigates away; form URL changes
+after login; multiple applications waiting on the same portal login (one
+login unblocks all, filled in order, no stampede); candidate never logs
+in (session expires gracefully, answers kept in bank).
+
+**Done when.** Tests simulate: park at login wall → time passes → login
+completes → fill resumes and completes with no manual retry and no lost
+answers; expiry/restart variants; multi-application unblock. Pushed as one
+commit; report to user.
+
+**Status: done** (`tests/test_fill_sessions.py`; see `docs/FORM-FILLING.md`,
+"Resumable fill sessions"). Durable `fill_sessions` record, gate classification,
+slow-poll watcher with heartbeat, durable pending on any later page load,
+single-flight claim, same-host queue, week-long expiry. Next: Bit 2.
+
+## Bit 2 — Completeness accounting: no field missed silently
+
+**Build.** Three independent inventories of every page/step (DOM walk incl.
+open shadow DOM + iframes; accessibility tree; keyboard tab order),
+reconciled. Every interactive element gets a disposition: filled / parked
+with reason / honeypot / not-a-question. A step is "done" only when
+inventories agree and no required field is unaccounted for. Disagreements
+become parked items for the candidate, never silent skips.
+
+**Cases.** Canvas/div-soup controls, closed shadow roots, cross-origin
+iframes (park with reason + vision rescue later), conditionally revealed
+fields, re-rendered steps, virtualised lists, fields appearing after
+upload/parse, duplicate labels, hidden-but-required traps.
+
+## Bit 3 — The form zoo: proof, per control kit and ATS
+
+**Build.** Fixture pages reproducing each kit's real behaviour (native,
+React Select, MUI, Ant Design, Radix, Headless UI, Chakra, PrimeReact,
+Select2, datepickers, intl-tel-input, rich text, dropzones) and each ATS
+shape (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, iCIMS, Taleo,
+SuccessFactors, Workable, BambooHR). CI gate: inventory finds 100% of
+controls; worker fills or parks each with a reason; read-back verifies.
+
+**Cases.** Searchable/async dropdowns, type-ahead from server, masked
+inputs, segmented date/phone, multi-select chips, yes/no button pairs,
+add-another blocks, file upload variants, signature pads (park).
+
+## Bit 4 — Smarter question understanding (worker first, AI backup)
+
+**Build.** Local embedding paraphrase matching (Model2Vec/fastembed) over
+the taxonomy + answer bank, multilingual patterns refreshed from
+Chromium/Firefox autofill heuristics, libphonenumber/Babel value
+formatting, negative/compound question guards extended. AI called only
+below a confidence threshold; every AI answer verified, banked with
+provenance, and turned into a worker rule where safe (learning loop).
+
+**Cases.** Negations, double questions, referee/other-person fields,
+diversity questions, salary/notice variants, work-authorisation per
+country, language variants (DE/FR/ES/NL…), coded field names, label-less
+fields, placeholder-only fields.
+
+## Bit 5 — Faster: prepare ahead, never wait on fixed timers
+
+**Build.** Answers prepared ahead of opening the form (ahead.py extended);
+quick-fields-first ordering; parallel AI batches with isolation (done);
+event-driven waits only (mutation/visibility), zero fixed sleeps on the
+happy path; recipe-guided navigation for known hosts; timing budget per
+step with honest reporting when a portal is slow.
+
+**Cases.** Slow portals, presigned uploads, CV-parse prefill overwriting,
+rate limits, animations, lazy-loaded steps, network stalls.
+
+## Bit 6 — Getting to the form: cookies, overlays, Apply routes
+
+**Build.** Consent-O-Matic rule import (200+ CMPs) for cookie banners;
+overlay/chat/newsletter dismissal rules; Apply-button scoring extended
+with learned per-host labels; redirect/SSO/new-tab route tracking tied to
+the Bit 1 session.
+
+**Cases.** Reject hidden behind Manage, accept-only banners, geo walls,
+age gates (park), paywalls (park), similar-jobs rails, Apply via email/
+external ATS handoff.
+
+## Bit 7 — Multi-step & conditional forms end-to-end
+
+**Build.** Step graph per session: steps seen, fields per step, conditional
+branches taken; back-navigation without losing answers; progress saved per
+step (Bit 1); final verification sweep across all steps before the card
+says "filled"; submit always left to the candidate.
+
+**Cases.** Branching by answer, steps added/removed dynamically, validation
+errors returning to earlier steps, save-and-continue portals, draft expiry.
+
+## Bit 8 — Vision rescue for the leftovers
+
+**Build.** When inventories disagree or a required control has no semantics:
+screenshot → AI writer (or OmniParser locally if justified) to identify the
+control; action still executed and verified by the worker; result learned
+as a kit fingerprint so next time is deterministic.
+
+**Cases.** Canvas forms, image-only labels, closed shadow DOM, cross-origin
+embedded forms, PDF AcroForms.
+
+## Bit 9 — The learning database (structure only, opt-in)
+
+**Build.** Every form seen becomes anonymised structure: wording → question
+kind, kit fingerprint → verified driver steps, host → recipe, failure →
+resolution. Local first; opt-in sharing so one candidate's weird form
+becomes everyone's coverage. This is the universal database, grown from
+real forms.
+
+**Cases.** Privacy (no candidate data ever), poisoning/bad rules (verified
+outcomes only, confidence decay), versioning, rollback of a bad rule.
+
+## Bit 10 — Candidate experience: the card always tells the truth
+
+**Build.** One clear status per application (filling / waiting for your
+login / waiting for your answer / filled — check these / parked — here's
+why), AI-written answers marked, one-tap resume/answer, digest that groups
+by portal login. Beautify current UI only; never redesign it.
+
+**Cases.** Many applications at once, stale waits, conflicting states,
+accessibility of the card itself.
+
+---
+
+## Order and pacing
+
+Bits run in the order above because each is the Lego base for the next:
+sessions (1) make everything resumable; accounting (2) makes it provably
+complete; the zoo (3) proves it per kit; understanding (4) and speed (5)
+make the worker smarter/faster so AI is rarer; routes (6), multi-step (7),
+vision (8), learning (9), experience (10) widen and polish.
+
+After each bit: tests green, commit pushed to muse-visaly, plain-words
+report, user can compare against Claude's repo at any point. If a bit
+reveals a better order, the plan is updated in the repo before proceeding.

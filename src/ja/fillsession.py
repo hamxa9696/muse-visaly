@@ -1,0 +1,405 @@
+"""Resumable fill sessions: login whenever, fill automatically (Muse Visaly Bit 1).
+
+A form behind a login used to park in memory for thirty minutes and then need a
+manual retry. A fill session is the durable record that replaces that: one row
+per application in the candidate's own database, with a small state machine
+
+    ready -> filling -> waiting-login / waiting-user -> filling -> verifying
+          -> done / parked / expired
+
+so the thread survives the browser closing, the app restarting, or the
+candidate signing in an hour (or a week) later. The helper in Visaly's browser
+keeps watching the gated page with a slowing poll, and any later page load in
+that browser is offered the waiting sessions again; either way, once the
+candidate has signed in themselves, filling resumes from the saved answers
+without re-asking answered questions. Visaly never types a password or a code,
+never gets past a robot check, and never presses Submit: a gate is a state the
+candidate clears, not an error.
+
+Nothing here stores a credential. Prepared answers are the candidate's own form
+answers, already kept with the application in answers.json; the session keeps a
+copy so resume does not depend on that file alone. When the candidate's
+database is unavailable (a bare folder in tests), every function degrades to a
+no-op returning None/[] rather than stopping a form being filled.
+"""
+
+import json
+import re
+import secrets
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
+
+from . import db
+
+STATES = ("ready", "filling", "waiting-login", "waiting-user", "verifying",
+          "done", "parked", "expired")
+WAITING = ("waiting-login", "waiting-user")
+# A waiting session is kept for a week: long enough for "I will sign in at the
+# weekend", short enough that a forgotten form does not wake up months later.
+# The answers themselves stay in the answer bank either way.
+KEEP_DAYS = 7
+CLAIM_SECONDS = 600  # one resume at a time; a closed browser frees it after this
+
+# What the candidate is told, once, per gate. Plain words, no nagging.
+REASONS = {
+    "signin": "Sign in with your own account: Visaly fills in the form by itself "
+              "once you have, whenever that is.",
+    "sso": "This site signs you in through another service. Finish that sign-in "
+           "yourself: Visaly fills in the form by itself once you are back.",
+    "two_factor": "This site asks for a code only you can give. Enter it yourself: "
+                  "Visaly fills in the form by itself once you are through.",
+    "email_code": "This site has emailed you a code or a link. Use it yourself: "
+                  "Visaly fills in the form by itself once you are through.",
+    "create_account": "This site asks you to make an account first. Make it "
+                      "yourself: Visaly fills in the form by itself once you are in.",
+    "session_expired": "This site signed you out. Sign in again yourself: Visaly "
+                       "carries on filling the form by itself once you have.",
+    "wrong_account": "This site is signed in with an account that does not look "
+                     "like yours. Check it, and sign in with your own account: "
+                     "Visaly fills in the form by itself once you have.",
+    "gate": "This site asks for your email first, to make you an account. Enter "
+            "it and continue yourself: Visaly fills in the form once it opens.",
+    "robot": "This site shows a robot check. Complete it yourself: Visaly fills "
+             "in the form by itself once it opens.",
+    "consent": "This site asks for your consent before its form. Give it there "
+               "yourself if you agree: Visaly fills in the form by itself after.",
+}
+# Gates that are the candidate's account to clear, vs a step only they can take.
+LOGIN_GATES = {"signin", "sso", "two_factor", "email_code", "create_account",
+               "session_expired", "wrong_account", "gate"}
+
+_PATTERNS = [
+    ("session_expired", r"session (has )?expired|you (have been|were) (signed|logged) out|"
+                        r"please (sign|log) in again|timed out.*(sign|log) in"),
+    ("two_factor", r"two[- ]factor|2fa|authenticator|one[- ]time (code|passcode)|"
+                   r"verification code|security code|enter the code|otp\b"),
+    ("email_code", r"check your (e-?mail|inbox)|we (have )?sent you (a|an) (code|link|e-?mail)|"
+                   r"magic link|sign[- ]in link|verify your e-?mail"),
+    ("create_account", r"create (an |your )?account|register (for|an account)|"
+                       r"sign up (to|for|with)|join (now|us)|new (user|candidate)\?"),
+    ("sso", r"single sign[- ]on|\bsso\b|sign in with (google|microsoft|apple|linkedin)|"
+            r"continue with (google|microsoft|apple|linkedin)|okta|auth0|onelogin"),
+    ("signin", r"sign in|log in|login|anmelden|se connecter|inloggen|accedi|iniciar sesi"),
+]
+
+
+def classify(url="", title="", text="", has_password=False, hint=""):
+    """What kind of gate a page is, from its address, title and visible words.
+
+    Returns a gate kind from REASONS, or "" when the page is not a gate. The
+    helper classifies in the page and sends only the kind; this is the same
+    reading for the automatic walker, which has the title and address. A
+    password box is always a sign-in of some kind, never filled."""
+    if hint in REASONS:
+        return hint
+    haystack = " ".join([str(url or ""), str(title or ""), str(text or "")[:3000]]).lower()
+    for kind, pattern in _PATTERNS:
+        if re.search(pattern, haystack):
+            # an account-creation page that also asks a password is still the
+            # candidate making an account, not a plain sign-in
+            return kind
+    if has_password:
+        return "signin"
+    return ""
+
+
+def state_for_gate(kind):
+    return "waiting-login" if kind in LOGIN_GATES else "waiting-user"
+
+
+def _now():
+    return datetime.now(UTC)
+
+
+def _stamp(moment):
+    return moment.isoformat(timespec="seconds")
+
+
+def _parse(stamp):
+    try:
+        return datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return None
+
+
+def _row(record):
+    if record is None:
+        return None
+    out = dict(record)
+    for name in ("answers", "filled", "parked"):
+        try:
+            out[name] = json.loads(out.pop(f"{name}_json") or ("{}" if name == "answers" else "[]"))
+        except ValueError:
+            out[name] = {} if name == "answers" else []
+    return out
+
+
+def _available(folder):
+    return folder is not None and (folder / "profile.db").is_file()
+
+
+def _clean_answers(answers):
+    """Prepared answers worth keeping with the session: label -> words, bounded,
+    and never anything that looks like a password or a code."""
+    private = re.compile(r"password|passcode|\botp\b|one[- ]time|verification code|"
+                         r"security code|captcha|token", re.IGNORECASE)
+    out = {}
+    for label, value in list((answers or {}).items())[:200]:
+        label, value = str(label)[:300], str(value)
+        if label and value.strip() and not private.search(label):
+            out[label] = value[:8000]
+    return out
+
+
+def start(folder, app_id, url, answers=None, portal=""):
+    """A session for this application, ready to fill. Re-opening a form reuses
+    its session (answers merged, expiry renewed) instead of starting a second
+    thread for the same application."""
+    if not _available(folder) or not app_id:
+        return None
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    now, expires = _now(), _now() + timedelta(days=KEEP_DAYS)
+    try:
+        with db.transaction(folder) as connection:
+            old = _row(connection.execute(
+                "SELECT * FROM fill_sessions WHERE app_id = ?", (app_id,)).fetchone())
+            merged = {**(old["answers"] if old else {}), **_clean_answers(answers)}
+            connection.execute(
+                "INSERT INTO fill_sessions (app_id, state, url, host, portal, answers_json,"
+                " filled_json, parked_json, created_at, updated_at, expires_at)"
+                " VALUES (?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(app_id) DO UPDATE SET state = 'ready', gate_kind = NULL,"
+                " reason = NULL, url = excluded.url, host = excluded.host,"
+                " portal = excluded.portal, answers_json = excluded.answers_json,"
+                " claim_token = NULL, claim_until = NULL,"
+                " updated_at = excluded.updated_at, expires_at = excluded.expires_at",
+                (app_id, str(url or ""), host, str(portal or ""),
+                 json.dumps(merged, ensure_ascii=False),
+                 json.dumps(old["filled"] if old else []),
+                 json.dumps(old["parked"] if old else []),
+                 _stamp(now), _stamp(now), _stamp(expires)))
+            return get(folder, app_id, connection=connection)
+    except Exception:  # noqa: BLE001 - a session record never stops a form being filled
+        return None
+
+
+def get(folder, app_id, connection=None):
+    if not _available(folder):
+        return None
+    try:
+        if connection is not None:
+            return _row(connection.execute(
+                "SELECT * FROM fill_sessions WHERE app_id = ?", (app_id,)).fetchone())
+        with db.reading(folder) as read:
+            return _row(read.execute(
+                "SELECT * FROM fill_sessions WHERE app_id = ?", (app_id,)).fetchone())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _update(folder, app_id, **fields):
+    if not _available(folder):
+        return None
+    fields["updated_at"] = _stamp(_now())
+    names = ", ".join(f"{name} = ?" for name in fields)
+    try:
+        with db.transaction(folder) as connection:
+            connection.execute(f"UPDATE fill_sessions SET {names} WHERE app_id = ?",
+                               (*fields.values(), app_id))
+            return get(folder, app_id, connection=connection)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def transition(folder, app_id, state, gate_kind=None, reason=None, step=None):
+    """Move a session to a state. Waiting states renew the expiry (the week is
+    counted from the last time the candidate was actually needed) and record
+    whether the candidate has been told, so they are told once, not nagged."""
+    if state not in STATES:
+        raise ValueError(f"Unknown fill-session state {state!r}")
+    fields = {"state": state}
+    if gate_kind is not None:
+        fields["gate_kind"] = gate_kind or None
+    if reason is not None:
+        fields["reason"] = reason or None
+    if step is not None:
+        fields["step"] = str(step)[:200]
+    if state in WAITING:
+        fields["expires_at"] = _stamp(_now() + timedelta(days=KEEP_DAYS))
+        fields["claim_token"] = None
+        fields["claim_until"] = None
+    return _update(folder, app_id, **fields)
+
+
+def wait_for_candidate(folder, app_id, gate_kind, url=""):
+    """Park at a gate: first-class waiting state with a plain reason. Returns
+    (session, told_now): told_now is True only the first time for this gate, so
+    the candidate is notified once."""
+    kind = gate_kind if gate_kind in REASONS else "signin"
+    session = get(folder, app_id)
+    if session is None:
+        session = start(folder, app_id, url)
+    if session is None:
+        return None, False
+    told = not session.get("notified_at") or session.get("gate_kind") != kind
+    fields = {"state": state_for_gate(kind), "gate_kind": kind, "reason": REASONS[kind],
+              "expires_at": _stamp(_now() + timedelta(days=KEEP_DAYS)),
+              "claim_token": None, "claim_until": None}
+    if url:
+        fields["url"] = str(url)
+        fields["host"] = (urlsplit(str(url)).hostname or "").lower()
+    if told:
+        fields["notified_at"] = _stamp(_now())
+    return _update(folder, app_id, **fields), told
+
+
+def record_result(folder, app_id, result):
+    """How a fill attempt ended, kept with the session: filled labels, parked
+    labels with reasons, and the state it leaves the session in. A gate result
+    parks as waiting; a filled form is done; anything else is parked with its
+    reason. Returns the session, or None when there is none."""
+    if not isinstance(result, dict) or get(folder, app_id) is None:
+        return None
+    if result.get("signin"):
+        kind = result.get("gate_kind") or (
+            result.get("gate") if result.get("gate") in REASONS else "signin")
+        session, _told = wait_for_candidate(folder, app_id, kind)
+        return session
+    filled = result.get("filled_labels") or []
+    parked = [{"label": str(label)[:300],
+               "reason": str((result.get("reasons") or {}).get(label) or "")[:300]}
+              for label in (result.get("left") or [])][:100]
+    fields = {"filled_json": json.dumps([str(x)[:300] for x in filled][:200]),
+              "parked_json": json.dumps(parked),
+              "claim_token": None, "claim_until": None}
+    if result.get("ok"):
+        fields.update(state="done", gate_kind=None, reason=None)
+    else:
+        fields.update(state="parked",
+                      reason=str(result.get("why") or "The form could not be filled in.")[:300])
+    return _update(folder, app_id, **fields)
+
+
+def reap(folder):
+    """Housekeeping, cheap enough for every check: waiting sessions past their
+    expiry become expired (answers stay in the bank), and a resume claim whose
+    browser vanished frees its session back to waiting. Returns how many
+    sessions changed."""
+    if not _available(folder):
+        return 0
+    now = _stamp(_now())
+    try:
+        with db.transaction(folder) as connection:
+            expired = connection.execute(
+                "UPDATE fill_sessions SET state = 'expired', claim_token = NULL,"
+                " claim_until = NULL, updated_at = ?"
+                " WHERE state IN ('ready', 'waiting-login', 'waiting-user')"
+                " AND expires_at < ?", (now, now)).rowcount
+            freed = connection.execute(
+                "UPDATE fill_sessions SET state = CASE WHEN gate_kind IS NOT NULL"
+                " THEN 'waiting-login' ELSE 'waiting-user' END, claim_token = NULL,"
+                " claim_until = NULL, updated_at = ?"
+                " WHERE state = 'filling' AND claim_until IS NOT NULL AND claim_until < ?"
+                " AND gate_kind IS NOT NULL", (now, now)).rowcount
+            return expired + freed
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def waiting(folder, host=None):
+    """Sessions waiting for the candidate, oldest first (one login unblocks a
+    portal's forms in the order they parked)."""
+    if not _available(folder):
+        return []
+    reap(folder)
+    try:
+        with db.reading(folder) as read:
+            if host:
+                rows = read.execute(
+                    "SELECT * FROM fill_sessions WHERE state IN (?, ?) AND host = ?"
+                    " ORDER BY created_at, app_id", (*WAITING, host.lower())).fetchall()
+            else:
+                rows = read.execute(
+                    "SELECT * FROM fill_sessions WHERE state IN (?, ?)"
+                    " ORDER BY created_at, app_id", WAITING).fetchall()
+        return [_row(row) for row in rows]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def claim(folder, app_id):
+    """Single-flight resume: exactly one tab/run may resume a waiting session.
+    Returns a claim token, or None when another resume holds it (duplicate
+    triggers are then harmless no-ops)."""
+    if not _available(folder):
+        return None
+    reap(folder)
+    token = secrets.token_urlsafe(12)
+    until = _stamp(_now() + timedelta(seconds=CLAIM_SECONDS))
+    try:
+        with db.transaction(folder) as connection:
+            changed = connection.execute(
+                "UPDATE fill_sessions SET state = 'filling', claim_token = ?,"
+                " claim_until = ?, attempts = attempts + 1, updated_at = ?"
+                " WHERE app_id = ? AND state IN (?, ?)",
+                (token, until, _stamp(_now()), app_id, *WAITING)).rowcount
+        return token if changed else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def heartbeat(folder, app_id):
+    """From the helper watching a gated page: is this session still waiting,
+    and for how much longer? Keeps the claim alive while a fill is running."""
+    session = get(folder, app_id)
+    if session is None:
+        return None
+    reap(folder)
+    session = get(folder, app_id)
+    if session["state"] == "filling" and session.get("claim_token"):
+        _update(folder, app_id,
+                claim_until=_stamp(_now() + timedelta(seconds=CLAIM_SECONDS)))
+    expires = _parse(session["expires_at"])
+    return {"state": session["state"], "gate_kind": session.get("gate_kind"),
+            "reason": session.get("reason"),
+            "expires_in": max(0, int((expires - _now()).total_seconds())) if expires else 0}
+
+
+def reconcile(session, page_fields):
+    """Resume reconciliation, before writing anything: what the page kept, what
+    it wiped, and what is new since the session parked.
+
+    `page_fields` is [{label, value}] as read back from the live page.
+    Returns {"kept": [labels the page still holds the prepared answer for],
+             "wiped": [labels prepared but now empty on the page],
+             "changed": [labels holding something else: the candidate's, left alone],
+             "new": [labels with no prepared answer: conditional fields]}.
+    Pure and testable; the helper's own read-back does the same on the page."""
+    answers = (session or {}).get("answers") or {}
+    by_key = {_key(label): (label, str(value)) for label, value in answers.items()}
+    kept, wiped, changed, new = [], [], [], []
+    for field in page_fields or []:
+        label, value = str(field.get("label") or ""), str(field.get("value") or "")
+        prepared = by_key.get(_key(label))
+        if prepared is None:
+            new.append(label)
+        elif not value.strip():
+            wiped.append(label)
+        elif _same(value, prepared[1]):
+            kept.append(label)
+        else:
+            changed.append(label)
+    return {"kept": kept, "wiped": wiped, "changed": changed, "new": new}
+
+
+def _key(label):
+    return re.sub(r"[^a-z0-9]+", " ", str(label).lower()).strip()
+
+
+def _same(now, want):
+    fold = lambda s: re.sub(r"[^0-9a-z]+", "", str(s).lower())  # noqa: E731
+    if fold(now) == fold(want):
+        return True
+    digits = lambda s: re.sub(r"\D", "", str(s))  # noqa: E731
+    a, b = digits(now), digits(want)
+    return len(a) >= 7 and len(b) >= 7 and a[-9:] == b[-9:]

@@ -86,8 +86,8 @@ def _todo(code, need, tab, company):
                 "keeps the answer for every future form.")
     if code == "signin":
         return (f"Sign in on {form.get('name') or 'the employer’s site'}",
-                "Open the form, sign in with your own account, then press Open the filled "
-                "form again and Visaly fills it in. Visaly never signs in for you.")
+                "Open the form and sign in with your own account, whenever suits you: "
+                "Visaly then fills it in by itself. Visaly never signs in for you.")
     if code == "robot" and (need or {}).get("own"):
         return ("Check the filled form and press Submit",
                 "This employer's form checks for robots when Submit is pressed and turns "

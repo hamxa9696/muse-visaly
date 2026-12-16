@@ -1188,7 +1188,7 @@ class HelperInABrowserTests(unittest.TestCase):
             self.context.unroute("https://job-boards.greenhouse.io/**", board)
 
     def test_after_the_candidate_signs_in_the_form_is_filled_by_itself(self):
-        with self.assertRaisesRegex(ValueError, "sign in"):
+        with self.assertRaisesRegex(ValueError, "(?i)sign in"):
             self.fill("login", "/login/login")
         page = self.page("/login/login")
         # the candidate signs in themselves; the site then shows the form in the same page
@@ -1314,7 +1314,7 @@ class HelperInABrowserTests(unittest.TestCase):
         self.assertEqual(("", ""), (seen["first"], seen["note"]))
 
     def test_a_sign_in_page_is_not_filled_and_the_candidate_is_told_to_sign_in(self):
-        with self.assertRaisesRegex(ValueError, "sign in"):
+        with self.assertRaisesRegex(ValueError, "(?i)sign in"):
             self.fill("gate", "/signin/gate")
         self.assertEqual("", self.page("/signin/gate").evaluate("document.querySelector('[name=e]').value"))
 

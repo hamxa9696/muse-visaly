@@ -922,6 +922,15 @@ def filler_answers(request: Request, app_id: str):
     return data
 
 
+@app.get("/api/filler/session/{app_id}")
+def filler_session(request: Request, app_id: str):
+    """For the helper watching a gated page: still waiting, and for how long."""
+    found = handoff.session(app_id, request.headers.get("x-visaly"))
+    if found is None:
+        fail("Unknown.", 404)
+    return found
+
+
 @app.post("/api/filler/done")
 def filler_done(request: Request, body: dict = Body(...)):
     if not handoff.done(str(body.get("app")), body.get("result"), request.headers.get("x-visaly")):

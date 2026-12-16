@@ -274,3 +274,39 @@ First run: 27 of 33 controls held; after the fixes, 33 of 33; with labels and ty
 
 In the candidate's browser Visaly never presses Next or Submit; it stops for sign-ins and robot checks, and never creates
 an employer account for the candidate.
+
+## Resumable fill sessions: login whenever, fill automatically (Muse Visaly Bit 1)
+
+A form behind a login is a state, not an error. Each application being filled has a
+durable *fill session* (`src/ja/fillsession.py`, table `fill_sessions` in the
+candidate's own database): target address/host/portal, state
+(`ready → filling → waiting-login / waiting-user → verifying → done/parked/expired`),
+prepared answers, fields filled and parked with reasons, and an expiry a week after
+the candidate was last needed. It survives the browser closing and the app restarting.
+No password, code or credential is ever stored; prepared answers are the candidate's
+own form answers, already kept with the application.
+
+- **Gates are recognised and named**: sign-in, SSO, two-factor, email code/link,
+  account creation, session expired, email-first, robot check, consent. The helper
+  classifies in the page and sends only the kind. The candidate is told once, in plain
+  words, and never nagged.
+- **The watcher**: the helper stays on the gated page polling slowly (1.5s at first,
+  then 5s, then 15s) with a minute heartbeat, for as long as the session lives — so
+  signing in an hour later resumes filling by itself, worker first, AI only for
+  undecided questions. If the browser was closed, any later page load in Visaly's
+  browser is offered the waiting sessions again, and reaching the form resumes it.
+- **One login unblocks a portal**: when a form resumes after sign-in, other forms
+  waiting on the same host are opened one at a time, oldest first, single-flight —
+  no stampede, no duplicate fills (a session claim makes duplicate tabs/triggers
+  harmless; a claim whose browser vanished frees itself).
+- **Resume reconciles before writing**: values the page kept are left, values it
+  wiped are written again, values the candidate changed are left alone, and new
+  conditional fields are answered like any other question. Answered questions are
+  never re-asked: answers come from the session, the application's saved answers and
+  the answer bank, in that order of freshness.
+- **Never signing in is fine**: after a week the session expires gracefully; the
+  answers stay in the bank, and opening the form again starts a fresh session.
+- Boundaries unchanged: Visaly never types a password or code, never gets past a
+  robot check, never creates an account, and never presses Submit. The automatic
+  sender still parks `NEEDS_ACCOUNT[<kind>]` with the same plain reason; `ja retry`
+  remains as a manual fallback, not a requirement.

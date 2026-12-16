@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import desktop, naming, stage
+from . import desktop, fillsession, naming, stage
 from .discovery import safe_url
 from .inputs import digest
 from .market import skill_root
@@ -431,9 +431,11 @@ def blockers(page, fields=None):
     ):
         raise ValueError("CAPTCHA: the portal asks for human verification.")
     if ACCOUNT_GATE.search(title) or any(f["type"] == "password" for f in fields or []):
+        kind = fillsession.classify(title=title, has_password=True) or "signin"
         raise ValueError(
-            "NEEDS_ACCOUNT: sign in once with `ja portal login --url <apply url>`; "
-            "later runs reuse that browser session."
+            f"NEEDS_ACCOUNT[{kind}]: {fillsession.REASONS[kind]} "
+            "Sign in once with `ja portal login --url <apply url>`; later runs reuse "
+            "that browser session and filling resumes by itself."
         )
 
 

@@ -902,6 +902,23 @@ async (data) => {
   // A sign-in first (Workday), or a step that asks for an email to make an account (JOIN): the
   // candidate answers it themselves; Visaly waits on the page and then fills the form, also
   // when the site moves to it without loading the page again.
+  // What kind of gate this is, read from the page's own words here; only the kind
+  // is told to Visaly, never the page text, and never anything typed into it.
+  var GATE_KINDS = [
+    ['session_expired', /session (has )?expired|you (have been|were) (signed|logged) out|please (sign|log) in again/i],
+    ['two_factor', /two[- ]factor|\b2fa\b|authenticator|one[- ]time (code|passcode)|verification code|security code|enter the code|\botp\b/i],
+    ['email_code', /check your (e-?mail|inbox)|we (have )?sent you (a|an) (code|link|e-?mail)|magic link|sign[- ]in link|verify your e-?mail/i],
+    ['create_account', /create (an |your )?account|register (for|an account)|sign up (to|for|with)|new (user|candidate)\?/i],
+    ['sso', /single sign[- ]on|\bsso\b|sign in with (google|microsoft|apple|linkedin)|continue with (google|microsoft|apple|linkedin)|okta|auth0|onelogin/i]
+  ];
+  var gateKind = function () {
+    var text = document.title + ' ' + String((document.body && document.body.innerText) || '').slice(0, 3000);
+    for (var i = 0; i < GATE_KINDS.length; i += 1) {
+      if (GATE_KINDS[i][1].test(text)) { return GATE_KINDS[i][0]; }
+    }
+    return fields === 'gate' ? 'gate' : fields === 'robot' ? 'robot'
+      : fields === 'consent' ? 'consent' : 'signin';
+  };
   var signins = 0;
   var STOPS = {signin: 1, gate: 1, robot: 1, consent: 1};
   var gated = function () {
@@ -916,23 +933,40 @@ async (data) => {
     robot: ['This site shows a robot check.', 'Complete it yourself: Visaly fills in the form once it opens.'],
     consent: ['This site asks for your consent before the form.',
       'Give it yourself if you agree: Visaly fills in the form once it opens.'],
-    signin: ['Sign in with your own account.', 'Visaly fills in the form by itself once you have.']
+    signin: ['Sign in with your own account.', 'Visaly fills in the form by itself once you have, whenever that is.'],
+    sso: ['Finish signing in through the other service yourself.', 'Visaly fills in the form by itself once you are back.'],
+    two_factor: ['Enter the code only you can give.', 'Visaly fills in the form by itself once you are through.'],
+    email_code: ['Use the code or link the site emailed you.', 'Visaly fills in the form by itself once you are through.'],
+    create_account: ['Make your account on this site yourself.', 'Visaly fills in the form by itself once you are in.'],
+    session_expired: ['This site signed you out. Sign in again yourself.', 'Visaly carries on filling the form by itself once you have.']
   };
-  while (STOPS[fields] && signins < 3) {
+  while (STOPS[fields] && signins < 12) {
     signins += 1;
-    note(SAY[fields], 'warn');
-    await ask('/done', {app: data.app, result: {ok: false, signin: true, gate: fields === 'signin' ? false : fields, host: location.hostname}});
-    var until = Date.now() + (data.signin_wait || 30 * 60) * 1000;  // seconds; tests set it short
+    var kind = gateKind();
+    note(SAY[kind] || SAY[fields], 'warn');
+    await ask('/done', {app: data.app, result: {ok: false, signin: true, gate: fields === 'signin' ? false : fields, gate_kind: kind, host: location.hostname}});
+    // Wait as long as the session lives (a week by default; tests set it short):
+    // fast at first, then a slow poll, so signing in an hour later still resumes
+    // by itself. A heartbeat keeps the session's claim and learns if it expired.
+    var until = Date.now() + (data.signin_wait || 30 * 60) * 1000;
+    var gateSince = Date.now(), beatAt = 0, gone = false;
     while (Date.now() < until && gated()) {
-      await wait(1500);
+      var waitedFor = Date.now() - gateSince;
+      await wait(waitedFor < 5 * 60 * 1000 ? 1500 : waitedFor < 30 * 60 * 1000 ? 5000 : 15000);
+      if (data.app && Date.now() - beatAt > 60000) {
+        beatAt = Date.now();
+        var beat = await ask('/session/' + data.app, undefined, 10);
+        if (beat && (beat.state === 'expired' || beat.state === 'done')) { gone = true; break; }
+        if (beat && beat.expires_in) { until = Date.now() + beat.expires_in * 1000; }
+      }
     }
-    if (Date.now() >= until) { return {ok: false, signin: true, again: true, gate: fields === 'signin' ? false : fields}; }
+    if (gone || Date.now() >= until) { return {ok: false, signin: true, again: true, gate: fields === 'signin' ? false : fields, gate_kind: kind}; }
     note([fields === 'signin' ? 'Signed in. Visaly is filling in the form\u2026' : 'Visaly is filling in the form\u2026'], 'ok');
     started = Date.now();
     presses = 0;
     fields = await findForm();
   }
-  if (STOPS[fields]) { return {ok: false, signin: true, again: true, gate: fields === 'signin' ? false : fields}; }
+  if (STOPS[fields]) { return {ok: false, signin: true, again: true, gate: fields === 'signin' ? false : fields, gate_kind: gateKind()}; }
   if (fields === 'blocked') {
     globalThis.visalyFilled = false;
     note(['This site has refused Visaly\u2019s browser.',
@@ -2690,6 +2724,6 @@ async (data) => {
             why: 'Visaly found the form but could not fill any of it.', host: location.hostname, opened: openedWith};
   }
   report(filled, attached, left, result.reasons, {waiting: result.waiting, needsCv: needsCv});
-  return {ok: true, filled: filled, attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
+  return {ok: true, filled: filled, filled_labels: (result.seen || []).filter(function (x) { return !x.left; }).map(function (x) { return x.label; }), attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
           needs_cv: needsCv, driven: navigator.webdriver === true, host: location.hostname, opened: openedWith};
 }

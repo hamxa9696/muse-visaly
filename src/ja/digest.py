@@ -182,7 +182,8 @@ def collect(folder, since, until=None):
         ids = " ".join(dict.fromkeys(item["id"] for item in group))
         data["needs_you"].append(
             f"Sign in to {host} once ({len(group)} application(s) waiting): say 'open {host} "
-            f"to sign in', or run `ja portal login --url {group[0]['url']}`; then `ja retry {ids}`"
+            f"to sign in', or run `ja portal login --url {group[0]['url']}`. Visaly then "
+            f"fills them in by itself, whenever you sign in ({ids})"
         )
     return data
 
