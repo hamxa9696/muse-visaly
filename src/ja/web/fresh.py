@@ -102,7 +102,15 @@ def clear_queue(folder):
 
 
 def revive(app_id):
-    """A new run picked a job that was set aside: it counts again."""
+    """A new run picked a job that was set aside: it counts again. A declined
+    job goes back to exactly where it was before the decline."""
+    from . import decline  # noqa: PLC0415 - decline imports this module's prefix
+
+    try:
+        decline.take_back(app_id)
+        return
+    except ValueError:
+        pass
     with state.db() as connection:
         row = connection.execute("SELECT park_reason FROM applications WHERE id=?",
                                  (app_id,)).fetchone()

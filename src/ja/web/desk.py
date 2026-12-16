@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 from .. import fillsession, status as status_mod
-from . import autopilot, campaign, state
+from . import autopilot, campaign, decline, state
 
 # code -> (label on the chip, tone). Tones: teal = Visaly is working, amber = your turn,
 # green = sent, grey = skipped.
@@ -347,6 +347,7 @@ def view():
     return {
         "build": build(),
         "codes": {code: {"label": label, "tone": tone} for code, (label, tone) in CODES.items()},
+        "declines": decline.reasons(),  # why the candidate may decline a waiting job
         "steps": [{"id": key, "label": label} for key, label in STEPS],
         "run": run and {"batch": run.get("batch"), "status": run["status"],
                         "started_at": run.get("started_at"), "sent": run.get("sent", 0)},

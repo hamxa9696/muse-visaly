@@ -684,6 +684,24 @@ function pick(o) { document.getElementById('vs').textContent = o.textContent; o.
   'The value cannot be longer than 60 characters.' : ''"></textarea>
   <p id=me class=error-text></p></div>
 <button>Send</button></form>""",
+    "framed": """<title>Job</title><h1>Apply</h1><form onsubmit="document.title='SENT'; return false">
+<label>Full name <input name=name></label><label>Email <input type=email name=email></label>
+<label>Phone <input type=tel name=phone></label>
+<div class=row><label for=sum>Personal Summary:</label>
+  <textarea id=sum name=sum style="display:none"></textarea>
+  <iframe id=ed style="width:500px;height:120px" srcdoc="<body contenteditable=true></body>"></iframe></div>
+<button>Send</button></form>""",
+    "rest": """<title>Job</title><h1>Apply</h1><form onsubmit="document.title='SENT'; return false">
+<label>Full name <input name=name></label><label>Email <input type=email name=email></label>
+<label>Phone <input type=tel name=phone></label>
+<label>Why do you want this job? <textarea name=why required></textarea></label>
+<button>Send</button></form>""",
+    "cvpage": """<title>CV upload</title><h1>Upload CV</h1><form onsubmit="document.title='SENT'; return false">
+<p>You have no CV uploaded</p><label for=cvf>Choose CV</label>
+<input type=file id=cvf name=cv accept=".pdf,.doc,.docx">
+<button>Save and continue</button></form>""",
+    "secblock": """<title>Blocked</title><h1>Blocked</h1><p>You triggered a security action</p>
+<p>If you believe this to be in error, please contact support@example.com</p><p>a6ae2c0c 192.0.2.1 GB</p>""",
     "toolong2": """<title>Job</title><h1>Apply</h1><form onsubmit="document.title='SENT'; return false">
 <label>Full name <input name=name></label><label>Email <input type=email name=email></label>
 <label>Phone <input type=tel name=phone></label>
@@ -977,7 +995,8 @@ class Site(BaseHTTPRequestHandler):
             return self.answer(handoff.done(str(sent.get("app")), sent.get("result"), given))
         if path.startswith("/api/filler/answer/"):
             told = json.loads(body or b"{}")
-            return self.answer(handoff.more(path.rsplit("/", 1)[1], told.get("fields"), given))
+            return self.answer(handoff.more(path.rsplit("/", 1)[1], told.get("fields"), given,
+                                            best=told.get("best") is True))
         if path.startswith("/api/filler/guide/"):
             return self.answer(handoff.guide(path.rsplit("/", 1)[1], json.loads(body or b"{}"), given))
         if path.startswith("/api/filler/choose/"):
@@ -1077,15 +1096,18 @@ class HelperInABrowserTests(unittest.TestCase):
         if busy:
             cls.busy -= 1
 
-        def answer(fields):
+        def answer(fields, best=False):
             cls.asked.extend(f["label"] for f in fields)
             if busy:
                 return {}
+            fields = [{**f, "best": True} if best else f for f in fields]
             cls.fields.extend(fields)
             given = {f["label"]: cls.known[f["label"]] for f in fields if f["label"] in cls.known}
-            answer.report["sources"] = {label: cls.sources.get(label, "bank") for label in given}
-            return {label: value(next(f for f in fields if f["label"] == label)) if callable(value) else value
-                    for label, value in given.items()}
+            values = {label: value(next(f for f in fields if f["label"] == label)) if callable(value) else value
+                      for label, value in given.items()}
+            values = {label: value for label, value in values.items() if value}
+            answer.report["sources"] = {label: cls.sources.get(label, "bank") for label in values}
+            return values
         answer.report, answer.busy = {"parked": []}, busy
         return answer
 
@@ -2001,6 +2023,45 @@ class HelperInABrowserTests(unittest.TestCase):
         self.assertEqual("1000 USD", got[0])
         self.assertEqual("Delivery", got[2])  # its question is the component's own label
         self.assertNotEqual("SENT", page.title())
+
+    def test_a_text_editor_in_a_frame_of_the_same_site_is_read_and_written(self):
+        type(self).known = {"Full name": "Alex Testcase", "Email": "alex@example.com",
+                            "Phone": "+44 20 7946 0123",
+                            "Personal Summary:": "Delivery manager for software and AI projects."}
+        self.fill("acaba2", "/framed/acaba2")
+        page = self.page("/framed/acaba2")
+        page.wait_for_timeout(300)
+        said = page.evaluate("document.getElementById('ed').contentDocument.body.innerText")
+        self.assertIn("Delivery manager for software", said)
+        self.assertNotEqual("SENT", page.title())
+
+    def test_the_rest_is_filled_by_the_ai_when_the_candidate_presses_its_button(self):
+        type(self).known = {"Full name": "Alex Testcase", "Email": "alex@example.com",
+                            "Phone": "+44 20 7946 0123",
+                            "Why do you want this job?":
+                                lambda f: "To lead delivery." if f.get("best") else None}
+        result = self.fill("acaba3", "/rest/acaba3")
+        self.assertIn("Why do you want this job?", " ".join(result["left"]))
+        page = self.page("/rest/acaba3")
+        page.click("[data-visaly-rest]")
+        page.wait_for_function("document.querySelector('[name=why]').value.length > 0",
+                               timeout=20000)
+        self.assertEqual("To lead delivery.", page.input_value("[name=why]"))
+        self.assertNotEqual("SENT", page.title())
+
+    def test_a_later_page_of_the_form_in_a_new_tab_is_filled_too(self):
+        self.assertTrue(self.fill("acaba4", "/form/acaba4")["ok"])
+        later = self.context.new_page()
+        later.goto(self.base + "/cvpage/next")
+        later.wait_for_function("document.getElementById('cvf').files.length > 0", timeout=20000)
+        self.assertEqual("acaba4 CV.pdf", later.evaluate("document.getElementById('cvf').files[0].name"))
+        self.assertNotEqual("SENT", later.title())
+
+    def test_a_site_that_blocks_the_browser_is_left_to_the_candidate_at_once(self):
+        with self.assertRaises(ValueError) as said:
+            self.fill("acaba5", "/secblock/acaba5")
+        self.assertIn("refused Visaly", str(said.exception))
+        self.assertIn("your own browser", str(said.exception))
 
     def test_a_question_drawn_in_a_component_of_its_own_is_read_from_the_page(self):
         type(self).known = {"What is your current base salary?": "1000 USD", "Full name": "Alex Testcase",

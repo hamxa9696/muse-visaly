@@ -34,6 +34,7 @@ export type DeskView = {
   now: NowRow[]; needs_you: NeedRow[]; later: { app_id: string; company: string }[]; sent: SentRow[]; skipped: SkippedRow[];
   log: { at: string; text: string; level: string }[];
   counts: { working: number; needs_you: number; sent: number; skipped: number };
+  declines?: { code: string; label: string }[];
 };
 
 export const useDesk = (every = 2000) => useApi<DeskView>("/desk", every);
@@ -254,6 +255,22 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
             try { await api(`/applications/${row.app_id}/dismiss`, {}); toast("Set aside. A new run can bring it back."); reload(); }
             catch (e) { toast((e as Error).message, "error"); }
           }}>Set aside</button>
+        {(view.declines?.length ?? 0) > 0 && (
+          <select value="" disabled={!!busy} aria-label={`Decline ${row.company}, ${row.title}`}
+            onChange={async (e) => {
+              const reason = e.target.value;
+              if (!reason) return;
+              try {
+                await api(`/applications/${row.app_id}/decline`, { reason });
+                toast(`Declined: ${view.declines!.find((d) => d.code === reason)?.label}. Visaly will not send it.`);
+                reload();
+              } catch (err) { toast((err as Error).message, "error"); }
+            }}
+            className="h-10 rounded-xl border border-line bg-transparent px-2.5 text-[13px] font-medium text-muted hover:text-ink">
+            <option value="">Decline this job…</option>
+            {view.declines!.map((d) => <option key={d.code} value={d.code}>{d.label}</option>)}
+          </select>
+        )}
         {row.status?.host && (
           <button disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink"
             onClick={async () => {

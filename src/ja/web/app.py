@@ -22,7 +22,7 @@ from .. import (desktop, discovery, keystore, library, naming, policy, run, spon
                 structure, tracking)
 from ..roles import resolve_family
 from ..writer import crystalbank
-from . import (assistant, autopilot, campaign, daily, desk, firstrun, formanswers, fresh, handoff, inbox, places, sources, state,
+from . import (assistant, autopilot, campaign, daily, decline, desk, firstrun, formanswers, fresh, handoff, inbox, places, sources, state,
                tasks, vault)
 
 PORT = int(os.environ.get("VISALY_PORT") or 8765)  # another port only for a second copy (tests)
@@ -77,6 +77,7 @@ async def local_only(request: Request, call_next):
         if not ((path in ("/api/filler/done", "/api/filler/hello", "/api/filler/sent",
                           "/api/filler/typed", "/api/filler/seen", "/api/filler/trace") or path.startswith(("/api/filler/answer/",
                                                                    "/api/filler/open/",
+                                                                   "/api/filler/decline/",
                                                                    "/api/filler/guide/",
                                                                    "/api/filler/choose/",
                                                                    "/api/filler/operate/",
@@ -943,7 +944,8 @@ def filler_done(request: Request, body: dict = Body(...)):
 def filler_answer(app_id: str, request: Request, body: dict = Body(...)):
     """From the helper: questions on the live form that the saved answers do not cover."""
     found = handoff.more(app_id, body.get("fields"), request.headers.get("x-visaly"),
-                         job=str(body.get("_job") or "")[:64] or None)
+                         job=str(body.get("_job") or "")[:64] or None,
+                         best=body.get("best") is True)
     if found is None:
         fail("Unknown.", 404)
     return found
@@ -1348,6 +1350,39 @@ def answer_inline(app_id: str, body: dict = Body(...)):
     if not answers:
         fail("Give at least one answer.")
     return inline.answer(state.folder(), app_id, answers)
+
+
+@app.post("/api/filler/decline/{app_id}")
+def filler_decline(app_id: str, request: Request, body: dict = Body(...)):
+    """From the Visaly panel: decline a waiting job, with a reason."""
+    if not handoff.known(request.headers.get("x-visaly")) or not handoff.APP_ID.fullmatch(app_id):
+        fail("Not found.", 404)
+    try:
+        return decline.decline(app_id, body.get("reason"), body.get("note"))
+    except ValueError as error:
+        fail(str(error))
+
+
+@app.get("/api/decline-reasons")
+def decline_reasons():
+    return {"reasons": decline.reasons()}
+
+
+@app.post("/api/applications/{app_id}/decline")
+def decline_application(app_id: str, body: dict = Body(...)):
+    """The candidate declines this job, with a reason: it leaves the desk and is not sent."""
+    try:
+        return decline.decline(app_id, body.get("reason"), body.get("note"))
+    except ValueError as error:
+        fail(str(error))
+
+
+@app.post("/api/applications/{app_id}/decline/undo")
+def undo_decline(app_id: str):
+    try:
+        return decline.take_back(app_id)
+    except ValueError as error:
+        fail(str(error))
 
 
 @app.post("/api/applications/{app_id}/dismiss")

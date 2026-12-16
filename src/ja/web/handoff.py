@@ -128,6 +128,27 @@ _signin = {}
 SIGNIN_WAIT = 1800  # legacy in-memory window; the durable session (fillsession.py)
 # keeps waiting for a week, across browser and app restarts
 _stale = {}  # home -> when a helper of an earlier build last asked for forms
+# app -> {at, data, hosts}: a form filled and handed over (upstream ce67dba).
+# Its later pages (a CV upload that loads afresh, same tab or a new one) are
+# filled from the same answers for a day; never after sent/declined.
+_followed = {}
+
+
+def _follow(app_id, data, hosts):
+    _followed[app_id] = {"at": time.time(), "data": data, "hosts": list(hosts)}
+
+
+def _gone(app_id):
+    try:
+        with state.db() as connection:
+            row = connection.execute(
+                "SELECT park_reason FROM applications WHERE id = ?", (app_id,)).fetchone()
+            sent = connection.execute(
+                "SELECT 1 FROM application_outcomes WHERE application_id = ? LIMIT 1",
+                (app_id,)).fetchone()
+        return bool(sent or (row and (row["park_reason"] or "").startswith("DISMISSED")))
+    except Exception:  # noqa: BLE001 - a bare test database: not gone
+        return False
 
 
 def script():
@@ -453,9 +474,13 @@ def pending(home, given, build=None):
         live += [{"app": kept["app_id"], "url": kept["url"], "waiting": True}
                  for kept in fillsession.waiting(state.folder())
                  if kept["app_id"] not in known_apps]
+        later = [{"app": app, "hosts": kept["hosts"]} for app, kept in _followed.items()
+                 if time.time() - kept["at"] < REMEMBER and app not in _slots
+                 and not _gone(app)]
         if not current:  # an earlier helper is still running: open_filled says so at once
             _stale[home] = time.time()
-    return {"forms": live if current else [], "receipts": RECEIPTS}
+    return {"forms": live if current else [], "later": later if current else [],
+            "receipts": RECEIPTS}
 
 
 # At most two of the open form's AI calls at once: a slow batch of answers no longer
@@ -557,9 +582,10 @@ def _resolver(app_id):
     return answer
 
 
-def more(app_id, fields, given, job=None):
+def more(app_id, fields, given, job=None, best=False):
     """For the helper: answers to questions on the live form that the saved answers did not
-    cover. Only for a form Visaly is filling or has just handed over. New answers are kept
+    cover. Only for a form Visaly is filling or has just handed over. `best`:
+    the candidate pressed "Fill the rest with the AI". New answers are kept
     with the application's answers (and good ones in the answer bank), so the next form
     with the same question is filled at once."""
     if not known(given) or not APP_ID.fullmatch(str(app_id)) or not isinstance(fields, list):
@@ -601,7 +627,8 @@ def more(app_id, fields, given, job=None):
             with _asking, hosts.purpose("answering questions on your open form", hosts.FORM):
                 answer = _resolver(app_id)
                 rest = [q for q in asked if q["label"] not in aliased]
-                values = {**aliased, **((answer(rest) or {}) if rest else {})}
+                asked_now = (answer(rest, best=True) if best else answer(rest)) if rest else {}
+                values = {**aliased, **(asked_now or {})}
                 report = getattr(answer, "report", None) or {}
         except Exception:  # noqa: BLE001 - known answers still fill; the rest park, not break
             report = {"parked": [{"label": q["label"], "reason": "AI_FAILED",
@@ -610,7 +637,11 @@ def more(app_id, fields, given, job=None):
                       "ai_failed": len(asked)}
         finally:
             hosts.form_waiting(False)
-        record = keep_answers(state.folder(), app_id, asked, values, report)
+        # a best guess is for this page, outlined to check: never kept with the
+        # application, so it cannot refill a later page unasked
+        guessed = set(report.get("guessed") or [])
+        record = keep_answers(state.folder(), app_id, asked,
+                              {k: v for k, v in values.items() if k not in guessed}, report)
         return {"answers": {label: str(value) for label, value in values.items()},
                 "unanswered": [p["label"] for p in report.get("parked", [])],
                 # where each answer came from: "model" marks the ones the AI wrote
@@ -621,7 +652,7 @@ def more(app_id, fields, given, job=None):
                 **({"failed": True} if report.get("ai_failed") and not values else {})}
 
     kind = "answer_question_long" if any(q["type"] == "textarea" for q in asked) else "answer_question"
-    return _job(_key("answer", app_id, asked, job), work, hosts.typical_seconds(kind),
+    return _job(_key("answer" + ("-best" if best else ""), app_id, asked, job), work, hosts.typical_seconds(kind),
                 grace=JOB_GRACE if job else 0)
 
 
@@ -651,7 +682,7 @@ def _live(app_id, given):
     if not known(given) or not APP_ID.fullmatch(str(app_id)):
         return False
     with _lock:
-        if app_id in _slots or app_id in _handed() or app_id in _signin:
+        if app_id in _slots or app_id in _handed() or app_id in _signin or app_id in _followed:
             return True
     session = fillsession.get(state.folder(), app_id)
     return bool(session and session["state"] in ("filling", *fillsession.WAITING))
@@ -953,7 +984,9 @@ def panel(given):
                       "attach": "files" in (row.get("actions") or [])})
     sent = [{k: row.get(k) for k in ("app_id", "company", "title", "at", "status", "code")}
             for row in view["sent"][:4]]
-    return {"forms": forms, "sent": sent}
+    from .decline import reasons  # noqa: PLC0415
+
+    return {"forms": forms, "sent": sent, "reasons": reasons()}
 
 
 def answers(app_id, given):
@@ -971,6 +1004,9 @@ def answers(app_id, given):
         kept = _signin.get(app_id)
         if kept and time.time() - kept["at"] < SIGNIN_WAIT:
             return kept["data"]
+        later = _followed.get(app_id)  # a later page of a form already filled
+        if later and time.time() - later["at"] < REMEMBER and not _gone(app_id):
+            return later["data"]
     folder = state.folder()
     if fillsession.claim(folder, app_id) is None:
         return None  # no waiting session, or another resume already holds it
@@ -1032,12 +1068,15 @@ def done(app_id, result, given):
     if not live:
         # a resumed session (or the legacy in-memory sign-in wait) reporting back
         current = fillsession.get(folder, app_id)
-        if not kept and not (current and current["state"] in ("filling", *fillsession.WAITING)):
+        if not kept and app_id not in _followed and not (
+                current and current["state"] in ("filling", *fillsession.WAITING)):
             return False
         if result.get("ok"):  # filled once the candidate signed in: handed over as usual
             url = (kept or {}).get("data", {}).get("url") or (current or {}).get("url") or ""
             hosts = sorted({h for h in (urlsplit(url).hostname, result.get("host")) if h})
             _handed(lambda handed: handed.update({app_id: {"at": time.time(), "hosts": hosts}}))
+            if kept:
+                _follow(app_id, kept["data"], hosts)
             with _lock:
                 _signin.pop(app_id, None)
             fillsession.record_result(folder, app_id, result)
@@ -1488,6 +1527,7 @@ def open_filled(app_id, say=lambda text: None):
     fillsession.record_result(state.folder(), app_id, result)
     with _lock:  # from now the helper may report the employer's confirmation for this form
         _handed(lambda kept: kept.update({app_id: {"at": time.time(), "hosts": hosts}}))
+        _follow(app_id, data, hosts)
     _resume_others((urlsplit(data["url"]).hostname or "").lower(), app_id)
     _front(browser_binary(), profile())
     return {**result, "home": home}

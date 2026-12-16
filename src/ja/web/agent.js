@@ -103,8 +103,17 @@
       return ids.some((id) => location.href.indexOf(id) >= 0);
     } catch (error) { return false; }
   };
+  const later = open.json.later || [];
+  const asks = () => [].slice.call(document.querySelectorAll(
+    'input, select, textarea, [contenteditable=true]')).some((el) =>
+    el.type === 'file' || (el.type !== 'hidden' && el.getBoundingClientRect().width > 0 &&
+      !el.closest('header, nav, footer, [role=search]')));
+  const thanked = () => receipts.some((test) =>
+    test.test((document.body.innerText || '').slice(0, 20000)));
+  const here = later.filter((f) => f.hosts.some((h) => site(h) === site(location.hostname)));
+  const next = later.find((f) => f.app === mine) || (here.length === 1 ? here[0] : null);
   const form = forms.find((f) => same(location.href, f.url)) || forms.find((f) => f.app === mine) ||
-    forms.find(moved);
+    forms.find(moved) || (next && asks() && !thanked() ? {app: next.app, url: '', later: true} : null);
   if (!form) {
     if (mine && receipts.length) { watch(mine, ''); } else { globalThis.visalyAgent = false; }
     return;
@@ -113,7 +122,7 @@
   const answer = await call('/pending/' + form.app);
   if (!answer || answer.status !== 200 || !answer.json) { globalThis.visalyAgent = false; return; }
   const data = answer.json;
-  data.followed = !same(location.href, form.url);
+  data.followed = form.later || !same(location.href, form.url);
   let result;
   try {
     result = await globalThis.visalyFill(data);

@@ -51,6 +51,14 @@ class QuestionTypes(unittest.TestCase):
         self.assertNotIn("relocate", answer)
         self.assertNotIn("Yours", answer)
 
+    def test_a_title_with_mr_and_ms_choices_is_a_form_of_address_not_a_job_title(self):
+        choices = ["Please select", "Mr", "Mrs", "Ms", "Dr"]
+        self.assertIsNone(self.ask("Title:", "select", choices))  # no gender given: never guessed
+        self.facts.standing["sensitive_answers"] = {"gender": "Man"}
+        self.assertEqual("Mr", self.ask("Title:", "select", choices))
+        self.facts.standing["sensitive_answers"] = {"gender": "Prefer not to say"}
+        self.assertIsNone(self.ask("Title:", "select", choices))
+
     def test_a_short_box_gets_whole_sentences(self):
         answer = self.ask("Why Acme?", "text")
         self.assertLessEqual(len(answer), 240)

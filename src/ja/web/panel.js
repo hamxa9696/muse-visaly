@@ -18,6 +18,7 @@
   });
   const call = (path, body) => ask({op: 'call', path: path, body: body});
   const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
+  let reasons = [];  // why a job is declined: Visaly's list
   let opening = {};  // app -> when its Open was pressed, until Visaly shows it filling
 
   // the application the web page in front belongs to (set by the helper when it filled the
@@ -130,6 +131,25 @@
         }
       });
       row.append(button);
+      const no = make('select', '', 'decline');
+      no.setAttribute('aria-label', 'Decline ' + form.company + ', ' + form.title);
+      no.append(new Option('Decline this job\u2026', ''));
+      (reasons || []).forEach((r) => no.append(new Option(r.label, r.code)));
+      no.addEventListener('change', async () => {
+        if (!no.value) { return; }
+        no.disabled = true;
+        const reply = await call('/decline/' + form.app_id, {reason: no.value});
+        if (reply && reply.status === 200) { row.remove(); drawn = ''; return; }
+        no.disabled = false;
+        no.value = '';
+        const say = row.querySelector('.say');
+        if (say) {
+          say.textContent = (reply && reply.json && reply.json.detail) ||
+            'Visaly is not answering. Is the Visaly app running?';
+          say.className = 'say warn';
+        }
+      });
+      row.append(no);
       box.append(row);
     });
   };
@@ -165,6 +185,7 @@
       const data = reply.json;
       // redraw only when something changed: the panel polls, but a screen
       // reader is told once per change, not every poll (Bit 10)
+      if (document.activeElement && document.activeElement.classList.contains('decline')) { return; }
       const signature = JSON.stringify([data, here]);
       if (signature === drawn) { return; }
       drawn = signature;
@@ -174,6 +195,7 @@
       });
       showHere(forms.find((f) => f.app_id === here) || null,
         here && !forms.some((f) => f.app_id === here) ? (data.sent || []).find((s) => s.app_id === here) : null);
+      reasons = data.reasons || [];
       showWaiting(forms, here);
       showSent(data.sent || []);
     } finally {

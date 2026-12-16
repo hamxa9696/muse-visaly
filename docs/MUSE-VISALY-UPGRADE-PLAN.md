@@ -448,3 +448,21 @@ vision (8), learning (9), experience (10) widen and polish.
 After each bit: tests green, commit pushed to muse-visaly, plain-words
 report, user can compare against Claude's repo at any point. If a bit
 reveals a better order, the plan is updated in the repo before proceeding.
+
+---
+
+## Upstream sync — 2026-12-16 (visaly `48b74a1f`)
+
+Original `hamxa9696/visaly` moved four commits past the muse-visaly base
+`ad76327d`. All four were read diff-by-diff and adopted, adapted to the
+Bits 1–10 architecture and guardrails; nothing was skipped, and no Bit
+behaviour was overwritten:
+
+| Upstream | Adopted as |
+|---|---|
+| `0728f3aa` framed text editors; "Title" Mr/Ms; "Fill the rest with the AI" | Same-site iframe editors read/written in walker + helper, labelled from the editor's hidden textarea; honorific Title from the candidate's own stated gender only, never guessed; candidate-pressed best-guess button — low-confidence answers outlined as the AI's, never banked, learned or kept with the application |
+| `ce67dbac` later pages filled, also in a new tab | Handed-over form followed for a day by site; a later asking page (same/new tab) fills from the same answers; thank-you pages only watched; stops at once if the job is sent or declined |
+| `7019cf4d` firewall wording known as a block | CV-Library/Cloudflare-style block phrases stop the fill at once, page left to the candidate; nothing tries to get past |
+| `48b74a1f` decline a waiting job with a reason | Decline select on desk + panel with reason taxonomy, undo restores the exact prior state, already-sent jobs cannot be declined; built on Bit 10's dismiss so every list/run already excludes it |
+
+Synced to upstream main `48b74a1f9987bf424237433da1c731841dca625a`.

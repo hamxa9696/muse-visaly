@@ -162,6 +162,15 @@ async (data) => {
         list.appendChild(el('div', 'padding:6px 12px;border-top:1px solid #fef3c7;font-size:12px;color:#92400e;',
           'and ' + more.extra + ' more, outlined on the page'));
       }
+      if (more.rest) {  // candidate-asked only: AI best answers, outlined to check
+        var rest = el('button', 'display:block;width:100%;padding:9px 12px;border-top:1px solid #fde68a;' +
+          'background:#1d4ed8;color:#fff;font-size:13px;font-weight:650;cursor:pointer;text-align:center;',
+          'Fill the rest with the AI');
+        rest.type = 'button';
+        rest.setAttribute('data-visaly-rest', '1');
+        rest.onclick = function () { more.rest(); };
+        list.appendChild(rest);
+      }
       box.appendChild(list);
     }
 
@@ -376,6 +385,11 @@ async (data) => {
     return stepGraph.review;
   };
   // a box the reader marked, also inside a web component's shadow root
+  var frameDoc = function (el) {  // same-site frame (a text editor); another site stays closed
+    if (el.tagName !== 'IFRAME') { return null; }
+    try { return el.contentDocument && el.contentDocument.body ? el.contentDocument : null; }
+    catch (e) { return null; }
+  };
   var deepOne = function (selector, root) {
     root = root || document;
     var hit = root.querySelector(selector);
@@ -383,6 +397,8 @@ async (data) => {
     var all = root.querySelectorAll('*');
     for (var i = 0; i < all.length; i += 1) {
       if (all[i].shadowRoot) { hit = deepOne(selector, all[i].shadowRoot); if (hit) { return hit; } }
+      var inner = frameDoc(all[i]);
+      if (inner) { hit = deepOne(selector, inner); if (hit) { return hit; } }
     }
     return null;
   };
@@ -413,6 +429,8 @@ async (data) => {
     [].push.apply(out, [].slice.call(root.querySelectorAll(selector)));
     [].slice.call(root.querySelectorAll('*')).forEach(function (el) {
       if (el.shadowRoot) { deepAll(selector, el.shadowRoot, out); }
+      var inner = frameDoc(el);
+      if (inner) { deepAll(selector, inner, out); }
     });
     return out;
   };
@@ -515,10 +533,12 @@ async (data) => {
       // SmartRecruiters' questions): the words shown above the box
       if (!/[0-9a-z\u00c0-\u024f\u0400-\u04ff\u0600-\u06ff\u4e00-\u9fff]/i.test(String(f.label || '')) && f.type !== 'radio') {
         if (/^\s*\*\s*$/.test(String(f.label || ''))) { f.required = true; }
-        f.label = textAbove(el);
+        var frame = el.ownerDocument !== document && el.ownerDocument.defaultView &&
+          el.ownerDocument.defaultView.frameElement;
+        f.label = textAbove(frame || el);  // an editor in a frame: words above the frame
         if (shapesTraced < 3 && typeof trace === 'function') { shapesTraced += 1; try { traceShape(el); } catch (e) { trace('shape-failed', String(e).slice(0, 100)); } }
       }
-      if (!f.label && (el.tabIndex < 0 || el.getAttribute('aria-hidden') === 'true')) { return; }
+      if (!f.label && !f.rich && (el.tabIndex < 0 || el.getAttribute('aria-hidden') === 'true')) { return; }
       if (trap(el, f)) { el.setAttribute('data-visaly-trap', '1'); return; }  // a honeypot: never a question
       if (el.tagName === 'INPUT' && el.getAttribute('role') === 'combobox' && f.type !== 'listbox') {
         var holder = el.closest('[class*=control], [class*=container]');
@@ -1066,7 +1086,7 @@ async (data) => {
   var ROBOT = /verification required|verify (that )?you are (a )?human|are you a robot|i'?m not a robot|checking your browser|just a moment|press (and|&) hold|slide (right|to) |bot detection|captcha/i;
   // A site that refuses this browser outright ("Access is temporarily restricted", SmartRecruiters):
   // nothing for the candidate to complete here, and Visaly never tries to get past it
-  var BLOCKED = /access (is )?(temporarily )?(restricted|denied|blocked)|you have been blocked|request (was )?blocked/i;
+  var BLOCKED = /access (is )?(temporarily )?(restricted|denied|blocked)|you have been blocked|request (was )?blocked|(triggered|tripped) a security (action|rule|solution|check)|security service to protect itself|your ip( address)? (has been |was )?blocked|\bblocked by (the )?(website|site|firewall|security)/i;
   var blockedPage = function () {
     var text = document.title + ' ' + String((document.body && document.body.innerText) || '').slice(0, 2000);
     return BLOCKED.test(text) && !robotCheck() && document.querySelectorAll('input:not([type=hidden]), textarea').length <= 2;
@@ -1959,11 +1979,12 @@ async (data) => {
   // text in a rich text editor, as typing would put it there
   var write = function (el, text) {
     el.focus();
-    var range = document.createRange();
+    var doc = el.ownerDocument || document;  // an editor in a frame has its own document
+    var range = doc.createRange();
     range.selectNodeContents(el);
-    var sel = window.getSelection();
+    var sel = (doc.defaultView || window).getSelection();
     sel.removeAllRanges(); sel.addRange(range);
-    document.execCommand('insertText', false, text);
+    doc.execCommand('insertText', false, text);
     if (words(el) !== String(text).replace(/\s+/g, ' ').trim()) {
       el.innerText = text;
       el.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: text}));
@@ -2108,10 +2129,10 @@ async (data) => {
   // the answer bank (also the same question in other words), the candidate's standing answers
   // and rules, then the AI for what is left. Every answer is kept, so the AI is asked a
   // question once. It returns the reply, or null when Visaly did not answer in time.
-  var more = async function (list) {
+  var more = async function (list, best) {
     var need = list.filter(function (f) {
       return f.type !== 'file' && f.type !== 'password' && key(f.label) && empty(f) &&
-        !(f.named && !f.required && !f.auto) && (!answers[key(f.label)] || f.tried);
+        !(f.named && !f.required && !f.auto && !best) && (!answers[key(f.label)] || f.tried || best);
     });
     trace('more', need.length + ' of ' + list.length);
     if (!need.length || !data.app) { return {answers: {}}; }
@@ -2130,7 +2151,7 @@ async (data) => {
       } catch (error) { /* asked without its choices */ }
     }
     trace('more-ask', need.length);
-    var reply = await askAI('/answer/' + data.app, {fields: need.map(function (f) {
+    var reply = await askAI('/answer/' + data.app, {best: !!best, fields: need.map(function (f) {
       return Object.assign({label: f.label, type: f.type === 'listbox' ? 'combobox' : f.type,
               options: f.options || [], required: !!f.required, named: !!f.named,
               auto: f.auto || '', code: f.code || ''}, context(f));
@@ -2256,8 +2277,32 @@ async (data) => {
       left: grouped.slice(0, 5),
       extra: Math.max(0, names.length - 5),
       ai: aiNow(),
+      rest: data.app && names.length && !waiting ? fillRest : null,
       next: nextWords(blocked)
     });
+  };
+  var restBusy = false;
+  var fillRest = async function () {
+    if (restBusy) { return; }
+    restBusy = true;
+    try {
+      note(['Asking the AI to fill the rest\u2026'], 'ok');
+      var list = marks(inspect());
+      list.forEach(function (f) {
+        var had = answers[key(f.label)];
+        if (had && empty(f) && !f.tried) { f.tried = had; }
+      });
+      trace('fill-rest', list.filter(function (f) { return empty(f); }).length + ' empty');
+      await more(list, true);
+      var out = {filled: 0, left: [], reasons: {}};
+      await refill(list.filter(function (f) { return empty(f); }), out);
+      trace('fill-rest-done', out.filled + ' left ' + out.left.length);
+      report(out.filled, [], out.left, out.reasons, {more: true});
+    } catch (e) {
+      trace('fill-rest-failed', String(e).slice(0, 200));
+      note(['The AI could not fill the rest',
+        'Fill the outlined boxes yourself, or press the button again.'], 'warn');
+    } finally { restBusy = false; }
   };
   var filledEls = [];  // [element, value] to check once the page has had its say
   // An upload the page may drop again when it redraws (seen on Workday's "Autofill with

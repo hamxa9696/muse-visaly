@@ -64,7 +64,14 @@ INSPECT = r"""() => {
   // search here goes into open shadow roots too, and a walk up leaves a shadow root by its host.
   const deep = (selector, root = document, found = []) => {
     found.push(...root.querySelectorAll(selector));
-    for (const node of root.querySelectorAll('*')) if (node.shadowRoot) deep(selector, node.shadowRoot, found);
+    for (const node of root.querySelectorAll('*')) {
+      if (node.shadowRoot) deep(selector, node.shadowRoot, found);
+      // a frame of the same site (a text editor drawn in one: TinyMCE, Froala,
+      // CKEditor 4 — upstream 0728f3a); another site's frame stays closed
+      let inner = null;
+      try { inner = node.tagName === 'IFRAME' && node.contentDocument; } catch (e) { inner = null; }
+      if (inner && inner.body) deep(selector, inner, found);
+    }
     return found;
   };
   const up = node => node.parentElement ||
@@ -179,6 +186,18 @@ INSPECT = r"""() => {
     }
     return '';
   };
+  // a box in a frame of the same site (a text editor) asks what the page says
+  // around the frame; the editor's own hidden textarea keeps the page's label
+  const framed = el => el.ownerDocument !== document && el.ownerDocument.defaultView &&
+    el.ownerDocument.defaultView.frameElement;
+  const frameLabel = frame => {
+    for (let box = frame.parentElement, i = 0; box && i < 4; box = box.parentElement, i++) {
+      const hidden = [...box.querySelectorAll('textarea, input:not([type=hidden])')].find(b => !visible(b));
+      const said = hidden && squash([...(hidden.labels || [])].map(l => l.textContent).join(' '));
+      if (said) return said;
+    }
+    return question(frame) || fieldLabel(frame);
+  };
   const fieldLabel = el => {
     const t = squash(labelOf(el).replace(ICONS, ' '));
     if (nameOnly(el)) return question(el) || t;  // its own name is a code, not a question
@@ -255,7 +274,7 @@ INSPECT = r"""() => {
     const id = n++;
     el.setAttribute('data-rc', String(id));
     out.push({
-      id, type, label: fieldLabel(el), required, accepts: el.getAttribute('accept') || '',
+      id, type, label: framed(el) ? frameLabel(framed(el)) : fieldLabel(el), required, accepts: el.getAttribute('accept') || '',
       named: nameOnly(el) && !asked.has(el),
       // what the page coded the box as, for browsers' autofill: read when its label is weak
       auto: (el.getAttribute('autocomplete') || '').toLowerCase().slice(0, 60),

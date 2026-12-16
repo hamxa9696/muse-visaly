@@ -1014,10 +1014,10 @@ def note_sponsorship_question(field, facts):
 
 
 def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier=None,
-            unknown=None):
+            unknown=None, best=False):
     """Return ({label: value}, report). The report lists the source of each answer and parks."""
     bank = load_bank(facts.folder)
-    answers, report, questions = {}, {"bank": 0, "rules": 0, "model": 0, "paraphrase": 0,
+    answers, report, questions = {}, {"bank": 0, "rules": 0, "model": 0, "paraphrase": 0, "guessed": [],
                                       "confidence": {}, "parked": [],
                                       "brief": brief_mark(facts)}, []
     seen = set()
@@ -1216,7 +1216,7 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
             if question["required"]:
                 report["parked"].append({"label": question["label"], "reason": "UNANSWERED"})
         questions = [q for q in questions if q["key"] not in asked]
-    if host and questions and not any(q["required"] or q.get("error") for q in questions):
+    if host and questions and not best and not any(q["required"] or q.get("error") for q in questions):
         questions = []  # only optional questions are left: not worth a model call
         # (an answer the form refused is always corrected: it is in the form already)
     if questions and host:
@@ -1237,6 +1237,9 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
                 },
                 "candidate": candidate_brief(facts, letter=open_ended),
                 "questions": batch,
+                # the candidate pressed "Fill the rest with the AI" (upstream
+                # 0728f3a): its most reasonable answers, marked and never banked
+                **({"best_guess": True} if best else {}),
             }
             salvage = {}
             try:
@@ -1263,11 +1266,17 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
                 # answers are kept: they are read in review and never banked.
                 unsure = item and item.get("confidence") != "high" and question["type"] in (
                     "select", "combobox", "radio", "number", "date")
-                if item and not unsure:
+                # Only when the candidate explicitly asked the AI to fill the
+                # rest is an unsure answer filled at all: outlined as the AI's
+                # to check, never banked or learned (below), never kept.
+                guessed = bool(item and best and item.get("confidence") != "high")
+                if item and (not unsure or best):
                     answers[question["label"]] = item["value"]
                     report["model"] += 1
                     sources[question["label"]] = "model"
-                    if item["confidence"] == "high" and question["type"] != "textarea":
+                    if guessed:
+                        report["guessed"].append(question["label"])
+                    if item["confidence"] == "high" and not best and question["type"] != "textarea":
                         # verified AI answer -> bank + safe worker rule where the
                         # category allows; otherwise the exact question only
                         category, _ = understand.classify(question["label"], question)
@@ -1371,9 +1380,12 @@ def resolver_for(folder, app_id, *, host, invoker=hosts.invoke):
     if unknown and before.get("brief") != brief_mark(facts):
         unknown = []  # the model now knows more about the candidate: those questions are asked again
 
-    def answer(fields):
+    def answer(fields, best=False):
+        # asked by the candidate ("Fill the rest with the AI"): questions it
+        # could not answer before are asked again
         values, report = resolve(fields, facts, host=host, invoker=invoker, log=log,
-                                 earlier=earlier, unknown=unknown)
+                                 earlier=earlier, unknown=None if best else unknown,
+                                 best=best)
         answer.report = report
         return values
 

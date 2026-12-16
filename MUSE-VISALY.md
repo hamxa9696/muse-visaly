@@ -12,7 +12,10 @@ This is the **Muse working repo** for Visaly upgrades.
   form filling) and compare the quality of fixes against the original repo.
 - Base: original `main` at
   `ad76327d019501492361de8b6a031e5d67238ca6` (2026-12-16), plus Muse's
-  form-filling robustness fixes, merged with no conflicts.
+  form-filling robustness fixes, merged with no conflicts. Upstream sync
+  2026-12-16: original main `48b74a1f` (four commits: framed editors /
+  honorific Title / fill-the-rest, later pages, firewall wording, decline
+  with a reason) adopted with muse-visaly guardrails — see the plan doc.
 - Audit and changes: `docs/MUSE-VISALY-AUDIT-AND-CHANGES.md`.
 
 Install and run it the same way as the original (see `README.md` and

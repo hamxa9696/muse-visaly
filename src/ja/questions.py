@@ -184,7 +184,17 @@ def current_company(field, facts):
     return role and role.get("company")
 
 
+HONORIFIC = re.compile(r"^(mr|mrs|ms|miss|mx|dr|prof)\.?$", re.IGNORECASE)
+
+
 def current_title(field, facts):
+    if any(HONORIFIC.match(str(o).strip()) for o in _options(field)):
+        # "Title" as in Mr / Ms: the candidate's own form of address, never a job
+        # title, and only from a gender they themselves gave (upstream 0728f3a)
+        gender = str((facts.get("sensitive_answers") or {}).get("gender") or "").casefold()
+        word = "Mr" if gender in ("man", "male") else "Ms" if gender in ("woman", "female") else ""
+        return next((o for o in _options(field)
+                     if word and str(o).strip().rstrip(".").casefold() == word.casefold()), None)
     role = _latest_role(facts)
     return role and role.get("title")
 
