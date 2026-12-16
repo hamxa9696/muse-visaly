@@ -288,6 +288,22 @@ class MailTests(unittest.TestCase):
             "Thank you for applying. If you are still interested, we would like to invite you "
             "to an interview.")}))
 
+    def test_a_receipt_that_describes_the_interview_process_is_not_an_invitation(self):
+        for body in (
+            "Thank you for applying to the Account Executive role with Northwind. If your "
+            "background is a match, a team member will reach out to schedule next steps. If you "
+            "need an accommodation, please email us at interviewhelp@northwind.com. This is used "
+            "only to determine an appropriate accommodation for the interview process.",
+            "Your application was submitted successfully. Thanks for applying to Northwind. Do you "
+            "require any reasonable adjustments to support you during our recruitment and "
+            "interview process?",
+        ):
+            seen = mail.parse(message("jobs@northwind.com", "Thanks for applying to Northwind", body))
+            self.assertEqual(("acknowledged", True), mail.rule_status(seen))
+        invite = mail.parse(message("jobs@northwind.com", "Thanks for applying", (
+            "Thank you for applying. We would like to invite you to an interview on Monday.")))
+        self.assertEqual("interview", mail.rule_status(invite)[0])
+
     @unittest.skipUnless(sys.platform == "darwin", "the Mail app is read only on a Mac")
     def test_a_receipt_once_read_as_an_interview_is_put_right_and_a_real_one_is_kept(self):
         from types import SimpleNamespace

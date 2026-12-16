@@ -41,6 +41,17 @@ class PlacesTest(unittest.TestCase):
         self.assertEqual(places.category_of("Senior Project Manager"), "delivery")
         self.assertIsNone(places.category_of("Staff Software Engineer"))
 
+    def test_a_stored_time_is_counted_on_the_day_of_this_computers_clock(self):
+        from datetime import datetime, timezone
+
+        from ja import run
+
+        utc = datetime(2026, 12, 16, 21, 30, tzinfo=timezone.utc)
+        self.assertEqual(utc.astimezone().date(), run.local_day(utc.isoformat()))
+        self.assertEqual("2026-12-17", str(run.local_day("2026-12-17T00:18:30")))  # already local
+        self.assertEqual(datetime.fromtimestamp(1797448689).date(), run.local_day(1797448689))
+        self.assertIsNone(run.local_day("not a time"))
+
     def test_a_part_of_a_country_is_known_from_the_location(self):
         self.assertEqual("GB-SCT", places.region_of("GB", "Bellshill, North Lanarkshire, Scotland"))
         self.assertEqual("GB-SCT", places.region_of("GB", "Glasgow"))

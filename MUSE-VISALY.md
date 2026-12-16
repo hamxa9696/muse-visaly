@@ -19,7 +19,11 @@ This is the **Muse working repo** for Visaly upgrades.
   Upstream sync 2026-12-17: original main `086fca6e` (three commits:
   60-character upload names + upload log, closed-job decline / later pages
   on the employer's site only / phone country codes, batches by country or
-  region) adopted the same way.
+  region) adopted the same way. Upstream sync 2026-12-17: original main
+  `c39693a7` (one commit: receipts describing the interview process are
+  not interview calls and earlier misreads are put right each inbox
+  check; "today" counted by the candidate's own clock; Sent-page numbers
+  explained) adopted the same way.
 - Audit and changes: `docs/MUSE-VISALY-AUDIT-AND-CHANGES.md`.
 
 Install and run it the same way as the original (see `README.md` and

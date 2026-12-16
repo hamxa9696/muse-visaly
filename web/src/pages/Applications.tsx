@@ -25,7 +25,7 @@ export default function Applications() {
 
   return (
     <div className="max-w-4xl">
-      <PageHeader title="Sent" sub={`Every application: what was sent, the CV, the letter, the answers and the log.${apps.length ? ` ${of("sent").length + of("closed").filter((a) => a.status === "rejected").length} sent in all; ones turned down move to Closed.` : ""}`} />
+      <PageHeader title="Sent" sub={`Every application: what was sent, the CV, the letter, the answers and the log.${apps.length ? ` ${of("sent").length + of("closed").filter((a) => a.status === "rejected").length} sent in all: ${of("sent").length} waiting or answered, ${of("closed").filter((a) => a.status === "rejected").length} turned down (under Closed, with the jobs you declined).` : ""}`} />
       <nav className="mb-6 flex flex-wrap gap-2" aria-label="Sections">
         {SECTIONS.map((s) => (
           <a key={s.key} href={`#${s.key}`} className="glass-pill flex items-center gap-2 px-3.5 py-1.5 text-sm">

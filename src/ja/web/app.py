@@ -164,15 +164,17 @@ REPLIED = ("offer", "interview", "assessment", "acknowledged", "rejected")
 def stats():
     """The numbers on Today: jobs found, applications sent, replies, and the last two weeks."""
     marks = fresh.settings(state.folder())
-    today = datetime.now(UTC).date()
+    # days are the candidate's own: times are kept in UTC, "today" is by this computer's clock
+    today = datetime.now().astimezone().date()
+    midnight = datetime.combine(today, datetime.min.time()).astimezone().astimezone(UTC)
     with state.db() as connection:
         report = tracking.report(connection)
-        sent_at = [row["at"][:10] for row in connection.execute(
+        sent_at = [str(run.local_day(row["at"])) for row in connection.execute(
             "SELECT MIN(at) AS at FROM application_outcomes WHERE status='submitted' "
             "GROUP BY application_id") if row["at"]]
         calls = connection.execute(
             "SELECT COUNT(*) AS n, COALESCE(SUM(est_in + est_out), 0) AS tokens FROM agent_calls "
-            "WHERE at >= ?", (today.isoformat(),)).fetchone()
+            "WHERE at >= ?", (int(midnight.timestamp()),)).fetchone()
         # where the sent applications went, and which countries answered
         where = {row["id"]: row["country"] for row in connection.execute(
             "SELECT a.id, json_extract(j.job_json, '$.country') AS country FROM applications a "

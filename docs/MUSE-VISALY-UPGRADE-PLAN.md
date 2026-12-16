@@ -847,3 +847,16 @@ natural interaction/network resilience (21), helper survival (22),
 self-healing selectors (23), downloads/print/clipboard/autofill (24).
 Bits 11/12 remain PENDING live proof on the candidate's machine, which
 is also where block rate and live confirmation pages get measured.
+
+## Upstream sync — 2026-12-17 (visaly `c39693a7`)
+
+Original `hamxa9696/visaly` moved one commit past the last sync
+`086fca6e`. It was read diff-by-diff and adopted, adapted to the
+Bits 1–24 architecture; nothing was skipped, and no Bit behaviour was
+overwritten:
+
+| Upstream | Adopted as |
+|---|---|
+| `c39693a7` the numbers agree: receipts are not interview calls, days are the candidate's own | A receipt that only describes the interview/recruitment process or offers adjustments/accommodation (or names an interviews@ address) is a receipt, not an invitation; receipts earlier misread as interview calls are put right with each Mail-app inbox check (message found by id in whichever account holds it, each message re-read once, a later rejection/offer/assessment stays); "today"/"this week" and model calls today count by this computer's clock, not UTC; the Sent page says how its numbers add up (sent in all = waiting or answered + turned down) |
+
+Synced to upstream main `c39693a7b108a044f937f4e9e2b34eb2c6a9a758`.

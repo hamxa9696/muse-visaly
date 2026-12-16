@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 from datetime import UTC, datetime
 from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
@@ -274,6 +275,21 @@ on run argv
 end run
 """
 NEWEST = 60  # messages of each inbox looked at in a check (it runs every half hour)
+# One message by its id, in whichever account's inbox holds it (an earlier reply read again)
+MAILAPP_BY_ID = """
+on run argv
+  with timeout of 300 seconds
+    tell application "Mail"
+      repeat with acc in accounts
+        try
+          return source of (first message of mailbox "INBOX" of acc whose id is ((item 1 of argv) as integer))
+        end try
+      end repeat
+    end tell
+  end timeout
+  return ""
+end run
+"""
 ABOUT_APPLYING = re.compile(
     r"application|applying|applied|candidat|interview|recruit|talent|hiring|careers?|position|"
     r"vacancy|your interest|bewerbung|sollicitatie|candidature|colloquio|entretien", re.IGNORECASE)
@@ -469,6 +485,12 @@ RECEIPT = re.compile(
 # in the message, the model reads it.
 MAYBE = re.compile(
     r"[^.!?]*\b(?:if|should|whether|in case|falls|sofern|wenn|indien|mocht)\b[^.!?]*", re.IGNORECASE)
+# Nor are sentences that only describe the hiring process or offer help with it ("adjustments
+# during our recruitment and interview process", "an accommodation for the interview process"),
+# or an address such as interviews@...
+ABOUT_PROCESS = re.compile(
+    r"\S+@\S+|[^.!?]*\b(?:accommodat\w*|adjustments?|disabilit\w*|(?:interview|recruitment|hiring|"
+    r"selection) process)\b[^.!?]*", re.IGNORECASE)
 INVITING = re.compile(
     r"invit(?:e|ing) you|your availability|book a (?:time|slot)|calendly|are you (?:available|free)|"
     r"would (?:like|love) to (?:interview|speak|meet|talk)", re.IGNORECASE)
@@ -480,7 +502,7 @@ def rule_status(message):
     found = [status for status, pattern in RULES if pattern.search(text)]
     if "interview" in found and "acknowledged" in found:
         flat = " ".join(text.split())
-        if not dict(RULES)["interview"].search(MAYBE.sub(" ", flat)):
+        if not dict(RULES)["interview"].search(ABOUT_PROCESS.sub(" ", MAYBE.sub(" ", flat))):
             if INVITING.search(flat):
                 return "interview", False
             found.remove("interview")  # the receipt only says an interview may follow
@@ -686,6 +708,11 @@ def check(folder, *, host=None, invoker=hosts.invoke, client_factory=connect):
             "VALUES (?, ?, ?, ?)",
             (mailbox, validity, last or 0, now()),
         )
+    if via_app:  # receipts an earlier rule read as interview calls are put right
+        try:
+            summary["put_right"] = reread_interviews(folder)
+        except Exception:  # noqa: BLE001 - never worth failing the inbox check for
+            pass
     return summary
 
 
@@ -693,19 +720,26 @@ def reread_interviews(folder, runner=subprocess.run):
     """Put right replies that an earlier rule read as an invitation to an interview when they
     were receipts. Each such message is read again from the Mail app; when today's rules call
     it a receipt, the interview on record is removed and the receipt kept. Returns what was
-    put right. Run by hand after a rule changes; a mailbox on a mail server is not re-read."""
+    put right. Run with each inbox check (each message once: one that stays an interview is not
+    read again); a mailbox on a mail server is not re-read."""
     fixed = []
+    kept_path = Path(folder) / "mail-reread.json"  # messages read again that stay interviews
+    try:
+        kept = set(json.loads(kept_path.read_text("utf-8")))
+    except (OSError, ValueError):
+        kept = set()
     with transaction(folder) as connection:
         rows = connection.execute(
             "SELECT message_key, uid, received_at, sender, subject, application_id FROM mail_seen "
             "WHERE mailbox = ? AND status = 'interview' AND action = 'recorded'", (MAILAPP,)
         ).fetchall()
-        for row in rows:
+        for row in [r for r in rows if r["message_key"] not in kept]:
             try:
-                message = parse(_osascript(MAILAPP_SOURCE, str(row["uid"]), runner=runner, timeout=60))
+                message = parse(_osascript(MAILAPP_BY_ID, str(row["uid"]), runner=runner, timeout=320))
             except ValueError:
-                continue  # the message has gone from the inbox: nothing to go on
+                message = None  # the message has gone from the inbox: nothing to go on
             if not message or rule_status(message) != ("acknowledged", True):
+                kept.add(row["message_key"])
                 continue
             start = f"Email {row['received_at'] or ''} from {row['sender']}: {row['subject']}"[:200]
             outcomes = connection.execute(
@@ -713,16 +747,22 @@ def reread_interviews(folder, runner=subprocess.run):
                 "ORDER BY id", (row["application_id"],)).fetchall()
             wrong = [o for o in outcomes if o["status"] == "interview" and str(json.loads(
                 o["evidence_json"] or "{}").get("observed", "")).startswith(start)]
-            if len(wrong) != 1 or outcomes[-1]["id"] != wrong[0]["id"]:
-                continue  # not found, or something came after it: leave the record alone
+            if len(wrong) != 1:
+                continue  # not found: leave the record alone (a later answer, a rejection, stays)
             connection.execute("DELETE FROM application_outcomes WHERE id = ?", (wrong[0]["id"],))
-            if not any(o["status"] == "acknowledged" for o in outcomes):
+            if not any(o["status"] in ("acknowledged", "rejected", "offer", "assessment")
+                       or (o["status"] == "interview" and o["id"] != wrong[0]["id"])
+                       for o in outcomes):
                 tracking.record_outcome(connection, folder, row["application_id"], "acknowledged",
                                         None, evidence({**message, "received": row["received_at"],
                                                         "sender": row["sender"]}))
             connection.execute("UPDATE mail_seen SET status = 'acknowledged', action = 'unchanged' "
                                "WHERE message_key = ?", (row["message_key"],))
             fixed.append({"application_id": row["application_id"], "subject": row["subject"][:120]})
+    try:
+        kept_path.write_text(json.dumps(sorted(kept)), "utf-8")
+    except OSError:
+        pass
     return fixed
 
 

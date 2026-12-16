@@ -65,11 +65,30 @@ def event(connection, kind, ref=None, detail=None):
     )
 
 
+def local_day(at):
+    """The day on this computer's clock of a stored time. Outcomes are kept in UTC, run events
+    in this computer's time (no zone), model calls as seconds: an application sent at 01:00 in
+    Karachi is sent "today" there, though it is still yesterday in UTC."""
+    from datetime import datetime  # noqa: PLC0415
+
+    try:
+        if isinstance(at, (int, float)):
+            return datetime.fromtimestamp(at).date()
+        when = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    except (ValueError, OverflowError, OSError):
+        return None
+    return when.astimezone().date() if when.tzinfo else when.date()
+
+
 def happened_today(connection, kind, today):
-    return connection.execute(
-        "SELECT COUNT(*) FROM run_events WHERE kind = ? AND substr(at, 1, 10) = ?",
-        (kind, today.isoformat()),
-    ).fetchone()[0]
+    """How many `kind` events happened on `today` by this computer's clock."""
+    from datetime import timedelta  # noqa: PLC0415
+
+    rows = connection.execute(
+        "SELECT at FROM run_events WHERE kind = ? AND at >= ?",
+        (kind, (today - timedelta(days=2)).isoformat()),
+    ).fetchall()
+    return sum(local_day(row[0]) == today for row in rows)
 
 
 def logger(folder):
