@@ -2,7 +2,13 @@ import { useEffect, useRef } from "react";
 import { useApi } from "./api";
 
 export type QueueItem = { application_id: string; title: string; company: string; country?: string; url?: string };
+export type AppStatus = {
+  state: string; headline: string; detail: string; tone: string;
+  parked: { key: string; label: string; count: number; labels: string[]; more: number }[];
+  parked_count: number; fingerprint?: string; ai: { label: string; source: string }[]; host: string;
+};
 export type Need = QueueItem & {
+  status?: AppStatus;
   type: "check" | "robot" | "signin" | "question" | "link" | "form" | "error" | "prep" | "email";
   title: string; steps: string[]; actions: ("open" | "own" | "files" | "sent" | "retry" | "review" | "answer" | "mail")[]; at: string | null;
   email?: { to: string; subject: string; body: string; include?: string } | null;
@@ -26,7 +32,7 @@ export function useQueue(every = 3000) {
   useEffect(() => {
     const needs = q.data?.needs_you;
     if (!needs) return;
-    const keys = needs.map((n) => `${n.application_id}:${n.type}`);
+    const keys = needs.map((n) => `${n.application_id}:${n.status?.fingerprint ?? n.type}`);
     if (seen.current) {
       const fresh = needs.filter((n, i) => !seen.current!.has(keys[i]));
       if (fresh.length && "Notification" in window && Notification.permission === "granted") {

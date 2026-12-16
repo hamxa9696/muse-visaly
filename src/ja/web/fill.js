@@ -39,10 +39,15 @@ async (data) => {
     if (old) { old.remove(); }
     if (noteTimer) { clearInterval(noteTimer); noteTimer = null; }
     var working = tone === 'ok' && /…$|\.\.\.$/.test(String(lines[0] || ''));
-    var look = working ? {ring: '#10b981', soft: '#ecfdf5', mark: ''}
-      : tone === 'warn' ? {ring: '#d97706', soft: '#fffbeb', mark: '!'}
-      : tone === 'wait' ? {ring: '#2563eb', soft: '#eff6ff', mark: ''}
-      : {ring: '#059669', soft: '#ecfdf5', mark: '✓'};
+    // an error is never green and never a tick (Bit 10); warn is amber, wait blue
+    var look = working ? {ring: '#0f766e', soft: '#f0fdfa', mark: ''}
+      : tone === 'warn' ? {ring: '#b45309', soft: '#fffbeb', mark: '!'}
+      : tone === 'error' ? {ring: '#b91c1c', soft: '#fef2f2', mark: '!'}
+      : tone === 'wait' ? {ring: '#1d4ed8', soft: '#eff6ff', mark: ''}
+      : {ring: '#047857', soft: '#ecfdf5', mark: '✓'};
+    var still = false;
+    try { still = window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+    catch (e) { still = false; }
     var FONT = '-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif';
     var el = function (tag, style, text) {
       var made = document.createElement(tag);
@@ -65,7 +70,7 @@ async (data) => {
       'justify-content:center;font-size:14px;font-weight:700;color:#fff;background:' + look.ring + ';');
     if (working || tone === 'wait') {
       sign.setAttribute('style', sign.getAttribute('style') + 'background:' + look.soft + ';border:3px solid ' +
-        look.soft + ';border-top-color:' + look.ring + ';animation:visaly-spin 0.9s linear infinite;');
+        look.soft + ';border-top-color:' + look.ring + (still ? '' : ';animation:visaly-spin 0.9s linear infinite') + ';');
     } else {
       sign.textContent = look.mark;
     }
@@ -79,7 +84,10 @@ async (data) => {
     box.appendChild(head);
     var spin = el('style', '');
     spin.setAttribute('style', 'display:none');
-    spin.textContent = '@keyframes visaly-spin{to{transform:rotate(360deg)}}';
+    spin.textContent = '@keyframes visaly-spin{to{transform:rotate(360deg)}}' +
+      '#visaly-note button:focus-visible{outline:2px solid #0f766e;outline-offset:2px}' +
+      '@media (prefers-reduced-motion: reduce){#visaly-note *{animation:none!important;' +
+      'transition:none!important}}';
     box.appendChild(spin);
 
     // what was done, as small chips
@@ -124,7 +132,14 @@ async (data) => {
       var list = el('div', 'margin:0 14px 10px;border:1px solid #fde68a;border-radius:12px;overflow:hidden;');
       list.appendChild(el('div', 'padding:7px 12px;background:#fffbeb;font-size:12px;font-weight:700;color:#92400e;',
         'Left for you (outlined in orange) \u00b7 click one to go there'));
+      var lastGroup = null;
       more.left.forEach(function (item, i) {
+        if (item.group && item.group !== lastGroup) {
+          lastGroup = item.group;
+          list.appendChild(el('div', 'padding:6px 12px 2px;background:#fff;font-size:11.5px;' +
+            'font-weight:700;color:#92400e;border-top:1px solid #fef3c7;',
+            item.group + (item.groupCount > 1 ? ' (' + item.groupCount + ')' : '')));
+        }
         var row = el('button', 'display:block;width:100%;padding:7px 12px;background:#fff;cursor:pointer;' +
           'border-top:' + (i ? '1px solid #fef3c7' : '0') + ';text-align:left;');
         row.type = 'button';
@@ -137,7 +152,7 @@ async (data) => {
             return x.style && /f59e0b/i.test(x.style.outline || '') ;
           })[0];
           if (target) {
-            target.scrollIntoView({block: 'center', behavior: 'smooth'});
+            target.scrollIntoView({block: 'center', behavior: still ? 'auto' : 'smooth'});
             try { target.focus({preventScroll: true}); } catch (e) { /* not focusable */ }
           }
         };
@@ -163,7 +178,7 @@ async (data) => {
         row.onclick = function () {
           var target = goTo(name, 'data-visaly-ai');
           if (target) {
-            target.scrollIntoView({block: 'center', behavior: 'smooth'});
+            target.scrollIntoView({block: 'center', behavior: still ? 'auto' : 'smooth'});
             try { target.focus({preventScroll: true}); } catch (e) { /* not focusable */ }
           }
         };
@@ -315,8 +330,11 @@ async (data) => {
     if (stepGraph.draft_saved) { line += '; the site saved a draft'; }
     return line;
   };
-  var nextWords = function () {
+  var nextWords = function (needsYou) {
     var progress = progressOf();
+    if (needsYou) {
+      return 'Answer what is left for you, check everything, then press Submit yourself.';
+    }
     if (progress.total && progress.current && progress.current < progress.total) {
       return 'Check this step, then press Next yourself — Visaly fills the next step by itself.';
     }
@@ -1347,7 +1365,8 @@ async (data) => {
     // fast at first, then a slow poll, so signing in an hour later still resumes
     // by itself. A heartbeat keeps the session's claim and learns if it expired.
     var until = Date.now() + (data.signin_wait || 30 * 60) * 1000;
-    var gateSince = Date.now(), beatAt = 0, gone = false;
+    var gateSince = Date.now(), beatAt = 0, gone = false, saidHour = false,
+      saidGone = false, expired = false;
     while (Date.now() < until && gated()) {
       var waitedFor = Date.now() - gateSince;
       // wake the moment the page changes (the sign-in finishing), with the
@@ -1357,11 +1376,38 @@ async (data) => {
       if (data.app && Date.now() - beatAt > 60000) {
         beatAt = Date.now();
         var beat = await ask('/session/' + data.app, undefined, 10);
-        if (beat && (beat.state === 'expired' || beat.state === 'done')) { gone = true; break; }
+        if (beat && (beat.state === 'expired' || beat.state === 'done')) {
+          expired = beat.state === 'expired'; gone = true; break;
+        }
         if (beat && beat.expires_in) { until = Date.now() + beat.expires_in * 1000; }
+        if (!beat && !saidGone) {  // helper/server not answering: say so, never green
+          saidGone = true;
+          note(['Visaly\u2019s helper is not connected.',
+            'Nothing is being filled right now and nothing has been sent. ' +
+            'Open Visaly on your computer; this form resumes from where it stopped.'],
+            'error');
+        } else if (beat && saidGone) {
+          saidGone = false;
+          note(SAY[kind] || SAY[fields], 'warn');
+        }
+        if (waitedFor > 60 * 60 * 1000 && !saidHour && !saidGone) {
+          saidHour = true;  // an hour later: still waiting, no nagging, resumes itself
+          note([(SAY[kind] || SAY[fields])[0],
+            'Still waiting, and there is no hurry: Visaly resumes by itself ' +
+            'whenever you get through, for up to a week. Nothing to tell Visaly.'],
+            'warn');
+        }
       }
     }
-    if (gone || Date.now() >= until) { return {ok: false, signin: true, again: true, gate: fields === 'signin' ? false : fields, gate_kind: kind}; }
+    if (gone || Date.now() >= until) {
+      if (expired) {
+        note(['This wait has expired.',
+          'Visaly waited a week and has stopped watching this form. Your ' +
+          'answers are kept: open the form from the Application desk and ' +
+          'Visaly fills it in from them, with nothing re-asked.'], 'warn');
+      }
+      return {ok: false, signin: true, again: true, gate: fields === 'signin' ? false : fields, gate_kind: kind};
+    }
     note([fields === 'signin' ? 'Signed in. Visaly is filling in the form\u2026' : 'Visaly is filling in the form\u2026'], 'ok');
     started = Date.now();
     presses = 0;
@@ -1387,7 +1433,7 @@ async (data) => {
   if (fields === 'blocked') {
     globalThis.visalyFilled = false;
     note(['This site has refused Visaly\u2019s browser.',
-      'Open the job in your own browser and apply there yourself. Visaly does not try to get past a block.'], 'warn');
+      'Open the job in your own browser and apply there yourself. Visaly does not try to get past a block.'], 'error');
     return {ok: false, blocked: true, host: location.hostname,
       why: 'The employer\u2019s job site (' + location.hostname + ') refused Visaly\u2019s browser as automated. ' +
         'Open the job in your own browser and apply there yourself: Visaly does not try to get past a block.'};
@@ -1395,7 +1441,7 @@ async (data) => {
   if (!fields) {
     globalThis.visalyFilled = false;
     note(['Visaly could not find the application form on this page.',
-      'Open the form yourself, then press "Open the filled form" on the Application desk again.'], 'warn');
+      'Open the form yourself, then press "Open the form" on the Application desk again.'], 'error');
     return {ok: false, pressed: presses > 0, hidden: !seen,
       why: seen ? 'The application form did not open on the employer\'s page.'
         : 'The browser window with the form was never in front, so the page did not finish drawing.'};
@@ -2136,19 +2182,51 @@ async (data) => {
   };
   // The card after filling: what was done, what is left and why, and the next step.
   // `more` true: a later round (a follow-up question, the next step of the form).
+  // Why a parked question is parked, grouped in plain words (status.py groups
+  // the same way for the desk and digest, so the surfaces cannot disagree).
+  var groupOf = function (why) {
+    var text = String(why || '').toLowerCase();
+    if (/could not read|cannot read|needs your eyes|look inside/.test(text)) {
+      return 'Visaly could not read these boxes';
+    }
+    if (/signature|sign it/.test(text)) { return 'A signature only you can give'; }
+    if (/waiting for the ai/.test(text)) { return 'Waiting for the AI'; }
+    if (/ai could not help|ai did not answer|did not answer in time/.test(text)) {
+      return 'The AI could not answer these';
+    }
+    if (/not one of its choices|none of its choices|own suggestions/.test(text)) {
+      return "The form's choices do not fit what Visaly knows";
+    }
+    if (/page did not take|form shows an error/.test(text)) {
+      return "The form would not take Visaly's answer";
+    }
+    return 'Only you know these answers';
+  };
   var report = function (filled, attached, left, reasons, opts) {
     opts = opts || {};
     var names = left.filter(function (n, i) { return left.indexOf(n) === i; });
     var waiting = opts.waiting && aiBusy;
+    // Hard rule (Bit 10, enforcing Bits 2/7 in wording): never "filled" while
+    // a required box is parked/unaccounted/uninspectable, a step is stale,
+    // the review page disagrees, or the CV would not attach.
+    var blocked = names.length > 0 || !!opts.needsCv ||
+      !!(lastLedger && lastLedger.filled_ok === false) ||
+      !!(stepGraph.stale && stepGraph.stale.length) ||
+      !!(stepGraph.review && stepGraph.review.mismatched.length);
     var stats = [];
     if (filled) { stats.push(filled + (opts.more ? ' more' : '') + (filled === 1 ? ' field' : ' fields') + ' filled'); }
     (attached || []).forEach(function (a) { stats.push((a === 'CV' ? 'CV' : 'Cover letter') + ' attached'); });
     var title = waiting ? 'Waiting for the AI to answer ' + (opts.waiting === 1 ? '1 question' : opts.waiting + ' questions')
       : names.length ? (names.length === 1 ? '1 question needs you' : names.length + ' questions need you')
+      : blocked ? 'Left for you to finish'
       : opts.more ? 'Visaly filled in ' + filled + ' more ' + (filled === 1 ? 'field' : 'fields')
-      : 'The form is filled in';
+      : 'Filled \u2014 check before you submit';
     var lines = [title];
     if (opts.needsCv) { lines.push('Attach your CV yourself: Visaly could not attach it here.'); }
+    if (opts.slow) {
+      lines.push('This site was slow to draw its form, so filling took longer ' +
+        'than usual. Nothing is wrong with your answers.');
+    }
     if (lastLedger && lastLedger.counts) {
       var c = lastLedger.counts, bits = [];
       if (c.filled) { bits.push(c.filled + ' filled'); }
@@ -2166,13 +2244,19 @@ async (data) => {
         stepGraph.review.mismatched.slice(0, 5).join(', ') + '. Check those before you submit.');
     }
     if (waiting) { lines.push('Visaly fills them in by itself when the AI is free: keep this window open, or fill them yourself now.'); }
-    note(lines, waiting ? 'wait' : names.length ? 'warn' : 'ok', {
+    var grouped = names.map(function (n) {
+      return {name: n, why: reasons && reasons[n], group: groupOf(reasons && reasons[n])};
+    }).sort(function (a, b) { return a.group < b.group ? -1 : a.group > b.group ? 1 : 0; });
+    grouped.forEach(function (item) {
+      item.groupCount = grouped.filter(function (x) { return x.group === item.group; }).length;
+    });
+    note(lines, waiting ? 'wait' : blocked ? 'warn' : 'ok', {
       stats: stats,
       wait: waiting ? {doing: aiBusy.doing, left: aiBusy.left} : null,
-      left: names.slice(0, 5).map(function (n) { return {name: n, why: reasons && reasons[n]}; }),
+      left: grouped.slice(0, 5),
       extra: Math.max(0, names.length - 5),
       ai: aiNow(),
-      next: nextWords()
+      next: nextWords(blocked)
     });
   };
   var filledEls = [];  // [element, value] to check once the page has had its say
@@ -3626,12 +3710,8 @@ async (data) => {
             why: 'Visaly found the form but could not fill any of it.', host: location.hostname, opened: openedWith,
             consent: consentOutcome, cmp: consentCmp, steps: stepGraph};
   }
-  report(filled, attached, left, result.reasons, {waiting: result.waiting, needsCv: needsCv});
-  if (timing.slow) {  // honest about a slow portal, once, without alarm
-    note(['The form is filled in.', 'This site was slow to draw its form, so filling ' +
-      'took longer than usual. Nothing is wrong with your answers.'], 'ok',
-      {next: 'Check everything, then press Submit yourself.'});
-  }
+  report(filled, attached, left, result.reasons,
+    {waiting: result.waiting, needsCv: needsCv, slow: timing.slow});
   return {ok: true, timing: timing, filled: filled, filled_labels: (result.seen || []).filter(function (x) { return !x.left; }).map(function (x) { return x.label; }), attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
           ledger: result.ledger || null, inventories: result.inventories || null,
           needs_cv: needsCv, driven: navigator.webdriver === true, host: location.hostname, opened: openedWith,

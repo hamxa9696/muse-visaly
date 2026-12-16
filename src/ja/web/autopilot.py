@@ -12,7 +12,7 @@ import json
 import re
 from datetime import date
 
-from .. import formtypes, policy, run
+from .. import fillsession, formtypes, policy, run, status as status_mod
 from . import state, tasks
 
 LIVE = ("queued", "running")
@@ -32,11 +32,12 @@ def plain_reason(detail):
         return f"The form asks something your profile can't answer yet: {shown}{more}."
     if "CAPTCHA_REFUSED_OWN" in upper:
         return ("This employer's form checks for robots when Submit is pressed, so Visaly "
-                "did not press it and nothing was sent. Open the filled form, check it and "
-                "press Submit yourself.")
+                "did not press it and nothing was sent. Open the form, check what is "
+                "filled in and anything left, then press Submit yourself.")
     if "CAPTCHA_REFUSED" in upper:
         return ("The employer's robot check turns automatic sends away, so nothing was sent. "
-                "The form is waiting in a tab, filled in: press Submit there yourself.")
+                "Open the form, check what is filled in and anything left, and press "
+                "Submit there yourself.")
     if "CAPTCHA" in upper or "ANTI_BOT" in upper:
         return "A robot check appeared on the form."
     if "EMAIL_APPLY" in upper:
@@ -83,8 +84,8 @@ def _help(kind, detail):
     """Plain steps for what stopped an application. Returns (type, title, steps, actions)."""
     text = str(detail or "").split("\nQUESTIONS ", 1)[0]
     upper = text.upper()
-    open_step = ("Press Open the filled form. It opens in Visaly's browser with your CV and "
-                 "answers already filled in.")
+    open_step = ("Press Open the form. It opens in Visaly's browser; Visaly fills in "
+                 "what it can and attaches your CV.")
     done_step = "Visaly sees the employer's confirmation and marks it sent for you."
     if kind == "submit_uncertain":
         return ("check", "Check it was sent",
@@ -105,12 +106,12 @@ def _help(kind, detail):
                  "Upload the CV Visaly wrote for this job, send, then mark it as sent here."],
                 ["own", "sent"])
     if "CAPTCHA_REFUSED_OWN" in upper:  # only a person in their own browser passes this check
-        return ("robot", "Check the filled form and press Submit",
+        return ("robot", "Check the form and press Submit yourself",
                 ["This employer's form checks for robots when Submit is pressed and turns "
                  "automated sends away, so Visaly did not press it. Nothing was sent.",
-                 "Press Open the filled form: Visaly's browser opens it with everything filled "
-                 "in and your CV attached.",
-                 "Check the form and press Submit there.", done_step],
+                 "Press Open the form: Visaly's browser opens it, Visaly fills in what "
+                 "it can and attaches your CV.",
+                 "Check it, finish anything left, and press Submit there.", done_step],
                 ["own", "files", "sent"])
     if "CAPTCHA_REFUSED" in upper:
         return ("robot", "Send it yourself",
@@ -132,15 +133,19 @@ def _help(kind, detail):
                 [open_step, "Sign in there, or create an account with your own email and "
                  "password, whenever suits you. Visaly never signs in for you; once you "
                  "have, it fills the form in by itself.",
-                 "Check the filled form and press Submit.", done_step],
+                 "Check what Visaly filled in, finish anything left for you, and press "
+                 "Submit.", done_step],
                 ["own", "retry", "sent"])
     if any(code in upper for code in ("SENSITIVE_QUESTION", "UNANSWERED", "NEEDS_", "UNSUPPORTED",
                                       "UNRESOLVED REQUIRED FIELDS")):
         labels = text.split(":", 1)[1].strip() if ":" in text else ""
         return ("question", "Answer the employer's questions",
-                ["Answer them below. Visaly saves each answer for every future form.",
+                ["Answer them below. Visaly keeps each answer for future forms, "
+                 "unless it is a personal or legal answer, which stays with this "
+                 "application only.",
                  "Press Save and send. Visaly fills the form again and sends it.",
-                 "Or press Open the filled form, answer there and press Submit yourself."],
+                 "Or press Open the form, answer there, check the rest and press "
+                 "Submit yourself."],
                 ["answer", "own", "sent"])
     if "FORM_UNAVAILABLE" in upper:
         return ("form", "The form didn't load",
@@ -214,7 +219,16 @@ def status():
                 actions = ["retry", "own", "sent"]
             email = state.folder() / "applications" / app_id / "email.json"
             draft = json.loads(email.read_text("utf-8")) if kind == "email" and email.is_file() else None
+            session = fillsession.get(folder, app_id)
+            parked = [{"label": q, "reason": "only you know this"} for q in asked] or None
+            if kind == "signin" and session is None:
+                session = {"state": "waiting-login", "gate_kind": "signin"}
+            elif kind == "robot" and session is None:
+                session = {"state": "parked", "parked": [
+                    {"label": "Robot check",
+                     "reason": "a robot check only you can complete"}]}
             needs.append({**who, "job_title": who["title"], "type": kind, "questions": asked, "coded": coded, "title": title,
+                          "status": status_mod.derive(session, parked=parked),
                           "steps": steps, "actions": actions, "at": event["at"],
                           "form": {k: kind_of[k] for k in ("id", "name", "shape", "handling")}
                           if (kind_of := formtypes.of(who["url"]))["id"] != "generic" else None,

@@ -933,7 +933,8 @@ def panel(given):
     from . import desk  # noqa: PLC0415 - desk reads the campaign
 
     view = desk.view()
-    keep = ("app_id", "company", "title", "country", "code", "headline", "todo", "actions")
+    keep = ("app_id", "company", "title", "country", "code", "headline", "todo",
+            "actions", "status")
     forms = []
     for row in view["now"]:
         if row.get("app_id") and row.get("step") == "send":

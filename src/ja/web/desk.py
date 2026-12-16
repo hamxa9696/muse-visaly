@@ -9,6 +9,7 @@ import json
 import re
 from pathlib import Path
 
+from .. import fillsession, status as status_mod
 from . import autopilot, campaign, state
 
 # code -> (label on the chip, tone). Tones: teal = Visaly is working, amber = your turn,
@@ -73,31 +74,33 @@ def _todo(code, need, tab, company):
         if coded and not count:
             return (f"Answer {coded} question{'s' if coded != 1 else ''} on the form itself",
                     "The form does not show Visaly the words of these questions, only codes. "
-                    "Press Open the filled form: everything else is filled in; answer them "
-                    "there and press Submit.")
+                    "Press Open the form: Visaly fills in what it can; answer them "
+                    "there, check the rest, and press Submit.")
         if coded:
             return (f"Answer {count} question{'s' if count != 1 else ''} the AI could not answer",
-                    f"Type your answer and press Save and send. {coded} more "
+                    f"Type your answer and press Save answers. {coded} more "
                     f"question{'s' if coded != 1 else ''} show no words to Visaly: answer "
-                    f"{'them' if coded != 1 else 'it'} in the filled form.")
+                    f"{'them' if coded != 1 else 'it'} in the form itself.")
         return (f"Answer {count} question{'s' if count != 1 else ''} the AI could not answer"
                 if count else "Answer the employer's questions",
-                "Type your answer and press Save and send. Visaly sends the application and "
-                "keeps the answer for every future form.")
+                "Type your answer and press Save answers. Visaly puts it in the form "
+                "and keeps it for future forms, unless it is a personal or legal "
+                "answer, which stays with this application only.")
     if code == "signin":
         return (f"Sign in on {form.get('name') or 'the employer’s site'}",
                 "Open the form and sign in with your own account, whenever suits you: "
                 "Visaly then fills it in by itself. Visaly never signs in for you.")
     if code == "robot" and (need or {}).get("own"):
-        return ("Check the filled form and press Submit",
+        return ("Check the form and press Submit yourself",
                 "This employer's form checks for robots when Submit is pressed and turns "
-                "automated sends away, so Visaly does not press it. Press Open the filled "
-                "form: a browser window opens with everything filled in and your CV attached. "
-                "Check it and press Submit there.")
+                "automated sends away, so Visaly does not press it. Press Open the "
+                "form: a browser window opens, Visaly fills in what it can and attaches "
+                "your CV. Check it, finish anything left, and press Submit there.")
     if code == "robot":
         return ("Press Submit yourself",
-                "This employer's robot check turns automatic sends away. The form is filled "
-                "in: open it, check it and press Submit.")
+                "This employer's robot check turns automatic sends away, so Visaly "
+                "does not press Submit. Open the form, check what is filled in and "
+                "anything left for you, then press Submit.")
     if code == "email":
         return ("Send the application email",
                 "The employer takes applications by email. It opens in Mail with your CV and "
@@ -109,12 +112,12 @@ def _todo(code, need, tab, company):
     left = (tab or {}).get("missing") or []
     if left:
         return ("Finish the form and press Submit",
-                f"The form is filled in except {len(left)} "
+                f"{len(left)} "
                 f"question{'s' if len(left) != 1 else ''} only you can answer. Open it, answer "
-                "there and press Submit.")
+                "there, check the rest, and press Submit.")
     return ("Check the form and press Submit",
-            "Visaly could not finish this one itself. Open the filled form, check it and "
-            "press Submit.")
+            "Visaly could not finish this one itself. Open the form, check what is "
+            "filled in and anything left, then press Submit.")
 
 
 def _answers(app_id):
@@ -127,7 +130,10 @@ def _answers(app_id):
     seen = set(record.get("fields") or [])  # the form's fields at the last look
     saved = {label: value for label, value in (record.get("answers") or {}).items()
              if not seen or label in seen}
-    return [{"label": re.sub(r"^\*|\*\s*$", "", str(label)).strip(), "value": str(value)}
+    sources = record.get("sources") or {}
+    return [{"label": re.sub(r"^\*|\*\s*$", "", str(label)).strip(),
+             "value": str(value), "source": sources.get(label) or "rules",
+             "ai": str(sources.get(label) or "").startswith(("model", "ai"))}
             for label, value in saved.items() if str(value).strip()][:40]
 
 
@@ -164,6 +170,37 @@ def _sent(connection):
     return out
 
 
+
+def _status(app_id, code, need, tab, answers, queues):
+    """The one truthful status (Bit 10) for a desk row, from its fill session
+    where there is one; the desk's own stop is the fallback reading, worded
+    by the same model so the surfaces cannot disagree."""
+    try:
+        session = fillsession.get(state.folder(), app_id)
+    except Exception:  # noqa: BLE001 - no candidate folder yet: fallback reading
+        session = None
+    questions = (need or {}).get("questions") or []
+    if session is None:
+        synthetic = {
+            "signin": {"state": "waiting-login", "gate_kind": "signin"},
+            "robot": {"state": "parked", "parked": [
+                {"label": "Robot check", "reason": "a robot check only you can complete"}]},
+            "answer": {"state": "parked", "parked": [
+                {"label": q, "reason": "only you know this"} for q in questions]},
+        }.get(code, {"state": "parked", "reason": (need or {}).get("title") or ""})
+        session = synthetic
+    parked = None
+    if tab and tab.get("missing"):
+        reasons = tab.get("reasons") or {}
+        parked = [{"label": name, "reason": reasons.get(name) or "only you know this"}
+                  for name in tab["missing"]]
+    elif questions and code == "answer":
+        parked = [{"label": q, "reason": "only you know this"} for q in questions]
+    ai = [a["label"] for a in answers if a.get("ai")]
+    error = tab.get("note") if tab and tab.get("state") == "failed" else ""
+    return status_mod.derive(session, parked=parked, ai=ai, error=error or "",
+                             queue=queues.get(app_id))
+
 def view():
     status = campaign.status()
     run = status.get("run")
@@ -173,6 +210,10 @@ def view():
     by_vacancy = {i["vacancy_id"]: i for i in items}
     by_job = {i["job_id"]: i for i in items if i.get("job_id")}  # a write names its job, not its vacancy
     needs = {n["application_id"]: n for n in [*queue["retry_next_run"], *queue["needs_you"]]}
+    try:
+        queues = status_mod.queue_positions(fillsession.waiting(state.folder()))
+    except Exception:  # noqa: BLE001
+        queues = {}
     with state.db() as connection:
         active = [dict(r) for r in connection.execute(
             "SELECT id, kind, ref, payload_json, status, progress, created_at, started_at "
@@ -185,6 +226,11 @@ def view():
                 "SELECT ref, status, result_json, error, finished_at FROM web_tasks WHERE "
                 "kind = 'handover' AND status IN ('done', 'failed') ORDER BY finished_at"):
             handed[row["ref"]] = dict(row)
+        try:
+            dismissed = {row[0] for row in connection.execute(
+                "SELECT id FROM applications WHERE park_reason LIKE 'DISMISSED%'")}
+        except Exception:  # noqa: BLE001 - a bare test database
+            dismissed = set()
         who = {}
         for task in active:
             payload = json.loads(task["payload_json"] or "{}")
@@ -247,25 +293,28 @@ def view():
         code = CODE_OF.get((need or {}).get("type"), "submit")
         # a robot check that only a person in their own browser passes
         own = code == "robot" and "own" in ((need or {}).get("actions") or [])
-        headline, todo = _todo(code, {**(need or {}), "own": own}, tab, basis["company"])
         actions = ["own"] if own else list(ACTIONS[code])
-        if "own" in actions and app_id in handed:  # what the last opening of the filled form did
+        if "own" in actions and app_id in handed:  # what the last opening of the form did
             last = handed[app_id]
             done = json.loads(last["result_json"] or "{}") if last["status"] == "done" else {}
             tab = {"state": "ready" if done else "failed", "filled": done.get("filled", 0),
                    "missing": done.get("left") or [], "reasons": done.get("reasons") or {},
                    "home": done.get("home"),
-                   "note": "" if done else "The filled form could not be opened: "
+                   "note": "" if done else "The form could not be opened: "
                            + str(last["error"] or "try once more")[:160]}
             if done.get("needs_cv"):
                 actions.append("files")  # the form took no file from Visaly: attach it by hand
         if code == "answer" and not (need or {}).get("questions"):
             actions = ["retry", "own"]
+        headline, todo = _todo(code, {**(need or {}), "own": own}, tab, basis["company"])
+        answers = _answers(app_id) if "own" in actions else []
+        status = _status(app_id, code, need, tab, answers, queues)
         return {**basis, "code": code, "headline": headline, "todo": todo, "actions": actions,
+                "status": status,
                 "questions": (need or {}).get("questions") or [],
                 "email": (need or {}).get("email"), "form": (need or {}).get("form"),
                 "tab": tab and {k: tab.get(k) for k in ("state", "filled", "missing", "reasons", "note", "home")},
-                "answers": _answers(app_id) if "own" in actions else [],
+                "answers": answers,
                 "at": (need or {}).get("at") or at}
 
     for item in reversed(items):
@@ -273,14 +322,16 @@ def view():
         written = any(d["file"].endswith(".pdf") for d in item.get("documents") or [])
         waiting = item["stage"] == "needs_you" or (item["stage"] == "skipped" and written) \
             or (app_id in needs and item["stage"] != "sent")
-        if not app_id or not waiting or app_id in busy or app_id in sent_ids:
+        if not app_id or not waiting or app_id in busy or app_id in sent_ids \
+                or app_id in dismissed:
             continue
         seen.add(app_id)
         yours.append(need_row(base(item), needs.get(app_id), item.get("at")))
     earlier = []
     for need in queue["needs_you"]:  # from earlier runs
         app_id = need["application_id"]
-        if app_id in seen or app_id in busy or app_id in sent_ids or need["type"] == "prep":
+        if app_id in seen or app_id in busy or app_id in sent_ids \
+                or app_id in dismissed or need["type"] == "prep":
             continue
         seen.add(app_id)
         earlier.append(need_row(base(None, app_id), need, need.get("at")))

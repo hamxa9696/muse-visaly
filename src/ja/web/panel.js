@@ -59,9 +59,13 @@
         'filled form below and Visaly fills in the form.', 'state warn'));
       return;
     }
-    const done = make('div', 'Filled ' + plural(form.filled || 0, 'answer') +
-      (form.attach ? '. Attach your CV by hand: this form took no file from Visaly.' : ', CV attached.'),
-      'state');
+    // the one truthful status (Bit 10): never "filled" over anything left
+    const done = make('div', form.status
+      ? form.status.headline + '. ' + form.status.detail
+      : 'Visaly filled in ' + plural(form.filled || 0, 'answer') +
+        (form.attach ? '. Attach your CV by hand: this form took no file from Visaly.' : '.'),
+      'state' + (form.status && form.status.tone === 'error' ? ' error'
+        : form.status && form.status.tone !== 'ok' ? ' warn' : ''));
     box.append(done);
     if ((form.missing || []).length) {
       box.append(make('div', 'Still for you to answer on the page:', 'tip'));
@@ -76,7 +80,8 @@
     }
     box.append(make('div', 'Check every answer, pass the robot check if there is one, then ' +
       'press Submit on the page yourself. Visaly never presses it, and marks the job as sent ' +
-      'when the employer confirms. Answers you type are kept for later forms.', 'tip'));
+      'when the employer confirms. Answers you type are kept for later forms, ' +
+      'unless they are personal or legal, which stay with this application.', 'tip'));
   };
 
   const showWaiting = (forms, here) => {
@@ -96,17 +101,19 @@
       if (form.state === 'filling') { say = (form.progress || 'Filling in the form…'); }
       else if (form.state === 'failed') { say = form.note; warn = true; }
       else if (form.state === 'ready') {
-        say = 'Filled ' + plural(form.filled || 0, 'answer') +
-          ((form.missing || []).length ? ', ' + form.missing.length + ' left for you' : '');
+        say = form.status ? form.status.headline
+          : 'Visaly filled in ' + plural(form.filled || 0, 'answer') +
+            ((form.missing || []).length ? ', ' + form.missing.length + ' left for you' : '');
+        warn = !!(form.status && form.status.tone !== 'ok');
       }
       row.append(make('div', say, warn ? 'say warn' : 'say'));
       const filling = form.state === 'filling';
       const busy = filling || Date.now() - (opening[form.app_id] || 0) < 20000;
       const button = make('button', filling ? 'Filling…' : busy ? 'Opening…' :
-        form.state === 'ready' ? 'Open again' : form.code === 'signin' ? 'Open form' : 'Open filled form');
+        form.state === 'ready' ? 'Open again' : form.code === 'signin' ? 'Open form' : 'Open form');
       button.disabled = busy || !form.own;
       if (!form.own && !busy) { button.textContent = 'In Visaly'; }
-      button.title = form.own ? 'Opens the employer\'s form in a new tab here, filled in' :
+      button.title = form.own ? 'Opens the employer\'s form in a new tab here; Visaly fills in what it can' :
         'Handle this one in the Visaly app';
       button.addEventListener('click', async () => {
         opening[form.app_id] = Date.now();
@@ -141,7 +148,7 @@
     });
   };
 
-  let drawing = false;
+  let drawing = false, drawn = '';
   const draw = async () => {
     if (drawing) { return; }
     drawing = true;
@@ -156,6 +163,11 @@
       link.textContent = '';
       link.className = '';
       const data = reply.json;
+      // redraw only when something changed: the panel polls, but a screen
+      // reader is told once per change, not every poll (Bit 10)
+      const signature = JSON.stringify([data, here]);
+      if (signature === drawn) { return; }
+      drawn = signature;
       const forms = data.forms || [];
       Object.keys(opening).forEach((app) => {
         if (forms.some((f) => f.app_id === app && f.state === 'filling')) { delete opening[app]; }

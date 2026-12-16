@@ -751,11 +751,44 @@ def shape(kind=None, options=None, label=None):
     return out
 
 
+# Answers that are the candidate's to give on one form, never a reusable bank
+# entry (Bits 4/9/10): diversity and other personal questions, legal
+# declarations and convictions, and anything about another person. The
+# candidate's standing answers in Settings are where they may choose to keep
+# the personal ones; the bank never decides that for them.
+NEVER_BANK = re.compile(
+    r"gender|\bsex\b|pronoun|ethnic|\brace\b|racial|disab|veteran|"
+    r"sexual orientation|religio|\bbelief\b|date of birth|birth date|"
+    r"marital|married|civil status|caring responsib|\bcarer\b|"
+    r"criminal|convict|declaration|signature|sign below|legal(ly)? (agree|confirm|declare)|"
+    r"referee|emergency contact|next of kin|guardian|spouse",
+    re.IGNORECASE)
+
+
+def bankable(label, section=None):
+    """May the candidate's answer to this question be kept for future forms?
+    Returns (True, "") or (False, plain reason). Sensitive, legal and
+    other-person answers are used on the form they were given for and no
+    further."""
+    key = input_key(label or "")
+    if another_person(label, section):
+        return False, "about another person: kept for this application only"
+    if sensitive_category(key) or NEVER_BANK.search(str(label or "")) \
+            or rule_category(key) in ("convictions", "declaration"):
+        return False, "a personal or legal answer: kept for this application only"
+    return True, ""
+
+
 def remember(folder, label, value, kind=None, options=None):
     """Save the candidate's own answer to a form question; it is reused on every portal.
-    The question's kind and choices are kept with it when known."""
+    The question's kind and choices are kept with it when known. Personal,
+    legal and other-person answers are refused here, whoever asks: they are
+    never banked as reusable (see bankable)."""
     key = input_key(label)
     value = " ".join(str(value).split())
+    allowed, why = bankable(label)
+    if not allowed:
+        return {"question": key, "saved": False, "reason": why}
     if automation_check(label, options, value) or misplaced(label, value, {}):
         return {"question": key, "saved": False}
     if not key or not value or len(value) > 1500:

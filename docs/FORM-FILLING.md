@@ -713,3 +713,95 @@ itself on this computer, and is never re-exported.
 export preview/download, pack import, and forget-this-site / forget-all
 (`ja forms structure`, `ja forms forget-structure --host <site>|--all`).
 Forgetting structure never touches the candidate's answers or profile.
+
+## Candidate experience: the card always tells the truth (Muse Visaly Bit 10)
+
+Bits 1–9 made the filling resumable, accounted, proven, smarter, faster,
+route-aware, multi-step, vision-rescued and learning. Bit 10 makes every
+surface *say* the same truth about it. The card on the form, the Application
+desk, the queue card, the panel beside the form and the daily digest used to
+each word an application's state in their own way; one of them could say
+"filled" over a required box that was parked, unread, stale or contradicted
+by the review page (the slow-portal note literally overwrote the
+left-for-you card with "The form is filled in.").
+
+**One status model.** `src/ja/status.py` derives one status per application
+from its fill session (Bit 1), ledger summary (Bit 2) and step graph
+(Bit 7), plus live facts only a surface knows (an error, a lost helper, a
+queue position): `waiting-login` (the gate kind in plain words — sign-in,
+SSO, code, account creation, signed out, robot check — resuming by itself,
+hour-later wording with no nagging), `filling` (step x of y where known),
+`waiting-ai`, `slow-portal`, `filled-check`, `left-for-you` (parked reasons
+grouped in plain words, long lists collapsed with true counts),
+`route-stop` (already applied / closed / email-apply / age / paywall /
+geo), `expired` (answers kept, nothing re-asked) and `error` /
+helper-disconnected. The hard rule is enforced in the model, so no surface
+can break it in wording: `filled-check` — the one green, done-sounding
+state — only when nothing required is parked, unaccounted for or
+uninspectable, no step is stale, the review page agrees and the CV is
+attached. An error is never green. AI-written answers are marked as the
+AI's everywhere they are shown (card outline, desk badge, status detail);
+the candidate's own and the worker's rule answers never are. The in-page
+card mirrors the same rules and headlines in fill.js, where it must decide
+before the server is asked; the slow portal is now named once, inside the
+same card, never overwriting what is left for the candidate.
+
+**One-tap actions, safe and idempotent.** Resume/open the form (the Bit 1
+single-flight claim and the task queue's same-task dedupe make repeats
+harmless), answer parked questions inline, edit an AI answer, retry,
+forget what Visaly learned about this site (Bit 9), and set aside
+(dismiss, reversible). Inline answers go through one path
+(`src/ja/inline.py`): provenance `candidate`, the candidate's edit wins
+over the AI's, merged into the application's prepared answers and its fill
+session and taken off the parked list — so an open form's later rounds fill
+it live and a resumed form never re-asks it. Banking is guarded in
+`screening.remember` itself, whoever asks: diversity/personal, legal and
+other-person answers are never banked as reusable; they stay with the one
+application they were given for (the candidate's standing answers in
+Settings remain where they may choose to keep personal ones). Clearing an
+answer withdraws it and parks the question again honestly. Answering never
+sends anything; Submit stays the candidate's, and the queue's consented
+"Save and send" is the only path that also retries a send.
+
+**Digest without nagging.** One message per application state change,
+grouped by portal sign-in (one login, every waiting application named) or
+by parked reason, duplicates collapsed, and a status fingerprint (same
+state + same reasons) remembered across digests so an unchanged wait is
+never re-told; a changed state is told once. A slow portal shares the
+filling fingerprint, so slowness alone never generates a message.
+Multiple applications waiting on one portal show their queue position and
+that they fill in that order.
+
+**Accessibility, within the existing identity.** The card, desk and panel
+were beautified only inside Visaly's current look (spacing, hairlines,
+calmer tones, darker small text for contrast — the faint tone now clears
+4.5:1 on white). Keyboard focus is visible on card and desk buttons, focus
+order is the reading order, status changes announce through a polite
+`aria-live` region once per change (the panel polls but redraws only when
+something changed, so it is not chatty), `prefers-reduced-motion` stops
+the card spinner, smooth scrolling and panel/desk animation, and the
+wording is plain throughout.
+
+**Languages.** The card and desk have no i18n pattern to extend: every UI
+string is hardcoded English (the multilingual work in Bits 4/7 is about
+reading employers' forms, not Visaly's own words). Translating the card
+into DE/FR/ES/NL alone would make surfaces disagree in language, so Bit 10
+keeps one language consistently and documents the gap here rather than
+half-translating; a real localisation pass would translate card, desk,
+panel and digest together.
+
+Proof: `tests/test_status.py` (24 tests: every state, blocked-filled
+wording for parked/unaccounted/stale/review/CV, gate kinds, hour-later,
+step x of y, slow named once, route stops, expired, error/disconnected
+never green, grouped/collapsed parked lists, queue positions, fingerprint
+no-nag, digest grouping and cross-digest no-retell, inline banking /
+provenance / sensitive-legal-other-person guard / AI edit / clear
+re-parks, and accessibility fixtures for aria-live, focus and
+reduced-motion). Full suite 815 ran / 1 pre-existing error / 158 skipped
+(baseline 791/1/158; +24); bench 45/45 and zoo 23 fixtures held or parked
+(render gate 33 tests OK); web bundle rebuilt with the repo's own build.
+Honest limits: the in-page card mirrors the status rules in JS rather than
+calling the Python model (it must decide on the page, before the server is
+asked), so the two are kept to the same headlines by test, not by
+construction; no screen-reader session on a real Mac/Windows machine was
+run here; UI language remains English only, as above.

@@ -46,6 +46,21 @@ export default function NeedCard({ need, reload, compact = false }: { need: Need
             {need.at && <span className="text-xs text-faint">{ago(need.at)}</span>}
           </div>
           {!compact && <p className="mt-0.5 truncate text-sm text-muted">{need.company} · {need.job_title ?? ""}</p>}
+          {need.status && (
+            <p className="mt-2 border-t border-line pt-2.5 text-[13px] leading-relaxed text-ink/80" aria-live="polite">
+              <span className="font-semibold">{need.status.headline}.</span> {need.status.detail}
+            </p>
+          )}
+          {need.status && need.status.parked.length > 0 && (
+            <ul className="mt-1.5 space-y-1">
+              {need.status.parked.map((g) => (
+                <li key={g.key} className="text-[12.5px] text-ink/75">
+                  <span className="font-medium text-ink">{g.label} ({g.count}):</span>{" "}
+                  {g.labels.join("; ")}{g.more ? `; and ${g.more} more` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
           {questions.length > 0 && (
             <div className="mt-4 space-y-3">
               {questions.map((q) => (

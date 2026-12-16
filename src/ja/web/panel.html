@@ -7,7 +7,7 @@
 <title>Visaly</title>
 <style>
   :root {
-    --ink: #0b1f2a; --deep: #06283a; --muted: #5b6c74; --faint: #8a9aa1;
+    --ink: #0b1f2a; --deep: #06283a; --muted: #5b6c74; --faint: #647680;
     --line: #e2ebe8; --canvas: #f3f7f6; --mint: #10b981; --amber: #b45309; --azure: #2563eb;
   }
   * { box-sizing: border-box; }
@@ -25,6 +25,7 @@
   .here .what { color: var(--muted); font-size: 13px; }
   .state { margin-top: 10px; padding-left: 10px; border-left: 3px solid var(--mint); }
   .state.warn { border-color: #f59e0b; }
+  .state.error { border-color: #b91c1c; }
   .state.quiet { border-color: var(--line); color: var(--muted); }
   .left { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
   .left .why { color: #6b7280; font-size: 12px; margin: 1px 0 4px; }
@@ -40,6 +41,8 @@
     background: var(--deep); color: #fff; cursor: pointer; white-space: nowrap; }
   button:disabled { background: var(--line); color: var(--muted); cursor: default; }
   button:focus-visible { outline: 2px solid var(--azure); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important;
+    transition: none !important; } }
   .sent { font-size: 13px; padding: 4px 4px; color: var(--muted); }
   .sent b { color: var(--ink); font-weight: 600; }
   .empty { font-size: 13px; color: var(--muted); padding: 4px; }

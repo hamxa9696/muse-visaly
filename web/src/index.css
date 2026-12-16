@@ -7,7 +7,7 @@
   --font-sans: "Twemoji Country Flags", "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --color-ink: #0b1f2a;
   --color-muted: #5b6c74;
-  --color-faint: #8a9aa1;
+  --color-faint: #647680; /* small text still clears 4.5:1 on white */
   --color-line: #e2ebe8;
   --color-canvas: #f3f7f6;
   --color-deep: #06283a;

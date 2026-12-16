@@ -10,21 +10,21 @@ import re
 from datetime import UTC, datetime, timedelta
 from html import escape
 
-from . import desktop, tracking
+from . import desktop, fillsession, status as status_mod, tracking
 from .db import transaction
 
 ADVICE = {
     # Each line works in both modes: say it to Claude/Codex, or run the command yourself.
     "FORM_INCOMPLETE": "Tell me the missing answer(s), or run `ja answer --label ... --value ...`, then `ja retry {id}`",
     "UNANSWERED": "Tell me the missing answer(s), or run `ja answer --label ... --value ...`, then `ja retry {id}`",
-    "SENSITIVE_QUESTION": "A personal question needs your own answer: tell me, or run `ja answer`, then `ja retry {id}`",
+    "SENSITIVE_QUESTION": "A personal question needs your own answer on this form: tell me, or run `ja answer`, then `ja retry {id}`. It is kept for this application only.",
     "CAPTCHA": "The portal asks for human verification. Apply yourself: {url}",
     "FORM_VALIDATION": "The portal rejected a step. Apply yourself: {url}",
     "FORM_DESTINATION": "The form sends data to another site. Check it yourself: {url}",
     "FORM_AMBIGUOUS": "The form layout was unclear. Apply yourself: {url}",
     "FORM_UNAVAILABLE": "No application form was found. Apply yourself: {url}",
     "FORM_TOO_LONG": "The form has too many steps. Apply yourself: {url}",
-    "REVIEW_ONLY": "Turn on automatic submission or apply yourself: {url}",
+    "REVIEW_ONLY": "Check the form and press Submit yourself: {url}",
     "APP_DOCS_MATCH": "Documents changed after they were built. Say 'retry {id}' or run `ja retry {id}`",
     "RECONCILE": "A confirmation was already showing. Check your email for {company}.",
 }
@@ -78,6 +78,19 @@ def collect(folder, since, until=None):
             "SELECT COUNT(*) FROM applications WHERE state = 'docs_ready' AND id NOT IN "
             "(SELECT application_id FROM application_outcomes)"
         ).fetchone()[0]
+        try:
+            session_rows = [fillsession.row_dict(row) for row in connection.execute(
+                "SELECT * FROM fill_sessions WHERE state IN "
+                "('waiting-login', 'waiting-user', 'parked', 'expired', 'done')")]
+        except Exception:  # noqa: BLE001 - an older database without sessions
+            session_rows = []
+        told_row = connection.execute(
+            "SELECT detail FROM run_events WHERE kind = 'digest_status' "
+            "ORDER BY id DESC LIMIT 1").fetchone()
+        try:
+            told = json.loads(told_row["detail"]) if told_row else {}
+        except ValueError:
+            told = {}
 
     def describe(app_id):
         job = jobs.get(app_id, {})
@@ -105,6 +118,8 @@ def collect(folder, since, until=None):
         "all": everything,
         "discovered": 0,
         "prepared": 0,
+        "statuses": [],
+        "status_fingerprints": {},
     }
     for row in outcomes:
         item = describe(row["application_id"])
@@ -119,6 +134,11 @@ def collect(folder, since, until=None):
             code = reason_code(detail)
             item = describe(row["ref"])
             advice = ADVICE.get(code, "Apply yourself: {url}").format(**item)
+            # one message per application state change: a repeated stop with
+            # the same reason replaces, never repeats (Bit 10)
+            data["skipped"] = [old for old in data["skipped"]
+                               if not (old["id"] == item["id"]
+                                       and old["reason"] == code)]
             data["skipped"].append(
                 {**item, "reason": code, "detail": detail[:200], "advice": advice}
             )
@@ -159,6 +179,19 @@ def collect(folder, since, until=None):
                     "A plan usage limit was reached; the next slot continues automatically "
                     "with a smaller batch."
                 )
+    # The one truthful status per application with a fill session (Bit 10),
+    # grouped, and never re-told while state and reasons are unchanged.
+    queues = status_mod.queue_positions(session_rows)
+    status_items = []
+    for session in session_rows:
+        item = describe(session["app_id"])
+        derived = status_mod.derive(session, queue=queues.get(session["app_id"]))
+        data["status_fingerprints"][session["app_id"]] = derived["fingerprint"]
+        status_items.append({**item, "app_id": session["app_id"],
+                             "status": derived,
+                             "told_fingerprint": told.get(session["app_id"])})
+    data["statuses"] = status_mod.group_digest(status_items)
+    status_apps = {app_id for group in data["statuses"] for app_id in group["app_ids"]}
     # What needs the candidate, most urgent first.
     for reply in data["replies"]:
         if reply["status"] in ACTION_STATUSES:
@@ -171,8 +204,12 @@ def collect(folder, since, until=None):
             f"Check whether {item['company']} ({item['title']}) received your application: "
             "Submit was clicked but no confirmation appeared."
         )
+    for group in data["statuses"]:
+        data["needs_you"].extend(group["lines"])
     accounts = {}
     for item in data["skipped"]:
+        if item["id"] in status_apps:
+            continue  # its status message above already says it, once
         if item["reason"] == "NEEDS_ACCOUNT":
             host = item["url"].split("/")[2] if "//" in item["url"] else item["id"]
             accounts.setdefault(host, []).append(item)
@@ -180,8 +217,9 @@ def collect(folder, since, until=None):
         data["needs_you"].append(f"{item['company']} ({item['title']}): {item['advice']}")
     for host, group in accounts.items():
         ids = " ".join(dict.fromkeys(item["id"] for item in group))
+        waiting = len(set(item["id"] for item in group))
         data["needs_you"].append(
-            f"Sign in to {host} once ({len(group)} application(s) waiting): say 'open {host} "
+            f"Sign in to {host} once ({waiting} application(s) waiting): say 'open {host} "
             f"to sign in', or run `ja portal login --url {group[0]['url']}`. Visaly then "
             f"fills them in by itself, whenever you sign in ({ids})"
         )
@@ -382,6 +420,13 @@ def build(folder, *, since=None, now=None, send_notification=False):
             "INSERT INTO run_events(at, kind, ref, detail) VALUES (?, 'digest_done', ?, ?)",
             (now.isoformat(timespec="seconds"), stamp, headline(data)),
         )
+        if data.get("status_fingerprints"):
+            connection.execute(
+                "INSERT INTO run_events(at, kind, ref, detail) "
+                "VALUES (?, 'digest_status', ?, ?)",
+                (now.isoformat(timespec="seconds"), stamp,
+                 json.dumps(data["status_fingerprints"])),
+            )
     notified = notify(f"{headline(data)}. Open digests/latest.html") if send_notification else False
     return {
         "headline": headline(data),

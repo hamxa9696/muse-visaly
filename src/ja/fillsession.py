@@ -142,6 +142,11 @@ def _row(record):
     return out
 
 
+def row_dict(record):
+    """A fill_sessions row as the plain dict every surface reads."""
+    return _row(record)
+
+
 def _available(folder):
     return folder is not None and (folder / "profile.db").is_file()
 
@@ -329,6 +334,19 @@ def record_result(folder, app_id, result):
                       gate_kind=(f"route:{result['route']}" if result.get("route") else None),
                       reason=str(result.get("why") or "The form could not be filled in.")[:300])
     return _update(folder, app_id, **fields)
+
+
+def merge_answers(folder, app_id, answers, parked):
+    """The candidate answered parked questions inline (Bit 10): their answers
+    join the session's prepared answers and those questions leave the parked
+    list, so a resumed or still-open form fills them and never re-asks."""
+    if get(folder, app_id) is None:
+        return None
+    return _update(folder, app_id,
+                   answers_json=json.dumps(_clean_answers(answers),
+                                           ensure_ascii=False),
+                   parked_json=json.dumps(list(parked or [])[:100],
+                                          ensure_ascii=False))
 
 
 def record_ledger(folder, app_id, summary):

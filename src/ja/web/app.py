@@ -1336,23 +1336,46 @@ def run_resume():
     return campaign.resume()
 
 
+@app.post("/api/applications/{app_id}/answer-inline")
+def answer_inline(app_id: str, body: dict = Body(...)):
+    """The candidate answers parked questions, or edits an AI answer, inline
+    (Bit 10): banked with candidate provenance where safe, merged into the
+    session so an open form fills it live and nothing is re-asked. This never
+    sends anything; Submit stays the candidate's."""
+    from .. import inline
+
+    answers = {str(k): str(v) for k, v in (body.get("answers") or {}).items()}
+    if not answers:
+        fail("Give at least one answer.")
+    return inline.answer(state.folder(), app_id, answers)
+
+
+@app.post("/api/applications/{app_id}/dismiss")
+def dismiss_application(app_id: str):
+    """Set this application aside. Idempotent; a new run can revive it."""
+    try:
+        return fresh.dismiss(app_id)
+    except ValueError as error:
+        fail(str(error))
+
+
 @app.post("/api/run/answer")
 def run_answer(body: dict = Body(...)):
     """Save the candidate's answers to a form's questions, then send that application again."""
-    from .. import screening
+    from .. import inline
 
     app_id = str(body.get("app_id", ""))
     answers = {str(k): str(v) for k, v in (body.get("answers") or {}).items() if str(v).strip()}
     if not app_id or not answers:
         fail("Give at least one answer.")
-    for label, value in answers.items():
-        screening.remember(state.folder(), label, value)
+    result = inline.answer(state.folder(), app_id, answers)
     try:
         autopilot.retry(app_id)
     except ValueError as error:
         fail(str(error))
     campaign.retry_item(app_id)
-    return {"saved": len(answers)}
+    return {"saved": len(result["saved"]), "answers": result["saved"],
+            "status": result["status"]}
 
 
 @app.get("/api/tasks")

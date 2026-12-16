@@ -110,3 +110,19 @@ def revive(app_id):
             earlier = row["park_reason"][len(DISMISSED) + 1:].strip() or None
             connection.execute("UPDATE applications SET park_reason=? WHERE id=?",
                                (earlier, app_id))
+
+
+def dismiss(app_id):
+    """Set one application aside (Bit 10 one-tap dismiss). Idempotent: setting
+    aside an already set-aside application changes nothing. Reversible by
+    revive() when a new run picks it up."""
+    with state.db() as connection:
+        row = connection.execute(
+            "SELECT park_reason FROM applications WHERE id=?", (app_id,)).fetchone()
+        if row is None:
+            raise ValueError("Unknown application.")
+        if not (row["park_reason"] or "").startswith(DISMISSED):
+            connection.execute(
+                "UPDATE applications SET park_reason=? WHERE id=?",
+                (f"{DISMISSED}: {row['park_reason'] or ''}".strip(), app_id))
+    return {"application_id": app_id, "dismissed": True}

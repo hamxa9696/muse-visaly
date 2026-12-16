@@ -368,7 +368,7 @@ no live pack exchange between real candidates has been tested; imported
 lessons still need a local verified outcome to be trusted after a failure.
 Next: Bit 10.
 
-## Bit 10 — Candidate experience: the card always tells the truth
+## Bit 10 — Candidate experience: the card always tells the truth — DONE
 
 **Build.** One clear status per application (filling / waiting for your
 login / waiting for your answer / filled — check these / parked — here's
@@ -377,6 +377,63 @@ by portal login. Beautify current UI only; never redesign it.
 
 **Cases.** Many applications at once, stale waits, conflicting states,
 accessibility of the card itself.
+
+**Done.** `src/ja/status.py` is the one truthful status model derived from
+the fill session, ledger and step graph, shared by the in-page card
+(mirrored headlines/rules in fill.js), the Application desk, the queue
+card, the panel and the digest, so surfaces cannot disagree:
+waiting-login (gate kind in plain words, resumes itself, hour-later
+wording, queue position behind one portal sign-in), filling (step x of y),
+waiting-ai, slow-portal (named once, inside the same message),
+filled-check, left-for-you (grouped plain reasons, long lists collapsed
+with counts), route-stop, expired (answers kept) and error/disconnected
+(never green). Hard rule enforced in the model and the card: no surface
+says filled/done while a required box is parked, unaccounted or
+uninspectable, a step is stale, the review page disagrees or the CV would
+not attach — fixing, among others, the slow-portal note overwriting the
+left-for-you card and the robot-check card claiming the form was filled.
+AI answers marked everywhere; one-tap resume/open, inline answers and AI
+edits (`src/ja/inline.py`: candidate provenance, edit wins, merged into
+session + prepared answers so open forms fill live and nothing is
+re-asked; sensitive/legal/other-person answers never banked, guarded in
+`screening.remember` itself; clearing re-parks honestly), retry,
+forget-learning for the site, set-aside; all idempotent and under the
+Bit 1 single-flight claim. Digest: one message per state change, grouped
+by portal/reason, fingerprint no-nag across digests. Accessibility:
+visible keyboard focus, reading-order focus, polite aria-live once per
+change (panel redraws only on change), contrast-darkened small text,
+prefers-reduced-motion in card/panel/desk, plain language; UI beautified
+only within the existing identity. DE/FR/ES/NL card strings deliberately
+not half-done: there is no UI i18n pattern to extend, so one language is
+kept consistently and the gap documented in docs/FORM-FILLING.md. Proof:
+tests/test_status.py (24 tests); full suite 815 ran / 1 pre-existing
+error / 158 skipped (baseline 791/1/158); bench 45/45, zoo 23 fixtures
+held or parked, render gate 33 tests OK; web bundle rebuilt. Limits: card
+mirrors the model in JS (same headlines by test, not by construction), no
+real screen-reader session run here, UI English only.
+
+---
+
+## Overall completion — Bits 1–10
+
+All ten bits are done, each as its own commit to muse-visaly main, tested
+and reported before the next began. Boundaries held throughout: never
+passwords or codes, never CAPTCHA/robot bypass, never auto-submit;
+worker first, AI backup; Mac+Windows parity; candidate data never in the
+repo; original `hamxa9696/visaly` untouched.
+
+| Bit | What | Commit |
+|---|---|---|
+| 1 | Resumable fill sessions: login whenever, fill automatically | `10c5e469f2c1527b30cbfa8ad2b2bb1e53fde857` |
+| 2 | Completeness accounting: no field missed silently | `03233c3eba48518cdf51c0a7028366c234395646` |
+| 3 | The form zoo: proof per control kit and ATS | `0aa4f2e3f63bb308b25fdffea11e7ee258189d79` |
+| 4 | Smarter question understanding, worker first | `7fd2c64c762954f9e702637b21816e66c6d21fa7` |
+| 5 | Faster: prepare ahead, never wait on fixed timers | `215f295a1def6add0bef0a8c5d6d0ca5b302aae7` |
+| 6 | Getting to the form: consent, overlays, Apply routes | `28811dfe506f63477fcd5a6017057b30e792ff30` |
+| 7 | Multi-step & conditional forms end-to-end | `983f4230b8d6abb6505699e0a465205bc5213a75` |
+| 8 | Vision rescue for the leftovers | `4ab3230249116a270cd02767929d387aa3689d23` |
+| 9 | The learning database (structure only, opt-in) | `be8e963d420bdf749d43a3a7d93ec798ca5d90db` |
+| 10 | Candidate experience: the card always tells the truth | this commit |
 
 ---
 

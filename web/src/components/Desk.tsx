@@ -13,10 +13,17 @@ type Doc = { file: string; name: string };
 type Base = { app_id: string | null; vacancy_id?: string | null; company: string; title: string; country?: string | null; url?: string | null; documents: Doc[]; code: Code };
 type NowRow = Base & { task_id: string | null; step: string; progress: string | null; since: string | null };
 type Action = "answer" | "open" | "retry" | "mail" | "sent" | "own" | "files";
+export type AppStatus = {
+  state: string; headline: string; detail: string; tone: string; needs_you: boolean;
+  actions: string[]; parked_count: number; host: string; progress: string;
+  parked: { key: string; label: string; count: number; labels: string[]; more: number }[];
+  ai: { label: string; source: string }[];
+};
 type NeedRow = Base & {
   headline: string; todo: string; actions: Action[]; questions: string[]; at: string | null;
+  status?: AppStatus;
   tab: { state: string; filled: number; missing: string[]; note: string; home?: string | null } | null;
-  answers: { label: string; value: string }[];
+  answers: { label: string; value: string; source?: string; ai?: boolean }[];
 };
 type SentRow = Base & { at: string; status: string; proof: string | null; can_take_back: boolean };
 type SkippedRow = Base & { reason: string };
@@ -108,6 +115,8 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
   const [busy, setBusy] = useState<Action | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
   const filling = !!row.tab && ["opening", "filling", "queued"].includes(row.tab.state);
   const act = async (a: Action) => {
     setBusy(a);
@@ -117,12 +126,18 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
       if (a === "mail") { await api("/run/mail", { app_id: row.app_id }); toast("The email is open in Mail. Read it and press Send."); }
       if (a === "own") { await api(`/handoff/${row.app_id}/fill`, {}); toast("Visaly is opening the form in Visaly's browser and filling it in. It takes under a minute."); }
       if (a === "files") { await api(`/applications/${row.app_id}/reveal`, {}); toast("Your CV and cover letter are showing in their folder. Drag the CV onto the form."); }
-      if (a === "answer") { await api("/run/answer", { app_id: row.app_id, answers }); toast("Answers saved. Visaly is sending it now."); }
+      if (a === "answer") {
+        const r = await api<{ saved: { banked: boolean; reason: string }[] }>(
+          `/applications/${row.app_id}/answer-inline`, { answers });
+        toast(r.saved.some((x) => !x.banked)
+          ? "Answers saved for this application. Open the form: Visaly fills them in."
+          : "Answers saved. Open the form: Visaly fills them in and will not ask again.");
+      }
       reload();
     } catch (e) { toast((e as Error).message, "error"); } finally { setBusy(null); }
   };
   const label: Record<Action, string> = {
-    answer: "Save and send", mail: "Open in Mail", own: row.tab?.state === "ready" ? "Open the filled form again" : "Open the filled form", files: `Show my CV in ${folderApp()}`,
+    answer: "Save answers", mail: "Open in Mail", own: row.tab?.state === "ready" ? "Open the filled form again" : "Open the filled form", files: `Show my CV in ${folderApp()}`,
     open: filling ? "Filling the form…" : row.tab ? "Go to the filled form" : "Open the filled form",
     retry: row.code === "confirm" ? "No, send it again" : "Let Visaly try again",
     sent: row.code === "confirm" ? "Yes, it was sent" : "I already sent it",
@@ -139,6 +154,29 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
       </div>
       <h4 className="mt-3 text-[16px] font-semibold">{row.headline}</h4>
       <p className="mt-1 max-w-[70ch] text-[13.5px] leading-relaxed text-ink/75">{row.todo}</p>
+      {row.status && (
+        <div className="mt-3 border-t border-line pt-3">
+          <p className="text-[13px] leading-relaxed text-ink/80" aria-live="polite">
+            <span className="font-semibold">{row.status.headline}.</span> {row.status.detail}
+          </p>
+          {row.status.parked.length > 0 && (
+            <details className="group mt-2" open={row.status.parked_count <= 5}>
+              <summary className="cursor-pointer list-none text-[12.5px] font-semibold text-amber-800">
+                Left for you ({row.status.parked_count})
+                <span className="ml-2 font-normal text-teal-700 group-open:hidden">Show grouped reasons</span>
+              </summary>
+              <ul className="mt-1.5 space-y-1.5">
+                {row.status.parked.map((g) => (
+                  <li key={g.key} className="text-[12.5px] text-ink/75">
+                    <span className="font-medium text-ink">{g.label} ({g.count}):</span>{" "}
+                    {g.labels.join("; ")}{g.more ? `; and ${g.more} more` : ""}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
       {row.tab && !filling && (row.tab.filled > 0 || row.tab.note) && (
         <p className="mt-2 max-w-[70ch] text-[13px] text-ink/75">
           {row.tab.filled > 0 ? (row.actions.includes("own")
@@ -168,9 +206,31 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
             {row.answers.map((a) => (
               <li key={a.label} className="flex items-start gap-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs text-muted" title={a.label}>{a.label}</div>
-                  <div className="mt-0.5 whitespace-pre-wrap break-words text-[13.5px] text-ink">{a.value}</div>
+                  <div className="truncate text-xs text-muted" title={a.label}>
+                    {a.label}
+                    {a.ai && <span className="ml-2 rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-800 ring-1 ring-inset ring-sky-600/20">Written by the AI — check it</span>}
+                    {a.source === "candidate" && <span className="ml-2 text-[11px] font-medium text-teal-700">Your answer</span>}
+                  </div>
+                  {editing === a.label ? (
+                    <span className="mt-1.5 flex flex-wrap items-start gap-2">
+                      <textarea rows={2} value={draft} onChange={(e) => setDraft(e.target.value)}
+                        aria-label={`Edit your answer to ${a.label}`} className="input min-h-[44px] min-w-56 flex-1" />
+                      <button className="btn btn-primary h-9 px-3" onClick={async () => {
+                        try {
+                          await api(`/applications/${row.app_id}/answer-inline`,
+                            { answers: { [a.label]: draft } });
+                          toast(draft.trim() ? "Your answer now stands. Visaly puts it in the form."
+                            : "Answer cleared: that question is left for you again.");
+                          setEditing(null); reload();
+                        } catch (e) { toast((e as Error).message, "error"); }
+                      }}>Save my answer</button>
+                      <button className="btn btn-ghost h-9 px-3" onClick={() => setEditing(null)}>Cancel</button>
+                    </span>
+                  ) : (
+                    <div className="mt-0.5 whitespace-pre-wrap break-words text-[13.5px] text-ink">{a.value}</div>
+                  )}
                 </div>
+                <button onClick={() => { setEditing(a.label); setDraft(a.value); }} className="btn btn-ghost h-8 shrink-0 px-2.5 text-xs" aria-label={`Edit the answer to ${a.label}`}>Edit</button>
                 <button onClick={async () => { await navigator.clipboard.writeText(a.value); setCopied(a.label); }} className="btn btn-ghost h-8 shrink-0 px-2.5 text-xs" aria-label={`Copy the answer to ${a.label}`}>
                   {copied === a.label ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}{copied === a.label ? "Copied" : "Copy"}
                 </button>
@@ -189,6 +249,20 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
           </button>
         ))}
         {row.code !== "confirm" && <button onClick={() => act("sent")} disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink">I already sent it</button>}
+        <button disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink"
+          onClick={async () => {
+            try { await api(`/applications/${row.app_id}/dismiss`, {}); toast("Set aside. A new run can bring it back."); reload(); }
+            catch (e) { toast((e as Error).message, "error"); }
+          }}>Set aside</button>
+        {row.status?.host && (
+          <button disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink"
+            onClick={async () => {
+              try {
+                await api("/settings/structure/forget", { host: row.status!.host });
+                toast(`Visaly has forgotten what it learned about ${row.status!.host}. Your answers are untouched.`);
+              } catch (e) { toast((e as Error).message, "error"); }
+            }}>Forget what Visaly learned about this site</button>
+        )}
         <span className="ml-auto"><Docs row={row} /></span>
       </div>
     </li>
