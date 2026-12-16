@@ -651,3 +651,65 @@ iframe contents are cropped as drawn pixels but their inner state cannot be
 read back, and walker browser tests need a sandbox-capable machine (CI
 Mac/Windows) — locally verified with sandbox off in a throwaway copy,
 product code unchanged.
+
+## The learning database: structure only, opt-in (Muse Visaly Bit 9)
+
+Bits 1–8 each learned something in their own corner: episodes, operator
+recipes by kit, compiled aliases/synonyms/traits, vision fingerprints. Bit 9
+gives that learning one structure-only record (`src/ja/structure.py`,
+`structure_learning` in the candidate's own `profile.db`, migration 0014)
+and one safe way to share it.
+
+**What is kept.** Three kinds of lesson, and nothing else:
+
+- *question kind*: a wording kept only as a hash (never its words) → the
+  question kind it was verified as, the control kind, and the host where it
+  was seen;
+- *kit driver*: a control kit fingerprint → driver steps in the fixed verb
+  language, with the answer always the placeholder `ANSWER` (a plan that
+  names a choice in words stays a local recipe, never structure);
+- *host trait*: a site habit such as `upload_wait`, by host.
+
+No answer, candidate value, prose, screenshot or URL is stored — host only,
+and only where the lesson is per-site. Sensitive kinds (diversity, legal,
+salary, work authorisation, convictions, declarations, consent, essays,
+other-person and robot-check wordings) are never learned, never shared and
+never applied from learned structure, whatever a pack claims.
+
+**How it is used.** Before the AI, after the worker's own rules and the
+paraphrase matcher: a verified wording→kind lesson lets the worker answer
+from the candidate's own facts with no model call (`screening.resolve`,
+source `learned`). Kit drivers join the operator recipes the helper tries
+before asking the AI; the candidate's own recipes always stand over learned
+structure. Lessons are recorded from verified outcomes only — a field read
+back as filled, a recipe that worked, a trait the compiler derived — and a
+candidate changing Visaly's answer, or a form refusing it, counts against
+the lesson. Confidence decays with time since last verified (half-life a
+year; clock skew decays nothing), success reinforces it, failure cuts it,
+and two failures in a row quarantine the entry. A site redesign therefore
+retires its own stale lessons instead of breaking forms with them.
+Conflicting kinds for one wording with no lesson for this host are
+ambiguous and teach nothing.
+
+**Sharing is opt-in and file-based.** Off by default. The candidate turns
+it on in Settings (or `ja forms sharing on`), previews exactly what would
+leave (`ja forms export-structure --preview`), and exports a pack file
+themselves; importing is likewise a file they choose. Nothing is uploaded
+and there is no server. A pack is built from allowlisted fields only and
+re-validated entry by entry: question lessons travel host-free as hashes,
+only lessons verified here (a wording or trait at least twice, a kit driver
+once — it read back) and still in use are exported, and any string that
+looks like an email, URL, long number, token or query string refuses the
+entry. Import is strict the other way: format and version checked, size
+and entry caps, extra keys (a smuggled label or answer) refused, sensitive
+kinds refused, hosts must be plain site names, driver steps must use the
+fixed verbs with `ANSWER`, counts capped, future dates clamped. Imported
+knowledge starts at lower confidence than the candidate's own, never
+overrides it, is quarantined on its first local failure until it has proved
+itself on this computer, and is never re-exported.
+
+**Candidate control.** Settings shows what has been learned in plain words
+(counts and sites, never answers), the sharing toggle with its explanation,
+export preview/download, pack import, and forget-this-site / forget-all
+(`ja forms structure`, `ja forms forget-structure --host <site>|--all`).
+Forgetting structure never touches the candidate's answers or profile.

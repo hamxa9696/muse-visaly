@@ -17,7 +17,7 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-from . import desktop, fieldkind, hosts, stage, understand, values
+from . import desktop, fieldkind, hosts, stage, structure, understand, values
 from . import questions
 from .db import transaction
 from .portal import input_key
@@ -1086,11 +1086,25 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
             paraphrased = bool(category)
             if category:
                 report["confidence"][field["label"]] = score
+        learned = False
+        if not category and not refused:
+            # learned structure (Bit 9): this wording was verified as that
+            # kind on a form before — the worker decides, no AI call
+            from urllib.parse import urlsplit  # noqa: PLC0415
+
+            form_host = urlsplit(str(facts.job.get("apply_url")
+                                     or facts.job.get("url") or "")).hostname or ""
+            category = structure.question_category(
+                facts.folder, field["label"], host=form_host)
+            learned = bool(category)
         if category:
             verdict = guard(field, facts)  # asked in the negative, or two questions in one
             if verdict and verdict[0] == "answer" and (not tried or input_key(verdict[1]) != tried):
                 answers[field["label"]] = verdict[1]
                 report["rules"] += 1
+                if learned:
+                    report["learned"] = report.get("learned", 0) + 1
+                    sources[field["label"]] = "learned"
                 continue
             if verdict:
                 if field.get("required"):
@@ -1104,6 +1118,9 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
                 report["rules"] += 1
                 if paraphrased:
                     report["paraphrase"] += 1
+                if learned:
+                    report["learned"] = report.get("learned", 0) + 1
+                    sources[field["label"]] = "learned"
                 continue
             if category in ("privacy", "salary", "current_salary", "sponsorship", "work_authorisation",
                             "convictions", "declaration"):

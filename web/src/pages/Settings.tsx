@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyRound, PenLine, ShieldCheck } from "lucide-react";
+import { KeyRound, PenLine, ShieldCheck, Shapes } from "lucide-react";
 import { api, useApi } from "../api";
 import { PageHeader, Spinner, useToast } from "../components/ui";
 import WriterPicker from "../components/WriterPicker";
@@ -59,6 +59,92 @@ function Countries({ saved, choices, onSaved }: { saved: string[]; choices: { co
   );
 }
 
+type Structure = {
+  sharing: boolean; entries: number; question_kinds: number; kit_drivers: number;
+  host_traits: number; imported: number; quarantined: number;
+  hosts: { host: string; entries: number }[]; lines: string[];
+};
+
+function StructureLearning() {
+  const { data, reload } = useApi<Structure>("/settings/structure");
+  const toast = useToast();
+  const [preview, setPreview] = useState<string[] | null>(null);
+  if (!data) return null;
+  async function toggle(on: boolean) {
+    await api("/settings/structure/sharing", { on }); setPreview(null); reload();
+    toast(on ? "Sharing is on: you export or import pack files yourself" : "Sharing is off");
+  }
+  async function exportPack() {
+    const pack = await api("/settings/structure/export", {});
+    const blob = new Blob([JSON.stringify(pack, null, 1)], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "visaly-structure-pack.json";
+    link.click();
+    URL.revokeObjectURL(link.href);
+    toast("Structure pack saved as a file");
+  }
+  async function importPack(file: File) {
+    try {
+      const pack = JSON.parse(await file.text());
+      const done = await api<{ imported: number; merged: number; rejected: number }>(
+        "/settings/structure/import", { pack });
+      reload();
+      toast(`Pack taken in: ${done.imported} new, ${done.merged} merged, ${done.rejected} refused`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "That file is not a structure pack");
+    }
+  }
+  return (
+    <section className="card mb-4 p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-semibold"><Shapes className="size-4 text-teal" />What Visaly has learned about forms</h2>
+      {data.lines.map((line) => <p key={line} className="text-sm text-muted">{line}</p>)}
+      <label className="mt-4 flex cursor-pointer items-start justify-between gap-4 rounded-xl bg-white/50 px-4 py-3 ring-1 ring-inset ring-black/[.05]">
+        <span>
+          <span className="block text-sm font-medium">Share form structure (optional)</span>
+          <span className="block text-xs text-muted">Off unless you turn it on. Sharing is a file you save and send yourself, or a file you choose to take in: Visaly uploads nothing, and a pack holds only form structure — question wordings as hashes, control shapes, site habits — never your answers or details.</span>
+        </span>
+        <input type="checkbox" className="mt-1 size-4 accent-teal-600" checked={data.sharing}
+          onChange={(e) => toggle(e.target.checked)} />
+      </label>
+      {data.sharing && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button className="btn h-9" onClick={async () => {
+            const seen = await api<{ lines: string[] }>("/settings/structure/export-preview");
+            setPreview(seen.lines);
+          }}>Preview export</button>
+          <button className="btn btn-primary h-9" onClick={exportPack}>Export pack file</button>
+          <label className="btn h-9 cursor-pointer">
+            Import pack file
+            <input type="file" accept="application/json,.json" className="hidden"
+              onChange={(e) => { const file = e.target.files?.[0]; if (file) importPack(file); }} />
+          </label>
+        </div>
+      )}
+      {preview && preview.map((line) => <p key={line} className="mt-2 text-xs text-muted">{line}</p>)}
+      {data.hosts.length > 0 && (
+        <ul className="mt-3 divide-y divide-line">
+          {data.hosts.map((site) => (
+            <li key={site.host} className="flex items-center justify-between py-2 text-sm">
+              <span>{site.host} · {site.entries} {site.entries === 1 ? "lesson" : "lessons"}</span>
+              <button className="btn h-8" onClick={async () => {
+                await api("/settings/structure/forget", { host: site.host }); reload();
+                toast(`Forgot what Visaly learned on ${site.host}`);
+              }}>Forget this site</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {data.entries > 0 && (
+        <button className="btn mt-3 h-9" onClick={async () => {
+          await api("/settings/structure/forget", { all: true }); setPreview(null); reload();
+          toast("Forgot all learned form structure");
+        }}>Forget everything learned</button>
+      )}
+    </section>
+  );
+}
+
 export default function SettingsPage() {
   const { data, reload } = useApi<Settings>("/settings");
   const { data: email, setData: setEmail } = useApi<{ on: boolean; consent_at?: string }>("/email-auto");
@@ -101,6 +187,7 @@ export default function SettingsPage() {
         <Countries saved={data.countries ?? []} choices={data.country_choices ?? []} onSaved={() => { reload(); toast("Saved: the next search covers these countries"); }} />
         <Places saved={data.places ?? []} onSaved={() => { reload(); toast("Saved: employers there are checked first"); }} />
       </section>
+      <StructureLearning />
       <section className="card p-5">
         <h2 className="mb-3 flex items-center gap-2 font-semibold"><KeyRound className="size-4 text-azure" />Job sources</h2>
         <ul className="divide-y divide-line">

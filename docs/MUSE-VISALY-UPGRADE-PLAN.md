@@ -318,7 +318,7 @@ cannot prove the *right* change, cross-origin iframe inner state unreadable,
 walker browser tests need sandbox-capable CI machine (locally sandbox-off
 throwaway copy). Next: Bit 9.
 
-## Bit 9 — The learning database (structure only, opt-in)
+## Bit 9 — The learning database (structure only, opt-in) — DONE
 
 **Build.** Every form seen becomes anonymised structure: wording → question
 kind, kit fingerprint → verified driver steps, host → recipe, failure →
@@ -328,6 +328,45 @@ real forms.
 
 **Cases.** Privacy (no candidate data ever), poisoning/bad rules (verified
 outcomes only, confidence decay), versioning, rollback of a bad rule.
+
+**Done.** `src/ja/structure.py` + migration 0014: one structure-only record
+in the candidate's own `profile.db` — wording kept only as a hash → question
+kind, kit fingerprint → driver steps with the answer always the placeholder
+`ANSWER` (worded plans stay local recipes), host → trait. No answer,
+candidate value, prose, screenshot or URL is stored; host only where the
+lesson is per-site. Sensitive kinds/wordings (diversity, legal, salary, work
+authorisation, essays, other-person, robot checks) are never learned,
+shared or applied. Lessons come from verified outcomes only (field read
+back filled, recipe worked, compiler trait; candidate-changed/refused counts
+against, one lesson per question per form). The worker consults structure
+after rules and paraphrase, before the AI (`screening.resolve` source
+`learned`); kit drivers join operator recipes under the candidate's own.
+Confidence decays since last verified (half-life a year, clock skew clamped),
+success reinforces, two failures quarantine (one for imported knowledge not
+yet verified here), conflicting kinds are ambiguous and teach nothing.
+Sharing is off by default and file-based: Settings toggle + plain-words
+summary, export preview, pack download, pack import, forget site/all;
+`ja forms structure|sharing|export-structure|import-structure|
+forget-structure`. Packs are allowlisted and re-validated entry by entry
+(question lessons host-free as hashes; only verified, in-use lessons leave;
+email/URL/long-number/token/query-shaped strings refuse the entry). Import
+checks format/version, caps size and entries, refuses extra keys (smuggled
+labels/answers), sensitive kinds, non-host hosts and non-`ANSWER` drivers,
+caps counts, clamps future dates; imported knowledge starts below own,
+never overrides it, and is never re-exported. Nothing is uploaded; no
+server. Proof: tests/test_structure.py (16 tests: hash-only wording,
+sensitive refusal, episode teaching, decay/quarantine/clock skew, conflict
+ambiguity, worker-without-AI, kit drivers, sharing gate, export scrub and
+preview, unverified not exported, import below own and first-failure
+quarantine, own stands and duplicates merge, poisoned entries refused one
+by one, pack shape/version/size caps, imported kit used then quarantined,
+summary/forget). Full suite 791 ran / 1 pre-existing error / 158 skipped
+(baseline 775/1/158; +16); bench+zoo render gate 33 tests OK, zoo 23
+fixtures held or parked. Limits: structure packs only help where wording
+hashes and kit fingerprints match exactly (paraphrase still covers variants);
+no live pack exchange between real candidates has been tested; imported
+lessons still need a local verified outcome to be trusted after a failure.
+Next: Bit 10.
 
 ## Bit 10 — Candidate experience: the card always tells the truth
 

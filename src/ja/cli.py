@@ -173,6 +173,29 @@ def parser():
     form_report = form_steps.add_parser(
         "report", parents=[shared], help="reasons fields were left, fill rate, AI calls per form")
     form_report.add_argument("--days", type=int, default=7)
+    form_steps.add_parser(
+        "structure", parents=[shared],
+        help="what Visaly has learned about form structure (structure only, no answers)")
+    form_sharing = form_steps.add_parser(
+        "sharing", parents=[shared],
+        help="turn structure-pack sharing on or off (off by default; file-based, "
+             "nothing is uploaded)")
+    form_sharing.add_argument("state", choices=("on", "off"))
+    form_export = form_steps.add_parser(
+        "export-structure", parents=[shared],
+        help="write a structure pack file you can share yourself")
+    form_export.add_argument("file", type=Path)
+    form_export.add_argument("--preview", action="store_true",
+                             help="show what would leave, write nothing")
+    form_import = form_steps.add_parser(
+        "import-structure", parents=[shared],
+        help="take in a structure pack file you chose")
+    form_import.add_argument("file", type=Path)
+    form_forget = form_steps.add_parser(
+        "forget-structure", parents=[shared],
+        help="delete learned form structure (one site, or all)")
+    form_forget.add_argument("--host", help="only this site, e.g. boards.greenhouse.io")
+    form_forget.add_argument("--all", action="store_true", help="all learned structure")
     run = commands.add_parser("run", parents=[shared])
     run.add_argument("--phase", choices=("auto", "daily", "slot", "all"), default="auto")
     run.add_argument("--host", choices=("auto", *hosts.HOSTS))
@@ -312,10 +335,26 @@ def execute(args):
     if args.command == "run":
         return 0, runner.run(folder, phase=args.phase, host=args.host)
     if args.command == "forms":
-        from . import formlearn  # noqa: PLC0415
+        from . import formlearn, structure  # noqa: PLC0415
 
         if args.action == "learn":
             return 0, formlearn.learn(folder)
+        if args.action == "structure":
+            return 0, structure.summary(folder)
+        if args.action == "sharing":
+            return 0, structure.set_sharing(folder, args.state == "on")
+        if args.action == "export-structure":
+            if args.preview:
+                return 0, structure.export_preview(folder)
+            pack = structure.export_pack(folder)
+            args.file.write_text(json.dumps(pack, indent=1, sort_keys=True) + "\n", "utf-8")
+            return 0, {"file": str(args.file), "entries": len(pack["entries"])}
+        if args.action == "import-structure":
+            return 0, structure.import_pack(folder, args.file.read_bytes())
+        if args.action == "forget-structure":
+            if bool(args.host) == bool(args.all):
+                raise ValueError("Choose --host <site> or --all.")
+            return 0, structure.forget(folder, args.host)
         if not 1 <= args.days <= 365:
             raise ValueError("Choose between 1 and 365 days.")
         return 0, formlearn.report(folder, days=args.days)

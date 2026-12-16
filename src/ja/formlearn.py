@@ -28,7 +28,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from . import desktop, forms, screening
+from . import desktop, forms, screening, structure, understand
 from .db import transaction
 from .portal import input_key
 
@@ -288,9 +288,15 @@ def recipes(folder):
 
 
 def usable_recipes(folder):
-    """For the form's payload: kit -> {"steps"}, only recipes not quarantined."""
-    return {kit: {"steps": entry["steps"]} for kit, entry in recipes(folder).items()
-            if isinstance(entry, dict) and entry.get("steps") and not entry.get("quarantined")}
+    """For the form's payload: kit -> {"steps"}, only recipes not quarantined.
+    Learned structure (Bit 9, including an imported pack's kit drivers) fills
+    the gaps; the candidate's own recipes always stand over it."""
+    out = structure.kit_drivers(folder)
+    out.update({kit: {"steps": entry["steps"]}
+                for kit, entry in recipes(folder).items()
+                if isinstance(entry, dict) and entry.get("steps")
+                and not entry.get("quarantined")})
+    return out
 
 
 def recipe_result(folder, kit, ok, *, steps=None, host="", kind=""):
@@ -306,6 +312,8 @@ def recipe_result(folder, kit, ok, *, steps=None, host="", kind=""):
                      "quarantined": False, "provenance": "ai", "kind": _plain(kind, 20),
                      "host": _plain(host, 120)}
         if entry is None:
+            # no local recipe: the lesson may be learned structure only
+            structure.note_kit(folder, kit, steps if ok else None, host=host, ok=ok)
             return None
         if ok:
             entry["ok"] = entry.get("ok", 0) + 1
@@ -318,7 +326,10 @@ def recipe_result(folder, kit, ok, *, steps=None, host="", kind=""):
                 entry["quarantined"] = True
         kept[kit] = entry
         _write_json(folder.joinpath(*RECIPES), kept)
-        return entry
+    # the same verified outcome teaches the structure database (Bit 9);
+    # worded steps stay a local recipe and are not recorded there
+    structure.note_kit(folder, kit, steps if ok else None, host=host, ok=ok)
+    return entry
 
 
 # ------------------------------------------------------------------ episodes
@@ -364,6 +375,7 @@ def record_fields(folder, app_id, url, fields):
         return 0
     bank = screening.load_bank(folder)
     counted = 0
+    lessons = []  # structure lessons (Bit 9), noted once the record is saved
     with transaction(folder) as connection:
         run_id = _run(connection, str(app_id), host)
         for field in fields[:120]:
@@ -386,6 +398,17 @@ def record_fields(folder, app_id, url, fields):
             kit = str(field.get("kit") or "")
             reason = _ascii(field.get("reason"), r"[^a-z_]", 30) or None
             attempts = field.get("attempts") if isinstance(field.get("attempts"), int) else 1
+            if outcome in ("filled", "changed", "refused") and not sensitive(label):
+                # one lesson per question per form, however many rounds report it
+                seen = connection.execute(
+                    "SELECT 1 FROM field_events WHERE run_id=? AND field_key=?"
+                    " AND outcome=? LIMIT 1",
+                    (run_id, field_key(label, kind), outcome)).fetchone()
+                if not seen:
+                    category = screening.rule_category(input_key(label)) or \
+                        understand.classify(label, {"type": kind})[0]
+                    if category:
+                        lessons.append((label, category, kind, outcome == "filled"))
             connection.execute(
                 "INSERT INTO field_events(run_id, at, field_key, label, kind, kit, source, "
                 "outcome, reason, attempts) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -393,6 +416,9 @@ def record_fields(folder, app_id, url, fields):
                  kit if re.fullmatch(r"[0-9a-f]{16}", kit) else None, source, outcome, reason,
                  max(1, min(attempts, 20))))
             counted += 1
+    for label, category, kind, ok in lessons:
+        structure.note_question(folder, label, category, control_kind=kind,
+                                host=host, ok=ok)
     return counted
 
 
@@ -538,6 +564,13 @@ def learn(folder):
            "mined": "aliases: the answer bank's own answers; synonyms: the AI's choices kept on "
                     "forms that were sent; traits: runs where the CV did not go in"}
     _write_json(folder / LEARNED, out)
+    for rule in traits:  # site habits join the structure database once (Bit 9)
+        if not structure.has_trait(folder, rule["host"], rule["trait"]):
+            structure.note_trait(folder, rule["host"], rule["trait"],
+                                 ok=not rule["quarantined"])
+            if not rule["quarantined"]:
+                # the trait itself rests on two or more runs: two verified counts
+                structure.note_trait(folder, rule["host"], rule["trait"], ok=True)
     live = lambda rules: sum(1 for rule in rules if not rule["quarantined"])  # noqa: E731
     return {"file": str(folder / LEARNED), "aliases": live(out["aliases"]),
             "synonyms": live(synonyms), "traits": live(traits),
@@ -572,7 +605,8 @@ def alias_answer(folder, label, bank=None):
 def traits_for(folder, host):
     host = str(host or "").lower()
     return sorted({rule["trait"] for rule in learned(folder).get("traits") or []
-                   if not rule.get("quarantined") and rule.get("host") == host})
+                   if not rule.get("quarantined") and rule.get("host") == host}
+                  | structure.traits(folder, host))
 
 
 # ------------------------------------------------------------------ the report

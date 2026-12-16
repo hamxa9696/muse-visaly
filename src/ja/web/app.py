@@ -18,7 +18,8 @@ from pathlib import Path
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from .. import desktop, discovery, keystore, library, naming, policy, run, sponsors, tracking
+from .. import (desktop, discovery, keystore, library, naming, policy, run, sponsors,
+                structure, tracking)
 from ..roles import resolve_family
 from ..writer import crystalbank
 from . import (assistant, autopilot, campaign, daily, desk, firstrun, formanswers, fresh, handoff, inbox, places, sources, state,
@@ -1442,6 +1443,55 @@ def settings_discovery(body: dict = Body(...)):
     data.setdefault("discovery", {}).update({k: v for k, v in body.items() if k in allowed})
     policy.save(folder, data)
     return data["discovery"]
+
+
+# --- learned form structure (Bit 9): structure only, sharing opt-in and file-based ---
+
+@app.get("/api/settings/structure")
+def settings_structure():
+    return structure.summary(state.folder())
+
+
+@app.post("/api/settings/structure/sharing")
+def settings_structure_sharing(body: dict = Body(...)):
+    return structure.set_sharing(state.folder(), bool(body.get("on")))
+
+
+@app.get("/api/settings/structure/export-preview")
+def settings_structure_preview():
+    try:
+        return structure.export_preview(state.folder())
+    except ValueError as error:
+        fail(str(error))
+
+
+@app.post("/api/settings/structure/export")
+def settings_structure_export():
+    """The pack itself, for the candidate to save as a file. Nothing is uploaded."""
+    try:
+        return structure.export_pack(state.folder())
+    except ValueError as error:
+        fail(str(error))
+
+
+@app.post("/api/settings/structure/import")
+def settings_structure_import(body: dict = Body(...)):
+    try:
+        return structure.import_pack(state.folder(), body.get("pack") or {})
+    except ValueError as error:
+        fail(str(error))
+
+
+@app.post("/api/settings/structure/forget")
+def settings_structure_forget(body: dict = Body(...)):
+    try:
+        if body.get("all"):
+            return structure.forget(state.folder())
+        if body.get("host"):
+            return structure.forget(state.folder(), str(body["host"]))
+        fail("Choose a site, or all learned structure.")
+    except ValueError as error:
+        fail(str(error))
 
 
 # --- first-run setup (the same steps as `ja setup`, inside the app) -------------------------
