@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import desktop, fillsession, gettoform, ledger, naming, stage, steps, vision
+from . import desktop, fillsession, gettoform, interact, ledger, naming, stage, steps, vision
 from . import guided as guided_mode  # Bit 17: `guided` below is a function; the module needs its own name
 from .discovery import safe_url
 from .inputs import digest
@@ -1232,7 +1232,7 @@ def open_form(page, labels):
             if not control:
                 return False
             try:
-                control.click(timeout=10_000)
+                interact.natural_click(control, timeout=10_000)
             except Exception:  # noqa: BLE001 - the form is already opening over the button
                 pass
             settle(page)
@@ -1313,7 +1313,7 @@ def inspect(page):
     for field in fields:
         if field["type"] == "listbox":
             control = page.locator(f'[data-rc="{field["id"]}"]')
-            control.click(timeout=5000)
+            interact.natural_click(control, timeout=5000)
             options = page.get_by_role("option")
             try:
                 options.first.wait_for(state="visible", timeout=3000)
@@ -1570,12 +1570,14 @@ def fill(page, items):
                         i for i, option in enumerate(item["options"])
                         if input_key(option) == input_key(item["value"]))
                     target = page.locator(f'[data-rc="{item["id"]}:{index}"]')
+                    interact.approach(target)
                     try:
                         target.check(timeout=5000)
                     except Exception:  # noqa: BLE001 - styled radios: click its label
                         target.check(timeout=5000, force=True)
                 else:
                     control = page.locator(f'[data-rc="{item["id"]}"]')
+                    interact.approach(control, focus=kind not in ("file", "select", "checkbox", "listbox"))
                     if status == "upload":
                         control.set_input_files(naming.upload(verify_file(item["document"])),
                                                 timeout=10_000)
@@ -1586,13 +1588,14 @@ def fill(page, items):
                     elif kind == "checkbox":
                         control.check(timeout=5000)
                     elif kind == "listbox":
-                        control.click(timeout=5000)
+                        interact.natural_click(control, timeout=5000)
                         option = next(o for o in item["options"]
                                       if input_key(o) == input_key(item["value"]))
-                        page.get_by_role("option", name=option, exact=True).first.click(
+                        interact.natural_click(
+                            page.get_by_role("option", name=option, exact=True).first,
                             timeout=5000)
                     else:
-                        control.fill(item["value"], timeout=5000)
+                        interact.type_value(control, item["value"], timeout=5000)
             except Exception:  # noqa: BLE001 - this control only; the rest still fill
                 if attempt == 2:
                     failed.append(item.get("label") or kind)
@@ -1727,7 +1730,7 @@ def add_repeat_blocks(page, fields, package):
             if not control:
                 return added
             try:
-                control.click(timeout=5000)
+                interact.natural_click(control, timeout=5000)
             except Exception:  # noqa: BLE001 - the blocks already there still fill
                 return added
             added += 1
@@ -2077,7 +2080,7 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
         trace["start"].append(label)
         decline_cookies(page)  # a banner that came late would cover the button
         try:
-            control.click(timeout=10_000)
+            interact.natural_click(control, timeout=10_000)
         except Exception as error:  # noqa: BLE001 - only a browser timeout is expected here
             if isinstance(error, ValueError) or not await_fields(page):
                 raise  # not the form opening over the button
@@ -2257,7 +2260,7 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
         if next_control:
             before = fingerprint(page, fields)
             trace["next"].append(next_label)
-            next_control.click(timeout=10_000)
+            interact.natural_click(next_control, timeout=10_000)
             settle(page)
             fields = inspect(page)
             if fingerprint(page, fields) == before:
@@ -2281,7 +2284,7 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                         filled_answers[error["label"]] = better
                         fixed = not fill(page, [item])
                 if fixed:
-                    next_control.click(timeout=10_000)
+                    interact.natural_click(next_control, timeout=10_000)
                     settle(page)
                     fields = inspect(page)
                 if fingerprint(page, fields) == before:
@@ -2290,7 +2293,7 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                     if earlier and back_control and backtracks < 2:
                         backtracks += 1
                         trace.setdefault("back", []).append(earlier[0]["label"])
-                        back_control.click(timeout=10_000)
+                        interact.natural_click(back_control, timeout=10_000)
                         settle(page)
                         fields = inspect(page)
                         continue
@@ -2478,16 +2481,9 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
                 enforce, permitted = guard(url, recipe)
                 context.route("**/*", enforce)
                 page = context.new_page()
-                try:
-                    page.goto(url, wait_until="domcontentloaded", timeout=30_000)
-                except Error as error:  # a heavy job page on a busy Mac: one longer try
-                    if "Timeout" not in str(error):
-                        raise
-                    try:
-                        page.goto(url, wait_until="domcontentloaded", timeout=75_000)
-                    except Error as slow:  # still loading: carry on once the page has begun
-                        if "Timeout" not in str(slow) or not page.url.startswith("https://"):
-                            raise
+                # Bit 21: bounded transient retry, Retry-After honoured,
+                # DNS/TLS park plain; session kept for resume.
+                interact.goto_resilient(page, url)
                 if not permitted(page.url):
                     raise ValueError("The vacancy redirected outside its application site.")
                 settle(page)

@@ -1646,6 +1646,7 @@ async (data) => {
   var put = function (el, value) {
     var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype
       : el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    try { el.scrollIntoView({block: 'nearest'}); } catch (error) { /* Bit 21: reach the box first */ }
     el.focus();
     if (insert(el, String(value))) {
       el.dispatchEvent(new Event('change', {bubbles: true}));
@@ -2121,6 +2122,7 @@ async (data) => {
   };
   // text in a rich text editor, as typing would put it there
   var write = function (el, text) {
+    try { el.scrollIntoView({block: 'nearest'}); } catch (error) { /* Bit 21 */ }
     el.focus();
     var doc = el.ownerDocument || document;  // an editor in a frame has its own document
     var range = doc.createRange();

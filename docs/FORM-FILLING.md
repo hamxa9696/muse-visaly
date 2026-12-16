@@ -1174,3 +1174,28 @@ chain, Retry-After, working-form guard, strategy escalation, decay,
 success easing, memory privacy, official-route match/mismatch).
 Limits: classification is wording/signal-based and fixture-proven;
 live block rate and real board-to-ATS switches are Bits 11/12 proof.
+
+## Anti-block resilience, part 3: natural interaction, network resilience (Muse Visaly Bit 21)
+
+Legitimate natural interaction only (`src/ja/interact.py`): the walker
+scrolls a control into view and hovers/focuses it before pressing or
+typing, the way a person reaches a box; short answers type at a
+plausible cadence (a few hundred milliseconds per field at most, so
+quick fields stay quick), long written answers are set in one go as a
+paste would be. Page-settle waits stay event-driven (Bit 5). The
+helper, already in the candidate's own browser, only gained
+scroll-into-view before writing. No fingerprint spoofing, no CAPTCHA
+evasion, no proxy or identity rotation.
+
+Network: navigation retries transient connection failures a bounded
+number of times with exponential backoff; a 429/503 answer stops at
+once and its `Retry-After` is honoured through Bit 20 spacing, never
+retried through; DNS and TLS failures park in plain words without
+retry; a dropped connection parks with answers kept and the fill
+session resumes. The walker remains sequential (Bit 19 pacing, one
+form per host) and browser caching is left to the browser.
+
+Proof: `tests/test_interact.py` (interaction sequence, typing
+cadence bounds, transient retry, Retry-After, DNS/TLS parking) plus
+the bench/zoo render gate for timing and correctness. Limits: cadence
+and retry shapes are fixture-proven; live block rate is Bits 11/12.

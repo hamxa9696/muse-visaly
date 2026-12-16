@@ -737,8 +737,8 @@ the work reduces false-positive blocks, never evades a check.
 |---|---|---|
 | 19 | Helper-first routing, pacing/queue discipline, session/profile hygiene | Done (this commit) |
 | 20 | Block taxonomy + per-host memory, official-route preference | Done (this commit) |
-| 21 | Human-shaped interaction, network resilience | Next |
-| 22 | Helper survival: SPA route changes, tab crash, page replaced | Planned |
+| 21 | Human-shaped interaction, network resilience | Done (this commit) |
+| 22 | Helper survival: SPA route changes, tab crash, page replaced | Next |
 | 23 | Self-healing selectors with rollback | Planned |
 | 24 | Downloads/print, clipboard and autofill conflicts | Planned |
 
@@ -772,3 +772,17 @@ official-route preference: a known-ATS link switches only when
 employer and title both match the posting, candidate told why.
 Proof: `tests/test_blocks.py` (16 tests). Bits 11/12 remain pending
 live proof, where block rate gets measured.
+
+### Bit 21 — DONE
+
+`src/ja/interact.py`: scroll-into-view + hover/focus before walker
+clicks and typing, short answers typed at a plausible cadence (quick
+fields stay quick), long answers set paste-like, event-driven settle
+unchanged; helper only scrolls into view before writing. Navigation
+retries transient failures bounded with backoff, 429/503 stops and
+honours Retry-After via Bit 20 spacing, DNS/TLS park plain without
+retry, dropped connection parks with the session kept for resume.
+Sequential walker and browser caching unchanged. No fingerprint
+spoofing, CAPTCHA evasion or proxy rotation. Proof:
+`tests/test_interact.py` plus bench/zoo timing and correctness.
+Bits 11/12 remain pending live proof, where block rate is measured.
