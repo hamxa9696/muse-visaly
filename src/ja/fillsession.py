@@ -281,6 +281,13 @@ def record_result(folder, app_id, result):
         outcomes = {str(label): "filled" for label in filled}
         outcomes.update({str(k): str(v) for k, v in (result.get("reasons") or {}).items()})
         summary = ledger_mod.reconcile(result["inventories"], outcomes)["summary"]
+    # Timing budget (Bit 5): how long finding and filling took, kept with the
+    # ledger summary so a slow portal is on the record, not a mystery.
+    timing = result.get("timing") if isinstance(result.get("timing"), dict) else None
+    if timing:
+        clean = {name: timing[name] for name in
+                 ("find_ms", "fill_ms", "total_ms", "slow") if name in timing}
+        summary = {**(summary or {}), "timing": clean}
     fields = {"filled_json": json.dumps([str(x)[:300] for x in filled][:200]),
               "claim_token": None, "claim_until": None}
     if summary:

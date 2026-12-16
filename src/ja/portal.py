@@ -244,10 +244,25 @@ OWN_OPTIONS = """(el, mark) => {
 }"""
 
 
+def _until(page, check, most_ms):
+    """Poll with early exit: the page is ready when it says so, not when a
+    fixed sleep ends. The cap is the old fixed wait."""
+    waited = 0
+    while waited < most_ms:
+        try:
+            if check():
+                return True
+        except Exception:  # noqa: BLE001 - mid-redraw: look again
+            pass
+        page.wait_for_timeout(50)
+        waited += 50
+    return False
+
+
 def _close(field):
     field.page.keyboard.press("Escape")
     field.evaluate("el => el.blur()")
-    field.page.wait_for_timeout(150)
+    _until(field.page, lambda: field.get_attribute("aria-expanded") != "true", 150)
 
 
 def _open(field):
@@ -259,11 +274,10 @@ def _open(field):
     target = box.first if box.count() == 1 else field
     for _ in range(10):  # the page ignores clicks until its scripts have started
         target.click(timeout=5000)
-        page.wait_for_timeout(350)
-        if field.get_attribute("aria-expanded") == "true":
+        if _until(page, lambda: field.get_attribute("aria-expanded") == "true", 350):
             return True
         page.keyboard.press("Escape")
-        page.wait_for_timeout(700)
+        _until(page, lambda: field.get_attribute("aria-expanded") != "true", 700)
     return False
 
 
@@ -286,8 +300,8 @@ def choose_option(field, value):
     _open(field)
     field.type(value[:60], delay=30, timeout=10_000)
     texts = []
-    for _ in range(40):  # lookups answer over the network (up to 12 s)
-        page.wait_for_timeout(300)
+    for _ in range(120):  # lookups answer over the network (up to 12 s)
+        page.wait_for_timeout(100)
         texts = field.evaluate(OWN_OPTIONS, True)
         if texts and not texts[0].casefold().startswith(("no options", "loading")):
             break
@@ -300,7 +314,7 @@ def choose_option(field, value):
     if pick is None:
         pick = next((i for i, t in enumerate(texts) if t.casefold().startswith(wanted)), 0)
     page.locator(f'[data-rc-option="{pick}"]').click(timeout=5000)
-    page.wait_for_timeout(300)
+    _until(page, lambda: field.get_attribute("aria-expanded") != "true", 300)
     page.keyboard.press("Escape")  # leave no menu open over the next field
 
 
@@ -437,7 +451,7 @@ def uploads_shown(form, reviewed, wait=15_000):
         text = form.inner_text(timeout=5000)
         names = [name for name in names if name not in text]
         if names:
-            page.wait_for_timeout(500)
+            page.wait_for_timeout(200)
     return names
 
 
@@ -462,7 +476,7 @@ def choose_radio(form, item):
         for button in buttons.all():
             if button.inner_text().casefold().strip() == wanted:
                 button.click(timeout=5000)
-                form.page.wait_for_timeout(200)
+                _until(form.page, lambda: button.get_attribute("aria-pressed") == "true", 200)
                 if button.get_attribute("aria-pressed") != "true":
                     raise ValueError(f"the “{item['value']}” button did not stay selected")
                 return
@@ -485,13 +499,13 @@ def choose_radio(form, item):
     label = radio.evaluate_handle(
         "el => (el.id && document.querySelector('label[for=\"' + el.id + '\"]')) || el.closest('label') || el.parentElement")
     label.as_element().click(timeout=5000)
-    form.page.wait_for_timeout(200)
+    _until(form.page, radio.is_checked, 200)
     if not radio.is_checked():
         try:
             radio.check(force=True, timeout=5000)
         except Error:
             radio.evaluate("el => el.click()")  # the input itself, as a keyboard user reaches it
-            form.page.wait_for_timeout(150)
+            _until(form.page, radio.is_checked, 150)
             if not radio.is_checked():
                 raise ValueError(f"the “{name}” choice did not stay selected") from None
 

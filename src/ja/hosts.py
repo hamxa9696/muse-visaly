@@ -446,7 +446,7 @@ def _yield_to_form():
         path = _calls() / "form-waiting"
         until = time.time() + YIELD_MAX
         while time.time() < until and path.is_file() and time.time() - path.stat().st_mtime < FORM_FRESH:
-            time.sleep(2)
+            time.sleep(0.25)  # a form waiting on the AI is released at once
     except OSError:
         pass
 

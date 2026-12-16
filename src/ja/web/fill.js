@@ -477,7 +477,53 @@ async (data) => {
       channel.port2.postMessage(0);
     });
   };
-  // Visaly on this Mac, reached through the helper's loader
+  // Event-driven waiting (Bit 5): poll a condition with early exit instead of
+  // sleeping a fixed time and hoping the page kept up. `until` returns as soon
+  // as the page shows what is wanted; the cap is the old fixed wait, so a slow
+  // page gets exactly as long as before, a fast page is not held back.
+  var until = async function (check, most, step) {
+    var end = Date.now() + most;
+    for (;;) {
+      var got;
+      try { got = check(); } catch (error) { got = false; }
+      if (got) { return got; }
+      if (Date.now() >= end) { return false; }
+      await wait(Math.min(step || 25, Math.max(1, end - Date.now())));
+    }
+  };
+  // Wait for the page to stop changing (a redraw, an animation settling):
+  // resolves after `quietMs` with no mutation, never before `least`, never
+  // after `most`. Mutations of Visaly's own card do not count.
+  var quiet = function (least, quietMs, most) {
+    return new Promise(function (resolve) {
+      var from = Date.now(), last = from, done = false;
+      var finish = function () {
+        if (done) { return; }
+        done = true;
+        try { watcher.disconnect(); } catch (error) { /* already gone */ }
+        resolve();
+      };
+      var watcher = new MutationObserver(function (records) {
+        var ours = records.every(function (r) {
+          return r.target && r.target.closest && r.target.closest('#visaly-note');
+        });
+        if (!ours) { last = Date.now(); }
+      });
+      try {
+        watcher.observe(document.documentElement,
+          {childList: true, subtree: true, attributes: true, characterData: true});
+      } catch (error) { /* no observer: the timed fallback below still runs */ }
+      var tick = function () {
+        var now = Date.now();
+        if ((now - from >= least && now - last >= quietMs) || now - from >= most) {
+          finish(); return;
+        }
+        setTimeout(tick, 20);
+      };
+      setTimeout(tick, 20);
+    });
+  };
+  // Visaly on this computer, reached through the helper's loader
   var ask = function (path, body, seconds) {
     return new Promise(function (resolve) {
       var timer = setTimeout(function () { resolve(null); }, (seconds || 20) * 1000);
@@ -508,7 +554,7 @@ async (data) => {
     body = Object.assign({}, body, {_job: Date.now().toString(36) + Math.random().toString(36).slice(2, 10)});
     while (Date.now() < until) {
       var reply = await ask(path, body, 30);
-      if (reply && reply.pending) { heard = true; silences = 0; await wait(2500); continue; }
+      if (reply && reply.pending) { heard = true; silences = 0; await wait(700); continue; }
       if (reply && reply.failed) {
         failures += 1;
         if (failures > 1) { return null; }  // tried twice: park, do not loop on a broken AI
@@ -518,7 +564,7 @@ async (data) => {
       if (reply) { return reply; }
       silences += 1;
       if (!heard && silences >= 4) { return null; }  // the helper is not there
-      await wait(2500);
+      await wait(1000);
     }
     return null;
   };
@@ -634,12 +680,12 @@ async (data) => {
       managed = true;
       bannerWait = true;
       manage.click();
-      setTimeout(function () { bannerWait = false; declineCookies(); }, 250);
+      quiet(0, 60, 250).then(function () { bannerWait = false; declineCookies(); });
       return;
     }
     if (!last) {  // a second look before accepting
       bannerWait = true;
-      setTimeout(function () { declineCookies(true); }, 250);
+      quiet(120, 60, 250).then(function () { declineCookies(true); });
       return;
     }
     bannerWait = false;
@@ -833,29 +879,56 @@ async (data) => {
   var patience = (data.patience || 130) * 1000;  // how long to wait for the form
   var findForm = function () { return new Promise(function (resolve) {
     var tries = 0, last = -1, pressedAt = -15, asked = false;
+    var timer = null, watcher = null, finished = false;
+    var done = function (value) {
+      if (finished) { return; }
+      finished = true;
+      if (timer) { clearTimeout(timer); }
+      if (watcher) { watcher.disconnect(); }
+      resolve(value);
+    };
+    var again = function (ms) {
+      if (finished) { return; }
+      if (timer) { clearTimeout(timer); }
+      timer = setTimeout(look, ms);
+    };
+    try {  // a form that draws late is seen when it draws, not at the next poll
+      watcher = new MutationObserver(function (records) {
+        var ours = records.every(function (r) {
+          return r.target && r.target.closest && r.target.closest('#visaly-note');
+        });
+        if (!ours && !finished) { again(60); }
+      });
+      watcher.observe(document.documentElement, {childList: true, subtree: true});
+    } catch (error) { watcher = null; }
+    var lastLook = 0;
     var look = function () {
+      if (finished) { return; }
+      if (tries && Date.now() - lastLook < 220) { again(220 - (Date.now() - lastLook)); return; }
+      lastLook = Date.now();
       if (document.visibilityState === 'hidden' && Date.now() - started < patience) {
-        setTimeout(look, 1000);  // a page nobody can see draws slowly or not at all: wait
+        again(1000);  // a page nobody can see draws slowly or not at all: wait
         return;
       }
       seen = seen || document.visibilityState !== 'hidden';
       tries += 1;
       declineCookies();
       var now = inspect();
-      if (now.some(function (f) { return f.type === 'password'; })) { resolve('signin'); return; }
+      if (now.some(function (f) { return f.type === 'password'; })) { done('signin'); return; }
       var kind = typed(now) ? pageKind(now) : '';
-      if (kind === 'gate' && tries >= 4) { resolve('gate'); return; }
-      if (kind !== 'form' && tries >= 3 && robotCheck()) { resolve('robot'); return; }
-      if (kind !== 'form' && tries >= 3 && blockedPage()) { resolve('blocked'); return; }
-      if (kind !== 'form' && tries >= 6 && now.length && consentStep(now)) { resolve('consent'); return; }
+      if (kind === 'gate' && tries >= 4) { done('gate'); return; }
+      if (kind !== 'form' && tries >= 3 && robotCheck()) { done('robot'); return; }
+      if (kind !== 'form' && tries >= 3 && blockedPage()) { done('blocked'); return; }
+      if (kind !== 'form' && tries >= 6 && now.length && consentStep(now)) { done('consent'); return; }
       if (kind === 'form') {
         // a banner that can only be accepted is answered first: it would cover the form
-        if (now.length === last && !bannerWait) { openedWith = lastPress; resolve(now); return; }
+        if (now.length === last && !bannerWait) { openedWith = lastPress; done(now); return; }
         last = now.length;
       } else if (!kind && embedded()) {
         // the form sits in a frame from the employer's job board (Greenhouse on Databricks'
         // own site): open it as the page itself, where Visaly can fill it
         note(['Opening the application form\u2026'], 'ok');
+        if (watcher) { watcher.disconnect(); }
         location.assign(embedded());
         return;
       } else {
@@ -895,17 +968,17 @@ async (data) => {
           var area = input && (input.labels && input.labels[0] || input.parentElement);
           return area && area.getBoundingClientRect().width > 0 && area.getBoundingClientRect().height > 0;
         })) {
-          resolve(now);
+          done(now);
           return;
         }
       }
-      if (Date.now() - started > patience && !guiding) { resolve(null); return; }
+      if (Date.now() - started > patience && !guiding) { done(null); return; }
       if (tries > 60 && !asked) {  // it did not open by itself: the candidate may open it
         asked = true;
         note(['Visaly could not open the application form by itself.',
           'Open it yourself (press the Apply button on this page) and Visaly fills it in.'], 'warn');
       }
-      setTimeout(look, tries > 60 ? 1000 : 600);
+      again(tries > 60 ? 1000 : 600);
     };
     look();
   }); };
@@ -963,7 +1036,10 @@ async (data) => {
     var gateSince = Date.now(), beatAt = 0, gone = false;
     while (Date.now() < until && gated()) {
       var waitedFor = Date.now() - gateSince;
-      await wait(waitedFor < 5 * 60 * 1000 ? 1500 : waitedFor < 30 * 60 * 1000 ? 5000 : 15000);
+      // wake the moment the page changes (the sign-in finishing), with the
+      // slowing poll as the cap: an hour-later login still resumes by itself
+      await quiet(0, 120, waitedFor < 5 * 60 * 1000 ? 1500
+        : waitedFor < 30 * 60 * 1000 ? 5000 : 15000);
       if (data.app && Date.now() - beatAt > 60000) {
         beatAt = Date.now();
         var beat = await ask('/session/' + data.app, undefined, 10);
@@ -1090,14 +1166,16 @@ async (data) => {
   // or a second has passed: the old ones stay up while the search is on its way), or until
   // the choice wanted is there (`ready`)
   var settled = async function (el, most, before, ready) {
-    var last = null, same = 0, from = Date.now(), until = from + most;
-    while (Date.now() < until) {
-      await wait(150);
+    var last = null, changedAt = Date.now(), from = Date.now(), end = from + most;
+    while (Date.now() < end) {
       var items = optionsOf(el), now = items.map(words).join('|');
       var fresh = before === undefined || now !== before || Date.now() - from > 1000;
       if (ready && now && fresh && !/^loading/i.test(now) && ready(items)) { return items; }
-      if (now && fresh && !/^loading/i.test(now) && now === last) { same += 1; if (same >= 2) { break; } } else { same = 0; }
-      last = now;
+      if (now !== last) { last = now; changedAt = Date.now(); }
+      // choices that have stopped changing for a beat are settled; a list
+      // still streaming from the server keeps resetting the beat
+      if (now && fresh && !/^loading/i.test(now) && Date.now() - changedAt >= 110) { break; }
+      await wait(40);
     }
     return optionsOf(el);
   };
@@ -1248,7 +1326,7 @@ async (data) => {
       if (typing) {
         // a press on a list that is already open closes it, and a closed list does not search
         if (el.getAttribute('aria-expanded') !== 'true') { openTyping(el); } else { el.focus(); }
-        await wait(120);
+        await until(function () { return optionsOf(el).length; }, 120);
         before = optionsOf(el).map(words).join('|');
         typeInto(el, tries[i]);
       } else if (el.getAttribute('aria-expanded') !== 'true') { el.click(); }
@@ -1275,7 +1353,7 @@ async (data) => {
           var beforeTop = scroller.scrollTop;
           scroller.scrollTop = beforeTop + Math.max(60, scroller.clientHeight - 24);
           scroller.dispatchEvent(new Event('scroll', {bubbles: true}));
-          await wait(90);
+          await quiet(0, 35, 90);  // the next window draws, or the cap passes
           choices = optionsOf(el);
           seenIn(el, choices);
           best = fits.want === undefined ? -1 : bestOption(choices.map(words), fits.want);
@@ -1294,7 +1372,7 @@ async (data) => {
           return !!now && (now === key(said) || fits(now) || now.indexOf(key(said)) >= 0);
         };
         pick.click();
-        await wait(150);
+        await until(holding, 150);
         // a choice drawn inside a component (SmartRecruiters' spl lists) may take only a
         // pointer's press on the words themselves, or the keys a person uses
         if (typing && !holding()) {
@@ -1305,16 +1383,16 @@ async (data) => {
               x.dispatchEvent(new (type.indexOf('pointer') === 0 ? PointerEvent : MouseEvent)(type, {bubbles: true, composed: true, cancelable: true, button: 0}));
             });
           });
-          await wait(200);
+          await until(holding, 200);
         }
         if (typing && !holding() && at >= 0) {
           el.focus();
           for (var k2 = 0; k2 <= at; k2 += 1) {
             el.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', keyCode: 40, bubbles: true, composed: true}));
-            await wait(30);
+            await wait(12);  // key repeats need a beat each; no state to watch
           }
           el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 13, bubbles: true, composed: true}));
-          await wait(200);
+          await until(holding, 200);
         }
         trace('pick', [String(tries[i]).slice(0, 60), 'chose "' + said.slice(0, 60) + '"', choices.length + ' choices',
           holding() ? 'held' : 'not held: box shows "' + String(shownValue(el) || el.value || words(el)).slice(0, 60) + '"'].join(' | '));
@@ -1361,7 +1439,10 @@ async (data) => {
     }
     if (!opener) { return false; }
     opener.click();
-    await wait(250);
+    await until(function () {
+      return deepAll('[role=dialog], [role=grid], [class*=calendar i], [class*=datepicker i]')
+        .filter(shown).length;
+    }, 250);
     for (var hop = 0; hop < 36; hop += 1) {
       var panels = deepAll('[role=dialog], [role=grid], [class*=calendar i], [class*=datepicker i]')
         .filter(shown);
@@ -1383,7 +1464,7 @@ async (data) => {
           })[0];
           if (!nav) { break; }
           nav.click();
-          await wait(90);
+          await quiet(0, 35, 90);
           continue;
         }
       }
@@ -1401,7 +1482,7 @@ async (data) => {
       })[0];
       if (!day) { break; }
       day.click();
-      await wait(180);
+      await until(function () { return !!el.value; }, 180);
       return !!el.value;
     }
     el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
@@ -1425,7 +1506,9 @@ async (data) => {
     if ((button.getAttribute('aria-label') || '').indexOf('+' + m[1]) >= 0 ||
         words(button) === '+' + m[1]) { return national; }
     button.click();
-    await wait(200);
+    await until(function () {
+      return deepAll('[role=option], [role=menuitem]').filter(shown).length;
+    }, 200);
     var options = deepAll('[role=option], [role=menuitem]').filter(shown);
     var hit = options.filter(function (o) {
       return words(o).indexOf('+' + m[1]) >= 0;
@@ -1438,7 +1521,10 @@ async (data) => {
       })[0];
       if (search) {
         typeInto(search, '+' + m[1]);
-        await wait(250);
+        await until(function () {
+          return deepAll('[role=option], [role=menuitem]').filter(shown)
+            .some(function (o) { return words(o).indexOf('+' + m[1]) >= 0; });
+        }, 250);
         options = deepAll('[role=option], [role=menuitem]').filter(shown);
         hit = options.filter(function (o) {
           return words(o).indexOf('+' + m[1]) >= 0;
@@ -1450,16 +1536,19 @@ async (data) => {
       return want;
     }
     hit.click();
-    await wait(150);
+    await until(function () {
+      return (button.getAttribute('aria-label') || '').indexOf('+' + m[1]) >= 0 ||
+        words(button) === '+' + m[1];
+    }, 150);
     return national;
   };
   var tick = async function (el) {
     if (!isOn(el)) { el.click(); }
-    for (var i = 0; i < 4 && !isOn(el); i += 1) { await wait(150); }  // the page redraws it
+    await until(function () { return isOn(el); }, 600);  // the page redraws it
     if (!isOn(el) && el.tagName === 'INPUT') {
       var face = el.closest('[role=checkbox], [role=radio]') || (el.labels && el.labels[0]);
       if (face) { face.click(); }
-      for (var j = 0; j < 4 && !isOn(el); j += 1) { await wait(150); }
+      await until(function () { return isOn(el); }, 600);
     }
     return isOn(el);
   };
@@ -1797,7 +1886,7 @@ async (data) => {
       var seen = asked(), last = seen[seen.length - 1];
       if (document.readyState === 'complete' && last && last.responseEnd > 0 &&
           performance.now() - last.responseEnd > 900) { return; }
-      await wait(200);
+      await wait(60);
     }
   };
   var lost = [];  // files the page would not take, however often attached
@@ -1859,6 +1948,20 @@ async (data) => {
     }
   };
   var fillAll = async function (list, first) {
+    // Quick fields first (Bit 5): plain boxes and choices fill at once, lists
+    // that open next, written answers after, files last (a CV the page reads
+    // itself can then not overwrite answers already written; mendProfile
+    // still puts back anything it changes). Order inside each kind is the
+    // form's own, so conditional questions keep their sequence.
+    var rank = function (f) {
+      if (f.type === 'file') { return 3; }
+      if (f.type === 'textarea' || f.rich) { return 2; }
+      if (f.type === 'listbox') { return 1; }
+      return 0;
+    };
+    list = list.map(function (f, i) { return [rank(f), i, f]; })
+      .sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; })
+      .map(function (x) { return x[2]; });
     var done = {filled: 0, attached: [], left: [], seen: [], missed: [], reasons: {}};
     var papers = list.filter(function (f) { return f.type === 'file' && !pictures(byId(f.id)) && !READER.test(marked(byId(f.id))); });
     var pageText = (document.body.innerText || '').slice(0, 20000);
@@ -2001,7 +2104,7 @@ async (data) => {
             unmark(el);
             done.filled += 1;
           } else if (['no', 'false', 'unchecked', 'off'].indexOf(says) >= 0) {
-            if (isOn(el)) { el.click(); await wait(120); }
+            if (isOn(el)) { el.click(); await until(function () { return !isOn(el); }, 120); }
             if (isOn(el)) { leave(f, el, 'page'); continue; }
             unmark(el);
             done.filled += 1;
@@ -2046,14 +2149,16 @@ async (data) => {
           if (!multi && parts.length > 1 && el.tagName === 'INPUT') {
             // the list itself says whether it takes many: open it and look
             openTyping(el);
-            await wait(200);
+            await until(function () { return optionsOf(el).length; }, 200);
             var listId = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
             var listBox = listId && byIdDeep(listId);
             multi = !!(listBox && listBox.getAttribute('aria-multiselectable') === 'true');
             if (!multi) {
               el.dispatchEvent(new KeyboardEvent('keydown',
                 {key: 'Escape', keyCode: 27, bubbles: true}));
-              await wait(80);
+              await until(function () {
+                return el.getAttribute('aria-expanded') !== 'true';
+              }, 80);
             }
           }
           if (multi && parts.length > 1) {
@@ -2160,7 +2265,7 @@ async (data) => {
       } else { keepAsked(item.f, item.el); }
     }
     // a page that redraws may wipe what was just written: put back what it wiped
-    await wait(first ? 350 : 200);
+    await quiet(first ? 170 : 110, 80, first ? 350 : 200);  // a redraw wiping values shows as a mutation
     var written = filledEls.splice(0);
     written.forEach(function (pair) {
       if (!pair[0].isConnected || pair[1] === '') { return; }
@@ -2323,7 +2428,10 @@ async (data) => {
       el.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, key: last}));
       el.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true, key: last}));
       var items = [];
-      for (var w = 0; w < 64 && !items.length; w += 1) { await wait(75); items = suggestionsIn(list); }
+      await until(function () {
+        items = suggestionsIn(list);
+        return items.length;
+      }, 4800, 40);
       if (!items.length) { continue; }
       seenIn(el, items);
       var first = key(tries[t]).split(' ')[0];
@@ -2335,12 +2443,12 @@ async (data) => {
       best.click();
       // the pick holds when the list has closed on a value, or the hidden box keeps it
       var kept = keptPick(el);
-      for (var v = 0; v < 8; v += 1) {
-        await wait(50);
+      var held = await until(function () {
         kept = keptPick(el);
         if (kept && kept.value) { return true; }
-        if ((kept ? kept.value : el.value) && !suggestionsIn(list).length) { return true; }
-      }
+        return (kept ? kept.value : el.value) && !suggestionsIn(list).length;
+      }, 400, 30);
+      if (held) { return true; }
     }
     return false;
   };
@@ -2398,7 +2506,13 @@ async (data) => {
         el.dispatchEvent(new FocusEvent('focusout', {bubbles: true, composed: true}));
       }
     });
-    await wait(500);
+    // errors appear as the page checks each box; wait for one, or for quiet
+    await until(function () {
+      return list.some(function (f) {
+        var el = byId(f.id);
+        return el && el.isConnected && el.value && errorOf(el, f.label);
+      });
+    }, 500, 40);
     var refused = list.filter(function (f) {
       if (['text', 'textarea', 'email', 'tel', 'number', 'url'].indexOf(f.type) < 0 || corrected[mark(f)] || f.other) { return false; }
       var el = byId(f.id);
@@ -2419,7 +2533,7 @@ async (data) => {
     var errors = refused.map(function (f) { return f.error; });
     var reply = await more(refused);
     await refill(refused, out);
-    await wait(300);
+    await quiet(60, 70, 300);
     refused.forEach(function (f, i) {
       var el = byId(f.id);
       delete f.error;
@@ -2608,6 +2722,9 @@ async (data) => {
   // before the first file goes in.
   var uploadWaited = false;
   var learnedWait = async function () {
+    // Justified fixed wait: this site was learned to drop files attached in
+    // its first seconds and gives no signal when it is ready, so the wait is
+    // the lesson. Once per form, only where it was learned.
     if (data.upload_wait && !uploadWaited) { uploadWaited = true; await wait(4000); }
   };
   // The operator: a required box the reader could not read (unread above) whose question has
@@ -2693,7 +2810,7 @@ async (data) => {
       var st = steps[s] || {}, n = nodes[st.index];
       if (!n || !n.isConnected) { return false; }
       if (st.do === 'wait_for') {
-        for (var w = 0; w < 20 && !opShown(n); w += 1) { await wait(150); }
+        await until(function () { return opShown(n); }, 3000, 40);
         if (!opShown(n)) { return false; }
         continue;
       }
@@ -2712,9 +2829,9 @@ async (data) => {
         });
         if (!picks.length || !opPress(picks[picks.length - 1])) { return false; }  // the innermost
       } else { return false; }
-      await wait(250);
+      await quiet(40, 60, 250);  // the step's own redraw, or the old cap
     }
-    await wait(300);
+    await until(function () { return opHolds(el, want); }, 300, 30);
     return opHolds(el, want);
   };
   var operate = async function (out) {
@@ -2902,7 +3019,7 @@ async (data) => {
           if (intended.has(el) && !agrees(el, intended.get(el))) { try { put(el, intended.get(el)); } catch (e) { /* gone */ } }
         });
       });
-      await wait(700);
+      await until(function () { return !off().length; }, 700, 40);
       bad = off();
     }
     bad.forEach(function (f) { listFor(out, f, boxesOf(f)[0], CHANGED, true); });
@@ -2955,16 +3072,24 @@ async (data) => {
 
   note(['Visaly is filling in the form…'], 'ok');
   marks(fields);
+  var fillFrom = Date.now();
   var result = await step(fields, true);
+  var timing = {find_ms: fillFrom - started, fill_ms: Date.now() - fillFrom,
+    total_ms: Date.now() - started,
+    slow: fillFrom - started > 8000 || Date.now() - fillFrom > 20000};
+  trace('timing', JSON.stringify(timing));
   var filled = result.filled, attached = result.attached, left = result.left;
   var needsCv = result.needsCv;
 
   // Later questions: a follow-up that appears after an answer, or the next step the candidate
   // moves to. Filled as they appear; what was filled or typed before is left alone.
-  var rounds = 0, busy = false;
-  var later = setInterval(async function () {
+  var rounds = 0, busy = false, laterTimer = null, laterWatch = null, laterFrom = Date.now();
+  var later = async function () {
     rounds += 1;
-    if (rounds > 1200) { clearInterval(later); return; }  // half an hour
+    if (Date.now() - laterFrom > 30 * 60 * 1000) {  // half an hour
+      if (laterWatch) { laterWatch.disconnect(); }
+      return;
+    }
     if (busy || document.visibilityState === 'hidden') { return; }
     busy = true;
     try {
@@ -2973,7 +3098,8 @@ async (data) => {
       holdUploads();
       await mendProfile(now);
       // the AI was busy or slow: ask again every 15 seconds for what is still empty
-      if (waiting.length && rounds % 10 === 0) {
+      if (waiting.length && Date.now() - (later.askedAt || 0) > 15000) {
+        later.askedAt = Date.now();
         var open = waiting.filter(function (f) { return byId(f.type === 'radio' ? f.id + ':0' : f.id) && empty(f); });
         waiting = [];
         if (open.length) {
@@ -2994,19 +3120,42 @@ async (data) => {
       if (next.filled || next.attached.length || next.left.length) {
         report(next.filled, next.attached, next.left, next.reasons, {more: true, waiting: next.waiting});
       }
-    } catch (error) { /* the page is changing: look again */ } finally { busy = false; }
-  }, 1500);
+    } catch (error) { /* the page is changing: look again */ } finally {
+      busy = false;
+      laterTimer = setTimeout(later, 5000);  // heartbeat; mutations wake it sooner
+    }
+  };
+  try {  // a follow-up question or next step is filled when it appears
+    var wakeAt = 0;
+    laterWatch = new MutationObserver(function (records) {
+      var ours = records.every(function (r) {
+        return r.target && r.target.closest && r.target.closest('#visaly-note');
+      });
+      if (ours || busy || Date.now() - wakeAt < 900) { return; }
+      wakeAt = Date.now();
+      if (laterTimer) { clearTimeout(laterTimer); }
+      laterTimer = setTimeout(later, 350);
+    });
+    laterWatch.observe(document.documentElement, {childList: true, subtree: true});
+  } catch (error) { laterWatch = null; }
+  laterTimer = setTimeout(later, 1500);
 
   if (!filled && !attached.length) {  // nothing took: never "the form is filled in"
     note(['Visaly could not fill anything on this page.',
       left.length ? 'Every question here is left for you (outlined in orange).'
         : 'The form may be drawn in a way Visaly cannot read yet: fill it in yourself.'], 'warn');
     return {ok: false, filled: 0, attached: [], left: left, reasons: result.reasons || {},
+            timing: timing,
             ledger: result.ledger || null, inventories: result.inventories || null,
             why: 'Visaly found the form but could not fill any of it.', host: location.hostname, opened: openedWith};
   }
   report(filled, attached, left, result.reasons, {waiting: result.waiting, needsCv: needsCv});
-  return {ok: true, filled: filled, filled_labels: (result.seen || []).filter(function (x) { return !x.left; }).map(function (x) { return x.label; }), attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
+  if (timing.slow) {  // honest about a slow portal, once, without alarm
+    note(['The form is filled in.', 'This site was slow to draw its form, so filling ' +
+      'took longer than usual. Nothing is wrong with your answers.'], 'ok',
+      {next: 'Check everything, then press Submit yourself.'});
+  }
+  return {ok: true, timing: timing, filled: filled, filled_labels: (result.seen || []).filter(function (x) { return !x.left; }).map(function (x) { return x.label; }), attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
           ledger: result.ledger || null, inventories: result.inventories || null,
           needs_cv: needsCv, driven: navigator.webdriver === true, host: location.hostname, opened: openedWith};
 }

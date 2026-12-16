@@ -169,7 +169,7 @@ further 35 variants 14/35 → 35/35 (sets used while tuning). Full suite
 710 ran / 1 pre-existing error / 133 skipped (baseline 699/1/133);
 bench + zoo render gate passed. Next: Bit 5.
 
-## Bit 5 — Faster: prepare ahead, never wait on fixed timers
+## Bit 5 — Faster: prepare ahead, never wait on fixed timers — DONE
 
 **Build.** Answers prepared ahead of opening the form (ahead.py extended);
 quick-fields-first ordering; parallel AI batches with isolation (done);
@@ -179,6 +179,22 @@ step with honest reporting when a portal is slow.
 
 **Cases.** Slow portals, presigned uploads, CV-parse prefill overwriting,
 rate limits, animations, lazy-loaded steps, network stalls.
+
+**Done.** `until`/`quiet` event-driven waits across fill.js (lists, picks,
+datepickers, ticks, suggestions, errors, operator, read-back, find-form
+and login-gate mutation wake, later-round mutation wake + heartbeat);
+walker DOM-quiet settle instead of networkidle; early-exit polls in
+portal/handoff/formcheck; remaining fixed waits justified in place
+(AI poll, failure/rate-limit backoff, learned upload site, presigned
+settle). Prepare-ahead for every written application: published questions
+or the likely-question set, fingerprint invalidation on profile/CV/job
+change, strict paraphrase reuse, likely-unanswered never remembered as
+unknown. Quick-fields-first (files last, against CV-parse overwrite).
+Timing recorded per fill; slow portal said plainly on the card.
+Measured same machine/fixtures: zoo subset 24.1s → 15.9/16.0s (−34%),
+bench suite 33.0→27.8s at 45/45, full zoo 55.0s/21 fixtures all held or
+parked. Full suite 717 ran / 1 pre-existing error / 133 skipped
+(baseline 710/1/133). Next: Bit 6.
 
 ## Bit 6 — Getting to the form: cookies, overlays, Apply routes
 

@@ -67,7 +67,8 @@ class AnswerAheadTests(unittest.TestCase):
                 mock.patch.object(ahead.screening, "resolver_for", return_value=resolver):
             first = ahead.answer_ahead("APP-abcdef", host="codex", get=lambda url: GREENHOUSE)
             record = json.loads((folder / "applications/APP-abcdef/answers.json").read_text("utf-8"))
-            self.assertEqual({"app": "APP-abcdef", "asked": 2, "answered": 1}, first)
+            self.assertEqual({"app": "APP-abcdef", "asked": 2, "answered": 1,
+                              "published": True}, first)
             self.assertEqual("Yes", record["answers"]["Will you require immigration sponsorship?"])
             self.assertIn("ahead", record)
             ahead.answer_ahead("APP-abcdef", host="codex", get=lambda url: GREENHOUSE)

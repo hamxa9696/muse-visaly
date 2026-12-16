@@ -414,10 +414,18 @@ def run(items, out, *, ai=True, headless=False, say=print, patience=45):
                     except Exception as error:  # noqa: BLE001 - the helper moved the page on
                         if "context was destroyed" in str(error) or "navigat" in str(error).lower():
                             record.setdefault("hops", []).append(page.url[:150])
-                            time.sleep(3)
+                            try:  # the new page is ready when it has drawn
+                                page.wait_for_load_state("domcontentloaded", timeout=3000)
+                            except Exception:  # noqa: BLE001,S110 - look again anyway
+                                pass
                             continue
                         raise
-                time.sleep(4)  # questions that appear later are filled by the helper's watcher
+                # questions that appear later are filled by the helper's watcher:
+                # wait until the page stops changing (capped), not a fixed 4s
+                try:
+                    page.evaluate(handoff.forms.QUIET_JS, {"cap": 4000, "calm": 600})
+                except Exception:  # noqa: BLE001,S110 - audit what is there
+                    pass
                 record["audit"] = page.evaluate(AUDIT)
             except StopIteration:
                 pass

@@ -859,14 +859,19 @@ def decline_cookies(page):
     when it has one; a banner that offers no way to decline is accepted, once it has had a
     few seconds to show a decline button. Returns the label pressed, or None."""
     try:
-        for attempt in range(6):
-            pressed = page.evaluate(DECLINE_COOKIES, attempt >= 2)
+        for attempt in range(24):
+            pressed = page.evaluate(DECLINE_COOKIES, attempt >= 8)
             if pressed:
-                page.wait_for_timeout(500)
+                # the banner goes when it goes; do not sleep a fixed half second
+                try:
+                    page.wait_for_function(
+                        "() => !document.querySelector(%r)" % COOKIE_BANNER, timeout=500)
+                except Exception:  # noqa: BLE001,S110 - still there: the caller copes
+                    pass
                 return pressed
             if pressed is None and not page.locator(COOKIE_BANNER).count():
                 return None
-            page.wait_for_timeout(1000)  # the banner is there but not ready to be pressed
+            page.wait_for_timeout(250)  # the banner is there but not ready to be pressed
     except Exception:  # noqa: BLE001, S110 - no banner, or the page is still loading
         pass
     return None
@@ -906,8 +911,8 @@ def await_fields(page, seconds=12, loading=45):
             busy = True
         if waited >= seconds and not busy:
             return False
-        page.wait_for_timeout(250)
-        waited += 0.25
+        page.wait_for_timeout(100)
+        waited += 0.1
     return False
 
 
@@ -938,11 +943,36 @@ def open_form(page, labels):
 open_form.why = ""
 
 
+QUIET_JS = """(opts) => new Promise((resolve) => {
+  const cap = (opts && opts.cap) || 1500, calm = (opts && opts.calm) || 120;
+  const from = Date.now(); let last = from;
+  const watcher = new MutationObserver(() => { last = Date.now(); });
+  try {
+    watcher.observe(document.documentElement,
+                    {childList: true, subtree: true, attributes: true});
+  } catch (error) { resolve(true); return; }
+  const tick = () => {
+    if (Date.now() - last >= calm || Date.now() - from >= cap) {
+      watcher.disconnect(); resolve(true); return; }
+    setTimeout(tick, 25);
+  };
+  setTimeout(tick, 25);
+})"""
+
+
 def settle(page):
+    """Wait for the page to draw, not for its network to fall silent: a portal
+    with analytics beacons never reaches networkidle, and the old fixed wait
+    taxed every step up to five seconds. DOM quiet (120ms without a change,
+    capped) is the signal the walker actually needs; inspect() right after
+    is the proof, and await_fields keeps waiting where fields are due."""
     try:
         page.wait_for_load_state("domcontentloaded", timeout=15_000)
-        page.wait_for_load_state("networkidle", timeout=5_000)
     except Exception:  # noqa: BLE001, S110 - a busy page is still usable
+        pass
+    try:
+        page.evaluate(QUIET_JS)
+    except Exception:  # noqa: BLE001, S110 - mid-navigation: inspect will see
         pass
     decline_cookies(page)
 
@@ -1393,10 +1423,10 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
         if is_form(fields):
             break
         label, control = button(page, recipe["start"], roles=("button", "link"), same_ok=True)
-        for _wait in range(20):  # a slow page draws its Apply button late: look for a while
+        for _wait in range(80):  # a slow page draws its Apply button late: look for a while
             if control:
                 break
-            page.wait_for_timeout(1000)
+            page.wait_for_timeout(250)
             fields = inspect(page)
             if is_form(fields):
                 break
@@ -1486,10 +1516,10 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
             continue
         if not submit_control:
             raise ValueError("FORM_AMBIGUOUS: no Next or Submit control on this step.")
-        for _ in range(20):  # an upload still being read keeps Submit greyed out for a while
+        for _ in range(80):  # an upload still being read keeps Submit greyed out for a while
             if submit_control.is_enabled():
                 break
-            page.wait_for_timeout(1000)
+            page.wait_for_timeout(250)
         else:
             message = validation_message(page)
             raise ValueError("FORM_INCOMPLETE: the Submit control is disabled"
@@ -1525,7 +1555,7 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                     .first.inner_text(timeout=300).split())[:300] or said
             except Exception:  # noqa: BLE001, S110 - nothing is showing
                 pass
-            page.wait_for_timeout(500)
+            page.wait_for_timeout(200)
         stopped = getattr(permitted, "blocked", None) or []
         if not replies and any(ROBOT_CHECK.search(target) for target in stopped):
             # the page asked for a robot check instead of sending anything

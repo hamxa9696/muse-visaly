@@ -1,15 +1,22 @@
-"""Answering an application form's questions before the form is opened.
+"""Answering an application form's questions before the form is opened (Bit 5).
 
 Some hiring platforms publish every question of a job's form, with its choices: Greenhouse
-(`?questions=true` on the job board API) and Recruitee (the offer's open questions). Once the
-CV and letter are written, Visaly reads those questions and answers them as the form would ask
-them (the answer bank, the candidate's standing answers and rules, then the AI once for what is
-left), and keeps the answers with the application. When the candidate opens the form, it fills
-from them at once instead of waiting for the AI.
+(`?questions=true` on the job board API) and Recruitee (the offer's open questions). For
+every other form, the questions almost every application asks are prepared instead: work
+authorisation, sponsorship, notice, salary, relocation, links, and the two written
+answers (why this company, why you fit). Once the CV and letter are written, Visaly
+answers them as the form would ask them (the answer bank, the candidate's standing
+answers and rules, then the AI once for what is left), and keeps the answers with the
+application, stamped with a fingerprint of the profile, job and documents they were
+prepared from. When the candidate opens the form, quick fields fill from them at once
+instead of waiting for the AI; a variant wording of a prepared question reuses its
+answer (screening's earlier-answer paraphrase match), and answers prepared from a
+profile, CV or job that has since changed are dropped, never filled stale.
 
 python -m ja.web.ahead APP-ID   (prints one JSON line: how many were answered ahead)
 """
 
+import hashlib
 import json
 import re
 import sys
@@ -97,6 +104,78 @@ def questions(url, get=_get_json, board=None):
     return found
 
 
+# The questions almost every application form asks, in their commonest words.
+# Prepared for forms whose questions are not published, so opening one does
+# not wait on the AI for answers that were knowable while the candidate was
+# still browsing. Marked required so the AI is asked once, ahead, for the
+# written answers; a likely question the AI cannot answer is NOT remembered
+# as unknown (the real form may ask it in words it can answer).
+LIKELY = [
+    {"label": "Are you legally authorised to work in this country?", "type": "select",
+     "required": True, "options": ["Yes", "No"]},
+    {"label": "Will you now or in the future require visa sponsorship?", "type": "select",
+     "required": True, "options": ["Yes", "No"]},
+    {"label": "What is your notice period?", "type": "text", "required": True, "options": []},
+    {"label": "When can you start?", "type": "text", "required": True, "options": []},
+    {"label": "What are your salary expectations?", "type": "text", "required": True,
+     "options": []},
+    {"label": "Are you willing to relocate for this role?", "type": "select",
+     "required": True, "options": ["Yes", "No"]},
+    {"label": "LinkedIn Profile", "type": "text", "required": True, "options": []},
+    {"label": "Portfolio or website", "type": "text", "required": True, "options": []},
+    {"label": "Why do you want to work for this company?", "type": "textarea",
+     "required": True, "options": []},
+    {"label": "Why are you a good fit for this role?", "type": "textarea",
+     "required": True, "options": []},
+]
+
+
+def fingerprint(folder, app_id):
+    """What the prepared answers were prepared from: the application's profile
+    revision and job, and its written documents. Any change to profile, CV,
+    letter or job changes this, and prepared answers are then dropped rather
+    than filled stale. Empty when it cannot be read (nothing is dropped on a
+    guess)."""
+    try:
+        with state.db() as connection:
+            row = connection.execute(
+                "SELECT a.profile_digest, j.job_json FROM applications a "
+                "JOIN jobs j ON j.id = a.job_id WHERE a.id = ?", (app_id,)).fetchone()
+        if not row:
+            return ""
+        mark = hashlib.sha256()
+        mark.update(str(row[0] or "").encode("utf-8"))
+        mark.update(str(row[1] or "").encode("utf-8"))
+        for name in ("doc-model.json", "cv.pdf", "letter.pdf"):
+            path = folder / "applications" / app_id / name
+            if path.is_file():
+                mark.update(path.read_bytes())
+        return mark.hexdigest()[:24]
+    except Exception:  # noqa: BLE001 - no fingerprint: prepared answers stand
+        return ""
+
+
+def fresh(saved, folder, app_id):
+    """The saved record with stale prepared answers removed: if the profile,
+    CV, letter or job changed since they were prepared, they go (the form
+    asks again, with the new facts). The candidate's own bank answers are
+    untouched: own_first puts them over anything prepared."""
+    prepared = (saved or {}).get("prepared") or {}
+    labels = prepared.get("labels") or []
+    if not labels or not prepared.get("fingerprint"):
+        return saved
+    now = fingerprint(folder, app_id)
+    if not now or now == prepared["fingerprint"]:
+        return saved
+    out = dict(saved)
+    out["answers"] = {label: value for label, value in (saved.get("answers") or {}).items()
+                      if label not in labels}
+    out["sources"] = {label: value for label, value in (saved.get("sources") or {}).items()
+                      if label not in labels}
+    out.pop("prepared", None)
+    return out
+
+
 def answer_ahead(app_id, *, host=None, get=_get_json):
     """Answer an application's published form questions now and keep the answers."""
     from . import extract, handoff  # noqa: PLC0415 - the reading tools load late
@@ -118,21 +197,33 @@ def answer_ahead(app_id, *, host=None, get=_get_json):
         asked = questions(url, get=get, board=board)
     except (OSError, ValueError, KeyError, TypeError):
         asked = []
-    if not asked:
-        return {"app": app_id, "asked": 0, "answered": 0}
+    published = bool(asked)
+    if not asked:  # not published: prepare the questions every form asks
+        asked = [dict(q) for q in LIKELY]
     try:
         saved = json.loads((folder / "applications" / app_id / "answers.json").read_text("utf-8"))
     except (OSError, ValueError):
         saved = {}
+    saved = fresh(saved, folder, app_id)  # stale prepared answers are re-prepared
     known = {screening.input_key(label) for label in (saved.get("answers") or {})}
     asked = [q for q in asked if screening.input_key(q["label"]) not in known]
     if not asked:
-        return {"app": app_id, "asked": 0, "answered": 0}
+        return {"app": app_id, "asked": 0, "answered": 0, "published": published}
     answer = screening.resolver_for(folder, app_id, host=host if host is not None else extract.cloud_host())
     values = answer(asked) or {}
-    report = getattr(answer, "report", None) or {}
-    handoff.keep_answers(folder, app_id, asked, values, report, ahead=state.now())
-    return {"app": app_id, "asked": len(asked), "answered": len(values)}
+    report = dict(getattr(answer, "report", None) or {})
+    if not published:
+        # a likely question left unanswered ahead is asked again on the real
+        # form, in its real words: never remembered as unknown
+        report["unknown"] = []
+    prepared = {"fingerprint": fingerprint(folder, app_id), "at": state.now(),
+                "published": published,
+                "labels": sorted({*((saved.get("prepared") or {}).get("labels") or []),
+                                  *values})}
+    handoff.keep_answers(folder, app_id, asked, values, report,
+                         ahead=state.now(), prepared=prepared)
+    return {"app": app_id, "asked": len(asked), "answered": len(values),
+            "published": published}
 
 
 def main():

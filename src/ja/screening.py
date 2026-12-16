@@ -1138,6 +1138,14 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
         kept, known = [], {input_key(label): value for label, value in earlier.items()}
         for question in questions:
             value = earlier.get(question["label"]) or known.get(question["key"])
+            if not value and not question.get("error"):
+                # the same question in other words, answered ahead for this
+                # application (Bit 5): reused only at the bank's strict
+                # paraphrase threshold, with a clear margin, never a trap
+                pseudo = {label: {"value": text} for label, text in earlier.items() if text}
+                value, _entry, _score = understand.bank_match(
+                    pseudo, question["label"], question.get("options"),
+                    question.get("section"))
             if value and question.get("tried") and input_key(value) == input_key(question["tried"]):
                 value = None  # the form could not take it: asked again with its real choices
             if question.get("error"):

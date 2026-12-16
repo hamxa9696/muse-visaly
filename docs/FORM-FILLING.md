@@ -445,3 +445,59 @@ consent and other-person answers are never learned as reusable rules,
 and a candidate's own answer always wins. If a later form refuses a
 learned value, the entry is retired (`record_outcome`) and never reused.
 Low-confidence AI answers still park and are never banked.
+
+## Faster: prepare ahead, never wait on fixed timers (Muse Visaly Bit 5)
+
+Every fixed sleep on the happy path was audited and replaced with waiting on
+the page itself. `fill.js` gained `until(check, cap)` (poll with early exit;
+the cap is the old fixed wait, so a slow page gets as long as before) and
+`quiet(least, calm, cap)` (MutationObserver: resolve when the page stops
+changing). List settling, choice picking, datepickers, calling-code menus,
+ticks, suggestions, refused-answer errors, the operator and the final
+read-back all wait on their own signal now. Finding the form and watching a
+login gate wake on mutation (throttled, so press/guide patience is
+unchanged); later rounds wake on mutation with a 5s heartbeat instead of a
+1.5s interval. The walker (`forms.py`) no longer waits for `networkidle`
+(portals with beacons never reach it, taxing every step up to 5s): it waits
+for DOM quiet, capped. Cookie banners, Apply buttons, Submit enablement,
+dropdowns (`portal.py`), the helper's result (`handoff.py`, now an Event)
+and `formcheck.py` all poll with early exit. Remaining fixed waits are
+justified in place: the AI job poll (a local helper), a failed AI job's
+backoff and writer retry pauses (rate-limit respect — never hammer), a
+learned upload site that gives no ready signal (once, only where learned),
+presigned-upload settling (Greenhouse), key-repeat beats, and poll steps
+inside the early-exit helpers. A network stall still times out and parks;
+nothing hangs.
+
+Answers are prepared ahead for **every** written application, not only
+Greenhouse/Recruitee: published questions where the platform publishes
+them, otherwise the questions every form asks (work authorisation,
+sponsorship, notice, start, salary, relocation, links, why this company,
+why you fit) answered by bank/rules first and the AI once for the rest,
+while the candidate is still browsing. Prepared answers carry a
+fingerprint of the profile revision, job and documents; if any of those
+change, the prepared answers are dropped at open and re-prepared, never
+filled stale (the candidate's own bank answers always win regardless). A
+prepared answer also fills the same question in other words, at the bank's
+strict paraphrase threshold with margin. A likely question the AI could
+not answer ahead is never remembered as unknown: the real form asks it
+again in its real words. Quick fields fill first (plain boxes and choices,
+then lists that open, then written answers, files last so a CV-parse
+prefill cannot overwrite answers already written; anything it does change
+is put back by the existing mend/read-back). Each fill records its timing
+(find/fill/total) with the session; a slow portal (find > 8s or fill >
+20s) is said plainly on the card, once.
+
+Measured locally, same machine and fixtures, harness waits included (so
+the product gain is understated): zoo subset (native, react-select,
+virtualised, Workday, Greenhouse) 24.1s before → 15.9s and 16.0s after
+(−34%); per fixture react-select 5.4→2.9s, virtualised 6.4→3.9s, Workday
+6.1→4.6s, Greenhouse 3.8→2.5s, native 2.4→2.0s. Bench suite 33.0→27.8s,
+45/45 held. Full zoo 55.0s for 21 fixtures, every expected control held
+or parked with its reason, Submit never pressed. Full suite 717 ran /
+1 pre-existing error / 133 skipped (baseline 710/1/133; +7 speed tests
+asserting wait mechanisms and cache behaviour, not wall-clock bounds).
+Honest limits: timings are local fixtures, not live portals; a real
+employer's slow network still takes as long as it takes — the gain is
+that Visaly no longer adds its own fixed waits on top, and says so when
+the portal is the slow part.

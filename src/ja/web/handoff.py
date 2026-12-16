@@ -156,6 +156,11 @@ def payload(app_id):
         saved = json.loads((folder / "applications" / app_id / "answers.json").read_text("utf-8"))
     except (OSError, ValueError):
         saved = {}
+    try:  # answers prepared from a profile/CV/job that has changed are dropped
+        from . import ahead as _ahead  # noqa: PLC0415 - ahead imports handoff late
+        saved = _ahead.fresh(saved, folder, app_id)
+    except Exception:  # noqa: BLE001,S110 - prepared answers stand if unsure
+        pass
     session = fillsession.get(folder, app_id)
     if session and session.get("answers"):
         # the session's copy rescues prepared answers if answers.json was lost;
@@ -1019,6 +1024,8 @@ def done(app_id, result, given):
         kept = _signin.get(app_id)
         if live:
             slot["result"] = result
+            if slot.get("done"):
+                slot["done"].set()  # open_filled wakes at once, not at its next poll
     if not live:
         # a resumed session (or the legacy in-memory sign-in wait) reporting back
         current = fillsession.get(folder, app_id)
@@ -1325,7 +1332,15 @@ def launch(home, url, folder):
                     if sys.platform == "win32" else {"start_new_session": True})
         subprocess.Popen([str(binary), *browser_args(own, folder, url)],  # noqa: S603
                          close_fds=True, **QUIET, **detached)
-    time.sleep(2)
+    # bring it to the front as soon as its process is there, not after a
+    # fixed two seconds (the cap stays, for a browser still starting)
+    for _ in range(40):
+        try:
+            if _main_pid(binary, own):
+                break
+        except Exception:  # noqa: BLE001 - cannot list processes: just go on
+            break
+        time.sleep(0.05)
     _front(binary, own)
 
 
@@ -1392,7 +1407,8 @@ def open_filled(app_id, say=lambda text: None):
     else:
         _write(_started_with(), build)
     with _lock:
-        _slots[app_id] = {"data": data, "at": time.time(), "result": None, "home": home}
+        _slots[app_id] = {"data": data, "at": time.time(), "result": None, "home": home,
+                          "done": threading.Event()}
     say(f"Opening the employer's form in {name}")
     started, again = time.time(), False
     try:
@@ -1420,7 +1436,11 @@ def open_filled(app_id, say=lambda text: None):
                     "Open the filled form once more.")
             say("Filling in the form and attaching your CV" if waited < 25 else
                 f"Waiting for the form in {name}. If you cannot see it, click that window")
-            time.sleep(1)
+            slot_done = slot.get("done")
+            if slot_done:
+                slot_done.wait(1)  # woken by the helper's report itself
+            else:
+                time.sleep(1)
     finally:
         with _lock:
             _slots.pop(app_id, None)

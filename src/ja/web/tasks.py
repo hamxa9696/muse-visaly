@@ -425,20 +425,13 @@ def run_writes(tasks, writer):
 
 
 def answer_ahead_later(task):
-    """A written application whose form publishes its questions: answered next, so the form
-    fills at once when the candidate opens it."""
-    from .ahead import greenhouse_ids, recruitee_ids  # noqa: PLC0415
-
+    """A written application: its form's questions are answered next, so the
+    form fills at once when the candidate opens it. Published questions where
+    the platform publishes them (Greenhouse, Recruitee); the questions every
+    form asks, prepared ahead, everywhere else (Bit 5)."""
     try:
         app_id = state.loads(task["payload_json"], {}).get("app_id")
-        if not app_id:
-            return
-        with state.db() as connection:
-            row = connection.execute(
-                "SELECT json_extract(j.job_json, '$.apply_url') AS url FROM applications a "
-                "JOIN jobs j ON j.id = a.job_id WHERE a.id = ?", (app_id,)).fetchone()
-        url = (row["url"] if row else "") or ""
-        if greenhouse_ids(url) or recruitee_ids(url) or "gh_jid=" in url:
+        if app_id:
             add("ahead", app_id)
     except (ValueError, sqlite3.Error):
         pass
