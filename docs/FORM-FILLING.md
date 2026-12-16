@@ -1245,3 +1245,26 @@ the candidate's edit, duplicate route injection, and a form arriving
 by iframe navigation. Limits: a real tab crash and back/forward-cache
 restore are simulated by reload/route fixtures here; live proof is
 Bits 11/12.
+
+## Self-healing selectors with rollback (Muse Visaly Bit 23)
+
+A learned operator recipe is keyed by its control kit's structure hash, so a
+site redesign — a wrapper added, class families renamed, options reordered —
+used to stop it matching and send the box back to the AI or the candidate.
+Recipes now carry an identity (label, role/type, kind, section, neighbouring
+labels — words that name the question, never an answer) and node
+descriptors. When the exact kit misses, the helper re-finds the control by
+that identity, remaps the recipe's steps onto the redesigned nodes, and runs
+only on a confident (≥0.78), unambiguous (margin ≥0.08) match; the existing
+read-back verifies the fill. Duplicate labels, weak matches and lost
+controls park with plain words on the card. Sensitive, payment, signature,
+declaration, credential and upload boxes never heal.
+
+A verified heal is written as a new recipe version under the new kit, the
+previous version kept in history and the old entry superseded. A healed
+version that fails before proving itself in a normal run rolls back to the
+previous version, quarantined and parked; manual rollback restores the same
+way. Proof: `tests/test_heal.py` — redesign benchmark (wrapper added, label
+reworded, neighbours moved) repairs 3/3 healable cases with **zero false
+heals**; duplicate, role-changed, sensitive and gone cases all park.
+Limits: fixture-proven; live redesigns are Bits 11/12 evidence.

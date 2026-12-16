@@ -739,8 +739,8 @@ the work reduces false-positive blocks, never evades a check.
 | 20 | Block taxonomy + per-host memory, official-route preference | Done (this commit) |
 | 21 | Human-shaped interaction, network resilience | Done (this commit) |
 | 22 | Helper survival: SPA route changes, tab crash, page replaced | Done (this commit) |
-| 23 | Self-healing selectors with rollback | Next |
-| 24 | Downloads/print, clipboard and autofill conflicts | Planned |
+| 23 | Self-healing selectors with rollback | Done (this commit) |
+| 24 | Downloads/print, clipboard and autofill conflicts | Next |
 
 ### Bit 19 — DONE
 
@@ -808,3 +808,19 @@ listeners and timers. Proof: `tests/test_helper_survival.py` plus
 real-Chromium SPA/replaced-body/reload/duplicate-injection/iframe
 fixtures in `tests/test_filler.py`, bench/zoo gate. Bits 11/12 remain
 pending live proof.
+
+### Bit 23 — DONE
+
+`src/ja/heal.py` + helper mirror in `fill.js`: recipes carry identity
+(label/role/type/kind/section/neighbours) and node descriptors; when a
+redesign changes the kit, the control is re-found by identity
+(confidence ≥0.78, margin ≥0.08), steps remapped onto the new nodes,
+run only when unambiguous, verified by the existing read-back.
+Duplicate/weak/lost park with plain words; sensitive, payment,
+signature, declaration, credential and upload boxes never heal. A
+verified heal writes a new recipe version under the new kit with the
+previous version in history and the old entry superseded; a healed
+version failing before proving itself rolls back to the previous
+version, quarantined. Proof: `tests/test_heal.py` redesign benchmark
+3/3 healable repaired, zero false heals, 7 park cases parked right.
+Bits 11/12 remain pending live proof. Next: Bit 24.

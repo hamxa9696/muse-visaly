@@ -3582,6 +3582,93 @@ async (data) => {
     await until(function () { return opHolds(el, want); }, 300, 30);
     return opHolds(el, want);
   };
+  // Self-healing selectors (Bit 23): a redesign changes a recipe's kit, so
+  // the exact recipe stops matching. Re-find the control by label, kind and
+  // neighbourhood, remap the recipe's steps onto the new nodes, run only on
+  // a confident unambiguous match, and let the read-back in opRun verify.
+  // Sensitive/payment/signature/declaration boxes never heal; a tie or a
+  // weak match parks with plain words. Mirrors src/ja/heal.py.
+  var HEAL_NEVER = /password|passcode|\bpin\b|\botp\b|verification code|security code|captcha|robot|sign.?in|log.?in|signature|sign here|payment|card number|bank|sort code|iban|tax|national insurance|declaration|declare|consent|agree to|upload|attach|\bfile\b|resume|\bcv\b/i;
+  var healTokens = function (s) {
+    var out = {}; key(s).split(' ').forEach(function (w) { if (w.length > 1) { out[w] = 1; } });
+    return out;
+  };
+  var healLabel = function (a, b) {
+    a = key(a); b = key(b);
+    if (!a || !b) { return 0; }
+    if (a === b) { return 1; }
+    var ta = healTokens(a), tb = healTokens(b), both = 0, all = {};
+    Object.keys(ta).forEach(function (w) { all[w] = 1; if (tb[w]) { both += 1; } });
+    Object.keys(tb).forEach(function (w) { all[w] = 1; });
+    var score = both / Math.max(1, Object.keys(all).length);
+    if (a.indexOf(b) >= 0 || b.indexOf(a) >= 0) { score = Math.max(score, 0.8); }
+    return score;
+  };
+  var healScore = function (identity, mine) {
+    if (!identity || (identity.kind && identity.kind !== mine.kind)) { return 0; }
+    var label = healLabel(identity.label, mine.label);
+    if (label < 0.5) { return label * 0.5; }
+    var total = 0.55 * label + 0.15 + 0.06;
+    var want = (identity.neighbours || []).map(key), got = mine.neighbours.map(key);
+    if (want.length) {
+      var hit = want.filter(function (w) { return got.indexOf(w) >= 0; }).length;
+      total += 0.12 * hit / Math.max(want.length, got.length, 1);
+    } else { total += 0.06; }
+    return total;
+  };
+  var healRemap = function (steps, oldNodes, snap) {
+    if (!steps || !oldNodes) { return null; }
+    var out = [];
+    for (var s = 0; s < steps.length; s += 1) {
+      var old = oldNodes[steps[s].index];
+      if (!old) { return null; }
+      var scored = snap.map(function (n, i) {
+        if (n.tag !== old.tag) { return [0, i]; }
+        var points = 0;
+        if (old.role && n.role === old.role) { points += 0.25; }
+        if (old.type && n.type === old.type) { points += 0.2; }
+        if (old.target && n.target) { points += 0.35; }
+        if (old.text && key(n.text) === key(old.text)) { points += 0.35; }
+        var oc = (old.cls || []).map(opPrefix), nc = (n.cls || []).map(opPrefix);
+        if (oc.some(function (c) { return c && nc.indexOf(c) >= 0; })) { points += 0.15; }
+        return [points, i];
+      }).sort(function (a, b) { return b[0] - a[0]; });
+      if (!scored.length || scored[0][0] < 0.35) { return null; }
+      if (scored.length > 1 && scored[0][0] - scored[1][0] < 0.1 &&
+          !(old.target && snap[scored[0][1]].target)) { return null; }
+      var step = {}; Object.keys(steps[s]).forEach(function (k) { step[k] = steps[s][k]; });
+      step.index = scored[0][1]; out.push(step);
+    }
+    return out.length ? out : null;
+  };
+  var healFind = function (kit, name, kind, snap) {
+    if (HEAL_NEVER.test(name)) {
+      return {words: 'this box is one Visaly never works out by itself: fill it in yourself'};
+    }
+    var mine = {label: name, kind: kind,
+      neighbours: snap.filter(function (n) { return n.text; }).map(function (n) { return n.text; })};
+    var scored = Object.keys(data.recipes || {}).filter(function (k) { return k !== kit; })
+      .map(function (k) { return [healScore((data.recipes[k] || {}).identity, mine), k]; })
+      .filter(function (x) { return x[0] > 0; })
+      .sort(function (a, b) { return b[0] - a[0]; });
+    if (!scored.length) { return null; }
+    var best = scored[0], margin = best[0] - (scored.length > 1 ? scored[1][0] : 0);
+    if (best[0] < 0.78) {
+      return {words: 'the site has changed and Visaly could not be sure it found ' +
+        'the same box: fill it in yourself'};
+    }
+    if (margin < 0.08) {
+      return {words: 'the site has changed and two boxes now look alike, so Visaly ' +
+        'could not be sure which one this is: fill it in yourself'};
+    }
+    var recipe = data.recipes[best[1]];
+    var steps = healRemap(recipe.steps, recipe.nodes, snap);
+    if (!steps) {
+      return {words: 'the site has changed and Visaly could not be sure it found ' +
+        'the same box: fill it in yourself'};
+    }
+    return {oldKit: best[1], steps: steps, identity: mine};
+  };
   var operate = async function (out) {
     if (!data.app) { return; }
     var boxes = deepAll('[data-visaly-unread="1"]').filter(function (el) {
@@ -3607,7 +3694,7 @@ async (data) => {
         want = answers[key(name)];
       }
       var record = {label: name, type: kind === 'choice' ? 'select' : 'text', kit: kit, required: true, attempts: 0};
-      var done = false, how = 'none';
+      var done = false, how = 'none', healWords = '';
       if (want) {
         var recipe = (data.recipes || {})[kit];
         if (recipe && recipe.steps) {
@@ -3615,6 +3702,21 @@ async (data) => {
           done = await opRun(recipe.steps, nodes, el, want);
           how = 'learned';
           await ask('/operated/' + data.app, {kit: kit, ok: done, used: 'recipe', host: location.hostname});
+        }
+        if (!done) {  // Bit 23: heal a redesigned kit before asking the AI
+          var healed = healFind(kit, name, kind, snap);
+          if (healed && healed.steps) {
+            record.attempts += 1;
+            done = await opRun(healed.steps, nodes, el, want);
+            how = 'learned';
+            await ask('/operated/' + data.app, {kit: kit, old_kit: healed.oldKit, ok: done,
+              used: 'healed', steps: healed.steps, identity: healed.identity,
+              nodes: snap, kind: kind, host: location.hostname});
+            if (!done) {
+              healWords = 'the site has changed and Visaly could not be sure it ' +
+                'found the same box: fill it in yourself';
+            }
+          } else if (healed && healed.words) { healWords = healed.words; }
         }
         if (!done) {
           note(['Working out a box Visaly cannot read, with the AI…'], 'ok');
@@ -3637,7 +3739,8 @@ async (data) => {
       record.source = done ? how : 'none';
       record.outcome = done ? 'filled' : 'left';
       record.left = !done;
-      record.reason = done ? '' : want ? 'operator_failed' : 'unread';
+      record.reason = done ? '' : healWords ? 'heal_parked' : want ? 'operator_failed' : 'unread';
+      if (!done && healWords) { out.reasons[name] = healWords; }
       told.push(record);
     }
     if (told.length) { ask('/seen', {app: data.app, url: location.href, fields: told}); }

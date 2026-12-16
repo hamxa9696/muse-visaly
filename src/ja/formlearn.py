@@ -28,7 +28,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from . import desktop, forms, screening, structure, understand
+from . import desktop, forms, heal, screening, structure, understand
 from .db import transaction
 from .portal import input_key
 
@@ -288,18 +288,106 @@ def recipes(folder):
 
 
 def usable_recipes(folder):
-    """For the form's payload: kit -> {"steps"}, only recipes not quarantined.
-    Learned structure (Bit 9, including an imported pack's kit drivers) fills
-    the gaps; the candidate's own recipes always stand over it."""
+    """For the form's payload: kit -> {"steps", ...}, only recipes not
+    quarantined. Learned structure (Bit 9, including an imported pack's kit
+    drivers) fills the gaps; the candidate's own recipes always stand over
+    it. Identity and node descriptors ride along so the helper can heal a
+    recipe whose kit a redesign changed (Bit 23)."""
     out = structure.kit_drivers(folder)
-    out.update({kit: {"steps": entry["steps"]}
-                for kit, entry in recipes(folder).items()
-                if isinstance(entry, dict) and entry.get("steps")
-                and not entry.get("quarantined")})
+    for kit, entry in recipes(folder).items():
+        if isinstance(entry, dict) and entry.get("steps") and not entry.get("quarantined"):
+            out[kit] = {"steps": entry["steps"], "version": entry.get("version", 1)}
+            if entry.get("identity"):
+                out[kit]["identity"] = entry["identity"]
+            if entry.get("nodes"):
+                out[kit]["nodes"] = entry["nodes"]
     return out
 
 
-def recipe_result(folder, kit, ok, *, steps=None, host="", kind=""):
+def _versioned(entry, steps, *, provenance, identity=None, nodes=None, kit=""):
+    """A recipe rewritten as a new version: the previous steps are kept in
+    history (capped) so a bad rewrite can roll back (Bit 23)."""
+    entry = dict(entry or {})
+    history = list(entry.get("history") or [])
+    if entry.get("steps") and entry["steps"] != steps:
+        history.append({"version": entry.get("version", 1), "steps": entry["steps"],
+                        "kit": entry.get("kit", kit), "provenance": entry.get("provenance", ""),
+                        "identity": entry.get("identity"), "nodes": entry.get("nodes"),
+                        "replaced": now()[:10]})
+    entry.update({"steps": steps, "version": entry.get("version", 0) + 1,
+                  "history": history[-5:], "provenance": provenance, "kit": kit,
+                  "streak": 0, "quarantined": False, "rolled_back": False,
+                  "ok_since_version": 0})
+    if identity:
+        entry["identity"] = heal.descriptor(identity)
+    if nodes:
+        entry["nodes"] = nodes
+    return entry
+
+
+def rollback_recipe(folder, kit):
+    """Restore a recipe's previous version and quarantine the restored entry:
+    it is kept for the record and a future redesign-back, not run blind.
+    Returns the entry, or None when there is nothing to roll back to."""
+    if not re.fullmatch(r"[0-9a-f]{16}", str(kit or "")):
+        return None
+    with _lock:
+        kept = recipes(folder)
+        entry = kept.get(kit)
+        if not isinstance(entry, dict) or not entry.get("history"):
+            return None
+        previous = entry["history"][-1]
+        restored = {**entry, "steps": previous["steps"],
+                    "version": previous.get("version", 1),
+                    "provenance": previous.get("provenance", ""),
+                    "identity": previous.get("identity"),
+                    "nodes": previous.get("nodes"),
+                    "history": entry["history"][:-1],
+                    "quarantined": True, "rolled_back": True, "streak": 0}
+        kept[kit] = restored
+        _write_json(folder.joinpath(*RECIPES), kept)
+        return restored
+
+
+def heal_recipe(folder, old_kit, new_kit, steps, *, identity=None, nodes=None,
+                host="", kind=""):
+    """A healed recipe, written only after the helper read the fill back
+    verified: new kit, version one past the old, previous version in
+    history, the old entry superseded and quarantined. Never into a
+    sensitive box. Returns the new entry or None."""
+    if not re.fullmatch(r"[0-9a-f]{16}", str(old_kit or "")) or \
+            not re.fullmatch(r"[0-9a-f]{16}", str(new_kit or "")) or not steps:
+        return None
+    if identity and heal.sensitive(identity):
+        return None
+    if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS or any(
+            not isinstance(s, dict) or s.get("do") not in VERBS
+            or not isinstance(s.get("index"), int) or isinstance(s.get("index"), bool)
+            or s["index"] < 0 or (s["do"] == "type" and s.get("text") != "ANSWER")
+            for s in steps):
+        return None  # a healed recipe is still only the fixed step language
+    with _lock:
+        kept = recipes(folder)
+        old = kept.get(old_kit) if isinstance(kept.get(old_kit), dict) else None
+        if old is None:
+            return None
+        entry = _versioned({**old, "kit": old_kit}, steps, provenance="healed",
+                           identity=identity or old.get("identity"),
+                           nodes=nodes or old.get("nodes"), kit=new_kit)
+        entry.update({"ok": old.get("ok", 0) + 1, "failed": old.get("failed", 0),
+                      "last_verified": now()[:10], "host": _plain(host, 120) or old.get("host", ""),
+                      "kind": _plain(kind, 20) or old.get("kind", ""),
+                      "healed_from": old_kit})
+        kept[new_kit] = entry
+        if new_kit != old_kit:
+            kept[old_kit] = {**old, "quarantined": True, "superseded_by": new_kit}
+        _write_json(folder.joinpath(*RECIPES), kept)
+    structure.note_kit(folder, new_kit, steps, host=host, ok=True)
+    return entry
+
+
+def recipe_result(folder, kit, ok, *, steps=None, host="", kind="",
+                  identity=None, nodes=None):
     """A recipe or an AI plan was run on a form. A plan that worked (`steps` given) is kept
     by its kit; a recipe that failed twice in a row is quarantined. Returns the entry."""
     if not re.fullmatch(r"[0-9a-f]{16}", str(kit or "")):
@@ -308,21 +396,35 @@ def recipe_result(folder, kit, ok, *, steps=None, host="", kind=""):
         kept = recipes(folder)
         entry = kept.get(kit) if isinstance(kept.get(kit), dict) else None
         if steps is not None and ok:
-            entry = {**(entry or {"ok": 0, "failed": 0}), "steps": steps, "streak": 0,
-                     "quarantined": False, "provenance": "ai", "kind": _plain(kind, 20),
-                     "host": _plain(host, 120)}
+            entry = _versioned({**(entry or {"ok": 0, "failed": 0}), "kit": kit},
+                               steps, provenance="ai", identity=identity,
+                               nodes=nodes, kit=kit)
+            entry.update({"kind": _plain(kind, 20), "host": _plain(host, 120)})
         if entry is None:
             # no local recipe: the lesson may be learned structure only
             structure.note_kit(folder, kit, steps if ok else None, host=host, ok=ok)
             return None
         if ok:
             entry["ok"] = entry.get("ok", 0) + 1
+            entry["ok_since_version"] = entry.get("ok_since_version", 0) + 1
             entry["streak"] = 0
             entry["last_verified"] = now()[:10]
         else:
             entry["failed"] = entry.get("failed", 0) + 1
             entry["streak"] = entry.get("streak", 0) + 1
-            if entry["streak"] >= 2:
+            if entry.get("provenance") == "healed" and \
+                    not entry.get("ok_since_version") and entry.get("history"):
+                # a healed version that fails before proving itself rolls
+                # back to the previous version, quarantined and parked
+                previous = entry["history"][-1]
+                entry = {**entry, "steps": previous["steps"],
+                         "version": previous.get("version", 1),
+                         "provenance": previous.get("provenance", ""),
+                         "identity": previous.get("identity"),
+                         "nodes": previous.get("nodes"),
+                         "history": entry["history"][:-1],
+                         "quarantined": True, "rolled_back": True}
+            elif entry["streak"] >= 2:
                 entry["quarantined"] = True
         kept[kit] = entry
         _write_json(folder.joinpath(*RECIPES), kept)

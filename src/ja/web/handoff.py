@@ -937,7 +937,15 @@ def operate(app_id, body, given, job=None):
         if steps:
             recipe = formlearn.generalise(steps, nodes, answer)
             with _lock:
-                _plans[(app_id, kit)] = {"steps": recipe, "kind": kind} if recipe else None
+                # identity + node descriptors ride with the recipe so a later
+                # redesign can heal it (Bit 23); words, never the answer
+                _plans[(app_id, kit)] = {"steps": recipe, "kind": kind,
+                                         "identity": {"label": label, "kind": kind,
+                                                      "role": target["role"],
+                                                      "type": target["type"],
+                                                      "neighbours": [n["text"] for n in nodes
+                                                                     if n["text"]][:8]},
+                                         "nodes": nodes} if recipe else None
         return {"steps": steps}
 
     return _job(_key("operate", app_id, label, kind, kit, answer, job), work,
@@ -957,12 +965,29 @@ def operated(app_id, body, given):
     host = _plain(body.get("host"), 120)
     if used == "ai" and plan and ok:  # a plan that failed is simply not kept
         entry = formlearn.recipe_result(state.folder(), kit, True, steps=plan["steps"], host=host,
-                                        kind=plan["kind"])
+                                        kind=plan["kind"], identity=plan.get("identity"),
+                                        nodes=plan.get("nodes"))
+    elif used == "healed":
+        # Bit 23: the helper re-found a redesigned control, remapped the
+        # recipe's steps and read the fill back. Only a verified heal is
+        # written, as a new version; a failed heal attempt changes nothing
+        # (the old recipe may still be right elsewhere) and parks plainly.
+        old_kit = str(body.get("old_kit") or "")
+        steps = body.get("steps") if isinstance(body.get("steps"), list) else None
+        entry = formlearn.heal_recipe(state.folder(), old_kit, kit, steps,
+                                      identity=body.get("identity"),
+                                      nodes=body.get("nodes"), host=host,
+                                      kind=str(body.get("kind") or "")) if ok else None
+        return {"kept": bool(entry), "healed": bool(entry),
+                "quarantined": bool(entry and entry.get("quarantined")),
+                "words": "" if entry else "the site has changed and Visaly could "
+                        "not be sure it found the same box: fill it in yourself"}
     elif used == "recipe":
         entry = formlearn.recipe_result(state.folder(), kit, ok)
     else:
         entry = None
-    return {"kept": bool(entry and ok), "quarantined": bool(entry and entry.get("quarantined"))}
+    return {"kept": bool(entry and ok), "quarantined": bool(entry and entry.get("quarantined")),
+            "rolled_back": bool(entry and entry.get("rolled_back"))}
 
 
 def keep_answers(folder, app_id, asked, values, report, **extra):

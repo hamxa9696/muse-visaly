@@ -153,7 +153,7 @@ class RecordTests(unittest.TestCase):
         kit, steps = "0123456789abcdef", [{"do": "select_option", "index": 3, "option": "ANSWER"}]
         self.assertIsNone(formlearn.recipe_result(self.folder, kit, False))  # nothing kept yet
         formlearn.recipe_result(self.folder, kit, True, steps=steps, host="jobs.example.com", kind="choice")
-        self.assertEqual({kit: {"steps": steps}}, formlearn.usable_recipes(self.folder))
+        self.assertEqual({kit: {"steps": steps, "version": 1}}, formlearn.usable_recipes(self.folder))
         entry = formlearn.recipes(self.folder)[kit]
         self.assertEqual((1, 0, "ai", "jobs.example.com"), (entry["ok"], entry["failed"],
                                                             entry["provenance"], entry["host"]))
@@ -282,7 +282,7 @@ class OperatorRouteTests(unittest.TestCase):
             self.assertEqual({"steps": steps}, handoff.operate("APP-abc123", self.body(), self.given))
         kind, payload = self.asked[0]
         self.assertEqual(("operate_control", "Design", False), (kind, payload["answer"], payload["answer_withheld"]))
-        self.assertEqual({"kept": True, "quarantined": False},
+        self.assertEqual({"kept": True, "quarantined": False, "rolled_back": False},
                          handoff.operated("APP-abc123", {"kit": self.body()["kit"], "ok": True, "used": "ai"}, self.given))
         kept = formlearn.usable_recipes(self.folder)[self.body()["kit"]]["steps"]
         self.assertEqual("ANSWER", kept[0]["option"])  # kept for any answer
