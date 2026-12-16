@@ -805,3 +805,45 @@ calling the Python model (it must decide on the page, before the server is
 asked), so the two are kept to the same headlines by test, not by
 construction; no screen-reader session on a real Mac/Windows machine was
 run here; UI language remains English only, as above.
+
+## Live proof: measured runs on real forms (Muse Visaly Bit 11)
+
+Fixtures prove behaviour; only live forms prove coverage. Bit 11 adds
+the measuring instrument, not new filling behaviour: a structure-only
+scorecard (`src/ja/liveproof.py`, migration 0015, `ja forms live-proof
+record|list|export|snapshot|fixture`) kept in the candidate's own
+database. Per run it records the system/host (never a URL — paths,
+queries and tokens are discarded on the way in), fields found, filled,
+parked and corrected by the candidate, required unaccounted, elapsed
+time, stalls, the bit exercised, the Bit 10 truthful outcome
+(filled-check / left-for-you / route-stop / expired / error; a run
+recorded while waiting counts as left-for-you, never filled), and one
+failure category from a fixed taxonomy — login, consent, overlay,
+discovery, driver, understanding, validation, review, vision, slow,
+other — each with a plain definition in code and in
+`docs/LIVE-PROOF.md`. Counts derive from the fill session (Bit 1), its
+ledger summary (Bit 2), step graph (Bit 7) and field events; the
+candidate adds only what Visaly cannot know: their correction count and
+the failure category. There is deliberately no free-text note field:
+no answers, values or prose can enter the scorecard, and the markdown
+export the candidate sends back is scrub-checked as a whole (a poisoned
+row redacts rather than exports).
+
+A failure becomes a fixture, not a story. `snapshot` captures a form's
+structure anonymised under Bit 9's discipline: control shapes and kinds,
+employer wording genericised (a safe question kind becomes its generic
+name, anything else "Question N", sensitive labels keep shape only with
+no wording and no hash), options genericised except a plain Yes/No pair,
+password/robot controls dropped, and candidate values never read — the
+input is allowlisted, so a value key cannot leak. `fixture` converts a
+snapshot into a form-zoo skeleton (HTML with fictional answers plus a
+manifest entry draft, padded to the gate's three-control minimum); a
+human reproduces the exact kit behaviour that failed before it joins
+the zoo, so the skeleton guarantees structure, privacy and gate shape,
+not the failure itself. The candidate-facing run book is
+`docs/LIVE-PROOF.md`: backup, side-by-side test copy on its own port
+with copied data (the existing install and real data untouched, the
+installer's second-copy rule respected), five chosen form types, never
+submit during proof, record/export, rollback, Windows parity. Bit 11
+stays in progress until live scorecard evidence is back; that evidence
+orders Bit 12's hardening.

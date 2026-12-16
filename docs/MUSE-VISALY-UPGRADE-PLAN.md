@@ -466,3 +466,111 @@ behaviour was overwritten:
 | `48b74a1f` decline a waiting job with a reason | Decline select on desk + panel with reason taxonomy, undo restores the exact prior state, already-sent jobs cannot be declined; built on Bit 10's dismiss so every list/run already excludes it |
 
 Synced to upstream main `48b74a1f9987bf424237433da1c731841dca625a`.
+
+---
+
+## Bits 11–18 — approved by the user 2026-12-16
+
+Bits 1–10 are fixture-proven. Bits 11–18 take Visaly from proven-on-
+fixtures to proven-and-hardened on live forms, then widen what a "form"
+can be. Same rules of execution, same boundaries: never passwords or
+codes, never CAPTCHA/robot bypass, never auto-submit; worker first, AI
+backup; Mac+Windows parity; candidate data never in the repo; beautify
+the UI, never redesign it; original `hamxa9696/visaly` untouched. One bit
+at a time, each its own commit with tests and a plain-words report.
+
+## Bit 11 — Live proof harness + live-test pack — IN PROGRESS
+
+**Problem.** Every claim so far rests on simulations. Real ATS pages,
+real logins and a real 8 GB Mac may disagree, and without measurement
+that disagreement stays anecdote.
+
+**Build.** A structure-only live-proof scorecard (`src/ja/liveproof.py`,
+migration 0015): per run, ATS/host (never a URL), fields found/filled/
+parked/candidate-corrected, required unaccounted, elapsed time, stalls,
+bit exercised, truthful outcome (filled-check / left-for-you / route-stop
+/ expired / error), and one failure category from a fixed taxonomy
+(login, consent, overlay, discovery, driver, understanding, validation,
+review, vision, slow, other — plain definitions in code and docs).
+Counts derive from the fill session, ledger, step graph and field events;
+the candidate adds only corrections and the failure category. No answers,
+values, prose, notes or token-bearing URLs can enter, be stored, or be
+exported; the markdown export is scrub-checked and poisoned rows redact.
+Failure-to-fixture capture: an anonymised structure snapshot (control
+shapes/kinds, employer wording genericised to safe question kinds or
+"Question N", options genericised except Yes/No, wording at most a hash,
+sensitive labels shapeless, password/robot controls dropped, candidate
+values never read) plus a converter to a zoo fixture skeleton (HTML +
+manifest entry draft, fictional answers, kit-behaviour TODO). A live-test
+pack (`docs/LIVE-PROOF.md`): exact safe Mac steps — backup, side-by-side
+test copy on its own port with copied data (existing install and real
+data untouched; installer second-copy rule respected), preflight,
+choosing five forms (login-gated, Workday/multi-step, dropdown-heavy,
+cookie-wall, simple Greenhouse/Lever), never submit during proof,
+recording/exporting, exactly what to send back, rollback, Windows parity,
+and the later switch-for-real with its database-format warning.
+
+**Status: IN PROGRESS — harness and pack built; live runs pending on the
+user's Mac.** This bit is not done until the scorecard evidence from
+real forms is back. That evidence is also Bit 12's work list; Bit 12
+does not start before it.
+
+## Bit 12 — Real ATS hardening from live evidence
+
+Fix what Bit 11 actually measured, in failure-category order of
+frequency/severity: each live failure becomes a zoo fixture from its
+snapshot first (red), then a general behaviour fix (never host-specific
+hacks), then the fixture joins the gate (green). Re-run the affected
+live form type to confirm. No speculative hardening without evidence.
+
+## Bit 13 — Unreadable remainder: guided mode + wrong-account
+
+For what still cannot be read or operated (closed shadow, cross-origin,
+canvas, drawn controls vision cannot settle): a guided mode that walks
+the candidate through exactly those boxes in place — highlight, plain
+question, their answer typed by them or dictated to the bank — without
+losing the rest of the fill. Wrong-account detection hardened: recognise
+"signed in as someone else" reliably, park truthfully, resume on the
+right account; never sign anyone out or type credentials.
+
+## Bit 14 — Non-web forms
+
+The same worker/accounting/truth rules beyond web pages: PDF AcroForm
+fields, DOCX form fields/tables, Google Forms, Microsoft Forms, Typeform,
+and email-apply (compose the application email with documents attached,
+candidate presses send). Each shape gets zoo-style fixtures; anything
+unreadable parks with a reason, never a silent skip.
+
+## Bit 15 — Adjacent steps: scheduling, references, onboarding
+
+What surrounds the application: interview scheduling links (candidate
+picks the time; Visaly prepares and records), reference requests
+(candidate approves who is asked and the exact words), onboarding forms
+after an offer. Assessments are parked for the candidate, always —
+Visaly never sits a test, writes assessment answers, or impersonates
+the candidate's ability.
+
+## Bit 16 — Embedding + active learning, measured
+
+Replace/extend the Bit 4 paraphrase matcher with local embeddings behind
+the same interface, only if measured better on the labelled bench and
+live-proof understanding failures, within the 8 GB/offline installer
+budget. Active learning: when the worker is unsure between two readings,
+ask the candidate once in plain words and bank the lesson as structure
+(Bit 9 rules), so the same wording never needs asking twice.
+
+## Bit 17 — Vision quality / local model
+
+Improve Bit 8 rescue quality from live vision failures: better crops,
+second-look discipline, confidence calibration, and a local vision model
+only if it fits the 8 GB budget and beats the writer path measurably.
+Signature/robot/sign-in/sensitive controls remain never touched.
+
+## Bit 18 — Pre-submit trust check
+
+One final, candidate-facing check before they press Submit anywhere:
+every required box filled or explicitly left, review page agrees with
+answers, CV attached is the right version, AI-written answers marked,
+nothing stale after edits, no duplicate application. A short truthful
+summary in Bit 10's language — the last gate is information, never an
+auto-submit.

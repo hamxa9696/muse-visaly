@@ -196,6 +196,59 @@ def parser():
         help="delete learned form structure (one site, or all)")
     form_forget.add_argument("--host", help="only this site, e.g. boards.greenhouse.io")
     form_forget.add_argument("--all", action="store_true", help="all learned structure")
+    # Live proof (Bit 11): measured runs on real forms, structure only.
+    from . import liveproof as _liveproof  # noqa: PLC0415 - choices for argparse
+
+    live = form_steps.add_parser(
+        "live-proof", parents=[shared],
+        help="live proof scorecard: record/list/export measured runs, "
+             "snapshot a failure's structure, make a zoo fixture from it")
+    live_steps = live.add_subparsers(dest="live_action", required=True)
+    live_record = live_steps.add_parser(
+        "record", parents=[shared],
+        help="record one proof run (counts derived from --app where possible)")
+    live_record.add_argument("--app", help="application id, to derive counts/outcome")
+    live_record.add_argument("--latest", action="store_true",
+                             help="derive from the most recent fill session")
+    live_record.add_argument("--host", help="site only, e.g. boards.greenhouse.io")
+    live_record.add_argument("--url", help="form link (only its site is kept)")
+    live_record.add_argument("--ats", choices=_liveproof.ATS_NAMES)
+    live_record.add_argument("--feature", default="general",
+                             help="general or bit1..bit18 this run exercised")
+    live_record.add_argument("--failure", choices=sorted(_liveproof.FAILURES),
+                             help="where it went wrong, if it did")
+    live_record.add_argument("--outcome", choices=_liveproof.OUTCOMES)
+    for _name in ("found", "filled", "parked", "wrong",
+                  "required-unaccounted", "stalls"):
+        live_record.add_argument(f"--{_name}", type=int)
+    live_record.add_argument("--elapsed-seconds", type=float)
+    live_list = live_steps.add_parser("list", parents=[shared],
+                                      help="the scorecard so far, with totals")
+    live_list.add_argument("--limit", type=int, default=100)
+    live_export = live_steps.add_parser(
+        "export", parents=[shared],
+        help="write the plain markdown scorecard to send back")
+    live_export.add_argument("file", type=Path)
+    live_export.add_argument("--limit", type=int, default=100)
+    live_snapshot = live_steps.add_parser(
+        "snapshot", parents=[shared],
+        help="anonymised structure snapshot of a form (no answers, no wording)")
+    live_snapshot.add_argument("--app", help="application id to snapshot")
+    live_snapshot.add_argument("--latest", action="store_true",
+                               help="snapshot the most recent fill session")
+    live_snapshot.add_argument("--from", dest="from_file", type=Path,
+                               help="JSON list of controls instead of --app")
+    live_snapshot.add_argument("--host", help="site only, e.g. boards.greenhouse.io")
+    live_snapshot.add_argument("--failure", choices=sorted(_liveproof.FAILURES))
+    live_snapshot.add_argument("--feature", default="general")
+    live_snapshot.add_argument("--out", type=Path, help="write the snapshot here")
+    live_fixture = live_steps.add_parser(
+        "fixture", parents=[shared],
+        help="turn a snapshot into a form-zoo fixture skeleton")
+    live_fixture.add_argument("snapshot", type=Path)
+    live_fixture.add_argument("--id", default="live-capture-1")
+    live_fixture.add_argument("--out-dir", type=Path,
+                              help="write <id>.html and <id>.manifest.json here")
     run = commands.add_parser("run", parents=[shared])
     run.add_argument("--phase", choices=("auto", "daily", "slot", "all"), default="auto")
     run.add_argument("--host", choices=("auto", *hosts.HOSTS))
@@ -337,6 +390,64 @@ def execute(args):
     if args.command == "forms":
         from . import formlearn, structure  # noqa: PLC0415
 
+        if args.action == "live-proof":
+            from . import liveproof  # noqa: PLC0415
+
+            if args.live_action == "record":
+                return 0, liveproof.record(
+                    folder, app_id=args.app or (liveproof.latest_app(folder)
+                                                if args.latest else ""), host=args.host or "",
+                    url=args.url or "", ats=args.ats or "",
+                    feature=args.feature, failure=args.failure or "",
+                    outcome=args.outcome or "", found=args.found,
+                    filled=args.filled, parked=args.parked, wrong=args.wrong,
+                    required_unaccounted=args.required_unaccounted,
+                    elapsed_s=args.elapsed_seconds, stalls=args.stalls)
+            if args.live_action == "list":
+                runs = liveproof.list_runs(folder, limit=args.limit)
+                return 0, {"runs": runs,
+                           "summary": liveproof.summary(folder, runs=runs),
+                           "failures": liveproof.FAILURES}
+            if args.live_action == "export":
+                text = liveproof.export_markdown(folder, limit=args.limit)
+                args.file.write_text(text, "utf-8")
+                return 0, {"file": str(args.file),
+                           "summary": liveproof.summary(folder)}
+            if args.live_action == "snapshot":
+                if bool(args.app or args.latest) == bool(args.from_file):
+                    raise ValueError("Give --app <application id>, --latest, or "
+                                     "--from <controls.json>, not more than one.")
+                if args.app or args.latest:
+                    snap = liveproof.snapshot_for_app(
+                        folder, args.app or liveproof.latest_app(folder), failure=args.failure or "",
+                        feature=args.feature)
+                else:
+                    controls = read_object(args.from_file)
+                    if isinstance(controls, dict):
+                        controls = controls.get("controls") or []
+                    snap = liveproof.snapshot(
+                        controls, host=args.host or "",
+                        failure=args.failure or "", feature=args.feature)
+                if args.out:
+                    args.out.write_text(
+                        json.dumps(snap, indent=1, sort_keys=True) + "\n", "utf-8")
+                    return 0, {"file": str(args.out),
+                               "controls": len(snap["controls"]),
+                               "host": snap["host"], "ats": snap["ats"]}
+                return 0, snap
+            snap = read_object(args.snapshot)
+            made = liveproof.fixture_from_snapshot(snap, fixture_id=args.id)
+            if args.out_dir:
+                args.out_dir.mkdir(parents=True, exist_ok=True)
+                html_path = args.out_dir / f"{args.id}.html"
+                manifest_path = args.out_dir / f"{args.id}.manifest.json"
+                html_path.write_text(made["html"], "utf-8")
+                manifest_path.write_text(
+                    json.dumps(made["manifest_entry"], indent=1) + "\n", "utf-8")
+                return 0, {"html": str(html_path),
+                           "manifest": str(manifest_path),
+                           "entry": made["manifest_entry"]}
+            return 0, made
         if args.action == "learn":
             return 0, formlearn.learn(folder)
         if args.action == "structure":

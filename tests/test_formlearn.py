@@ -121,9 +121,9 @@ class RecordTests(unittest.TestCase):
 
     def test_the_migration_adds_the_record(self):
         with transaction(self.folder) as connection:
-            self.assertEqual(14, connection.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(15, connection.execute("PRAGMA user_version").fetchone()[0])  # +0015 live proof (Bit 11)
             names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
-        self.assertTrue({"form_runs", "field_events", "structure_learning"} <= names)
+        self.assertTrue({"form_runs", "field_events", "structure_learning", "live_proof_runs"} <= names)
 
     def test_each_question_is_kept_with_its_source_and_outcome_never_its_answer(self):
         screening.remember(self.folder, "LinkedIn profile", "https://linkedin.example/in/ada")
