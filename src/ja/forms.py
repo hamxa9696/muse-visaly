@@ -25,7 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import desktop, fillsession, gettoform, guided, ledger, naming, stage, steps, vision
+from . import desktop, fillsession, gettoform, ledger, naming, stage, steps, vision
+from . import guided as guided_mode  # Bit 17: `guided` below is a function; the module needs its own name
 from .discovery import safe_url
 from .inputs import digest
 from .market import skill_root
@@ -792,7 +793,7 @@ def account_check(page, package):
         hints = page.evaluate(ACCOUNT_HINTS_JS)
     except Exception:  # noqa: BLE001 - no hints, no claim
         hints = []
-    return guided.assess_account(expected, hints, host=host,
+    return guided_mode.assess_account(expected, hints, host=host,
                                  confirmed_hosts=confirmed)
 
 
@@ -1972,14 +1973,14 @@ def vision_rescue(page, accounted, answers, recipe, trace):
                 stage.say("Asking the AI to look at a box Visaly cannot read")
                 raw = vision_proposer(image, {"label": entry.get("label") or ""})
                 image = None  # the crop lives only for the call
-                proposal = vision.validate_proposal(raw)
+                proposal = vision.validate_proposal(raw, entry.get("label"))
                 if proposal is None:
                     break
                 answer = _vision_answer(answers, proposal)
                 execution = vision.plan_execution(proposal, answer)
                 if execution is not None:
                     break
-                if proposal["kind"] == "dropdown" and not proposal["options"]:
+                if vision.opening_allowed(proposal):
                     # open it, then look again at the opened list
                     _vision_execute(page, {"action": "click",
                                            "point": proposal["point"]}, crop)
@@ -1996,6 +1997,28 @@ def vision_rescue(page, accounted, answers, recipe, trace):
             continue
         after = _vision_state(page, entry)
         verified = bool(after) and after != before
+        if verified and vision_proposer and crop is not None \
+                and proposal.get("kind") in ("choice", "rating", "dropdown") \
+                and execution.get("option") and calls < 6:
+            # Bit 17 confirmation look: state changed, but did the *right*
+            # choice land? Geometry errors no validation can see (points
+            # pulled to centre, choices swapped) are caught here. A clear
+            # "different choice selected" parks and never learns; unsure
+            # keeps the state-change verdict. No second click either way.
+            try:
+                image = page.screenshot(clip=crop)
+                calls += 1
+                check = vision_proposer(
+                    image, {"label": proposal.get("label") or "",
+                            "verify_option": execution["option"]})
+                image = None
+                if isinstance(check, dict) and check.get("selected") \
+                        and float(check.get("confidence") or 0) >= 0.8 \
+                        and not vision._matches(check["selected"],
+                                                execution["option"]):
+                    verified = False
+            except Exception:  # noqa: BLE001 - confirmation is best-effort
+                pass
         if not verified:
             # hallucinated or inert control: park it, quarantine a learned kit
             if record:
@@ -2172,7 +2195,7 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                     if p["required"] or p["reason_code"] in ledger.UNACCOUNTED)
                 # guided mode (Bit 13): the exact boxes, one at a time, in
                 # plain words for the candidate in their own browser
-                trace["guided_queue"] = guided.queue(accounted["parked"])
+                trace["guided_queue"] = guided_mode.queue(accounted["parked"])
                 raise ValueError(
                     "FORM_INCOMPLETE: Visaly could not account for every box on this "
                     f"step, so nothing was sent: {names}"[:400])

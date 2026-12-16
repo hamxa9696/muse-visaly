@@ -29,6 +29,19 @@ import re
 
 MAX_RESCUES_PER_STEP = 3
 MIN_CONFIDENCE = 0.75
+# Bit 17 confidence calibration: actions that type free text or place a
+# slider value are harder to undo/verify than a choice click whose result
+# the ledger can read back, so they demand more certainty. A dropdown
+# opening click (second look) is a click on faith, so it demands most.
+CONFIDENCE_FLOOR = {"choice": 0.75, "rating": 0.75, "toggle": 0.8,
+                    "dropdown": 0.8, "text": 0.85, "slider": 0.85}
+OPENING_CONFIDENCE = 0.88
+# Points this close to the crop edge are outside the padded control area:
+# a hallucination signature, not a centre of anything drawn.
+EDGE_MARGIN = 0.015
+# Two distinct choices whose centres are this close cannot be told apart
+# by a click; the proposal is ambiguous geometry, so it parks.
+MIN_OPTION_SEPARATION = 0.03
 KINDS = ("choice", "text", "toggle", "slider", "rating", "dropdown")
 
 # Never looked at, never acted on, whatever vision might say.
@@ -92,7 +105,7 @@ def fingerprint(entry):
     return hashlib.sha256(signature.encode("utf-8")).hexdigest()[:16]
 
 
-def crop_for(rect, viewport, pad_x=24, pad_top=64, pad_bottom=24):
+def crop_for(rect, viewport, pad_x=24, pad_top=None, pad_bottom=24):
     """The screenshot crop around one control: the control plus room above
     for its drawn label, clamped to the viewport. None when the control is
     not actually in view (the caller scrolls and re-reads geometry first,
@@ -105,6 +118,10 @@ def crop_for(rect, viewport, pad_x=24, pad_top=64, pad_bottom=24):
     if width < 8 or height < 8 or x + width <= 0 or y + height <= 0 \
             or x >= vw or y >= vh:
         return None
+    if pad_top is None:
+        # room for the drawn label above, scaled to the control, capped so
+        # the crop rarely reaches the previous question's answer (Bit 17)
+        pad_top = min(64, max(32, int(height * 0.9)))
     left = max(0, x - pad_x)
     top = max(0, y - pad_top)
     right = min(vw, x + width + pad_x)
@@ -126,10 +143,24 @@ def _point(raw):
     return {"x": x, "y": y}
 
 
-def validate_proposal(raw):
+def _meaningful(text):
+    """Label words worth comparing: not a code name, not filler."""
+    words = [w for w in _key(text).split()
+             if len(w) > 2 and not any(c.isdigit() for c in w)]
+    return {w for w in words if w not in ("the", "your", "you", "please")}
+
+
+def validate_proposal(raw, expected_label=None):
     """A vision proposal, checked strictly. Returns the proposal or None
     (park). Points are relative to the crop (0..1), so display scaling and
-    device pixel ratio cannot shift the click."""
+    device pixel ratio cannot shift the click. Bit 17 hardening, from the
+    vision benchmark's perturbation failures: confidence must be a real
+    share and clear a per-kind floor; points must sit inside the padded
+    control area, not on the crop edge; distinct choices must be far
+    enough apart for a click to tell them apart; rating choices are
+    ordered left-to-right (a numeric answer means the nth star); and when
+    the page already names the control meaningfully, vision reading a
+    wholly different question parks instead of answering the wrong one."""
     if not isinstance(raw, dict):
         return None
     kind = str(raw.get("kind") or "").lower()
@@ -138,12 +169,19 @@ def validate_proposal(raw):
         confidence = float(raw.get("confidence"))
     except (TypeError, ValueError):
         return None
-    if kind not in KINDS or not label or confidence < MIN_CONFIDENCE:
+    if kind not in KINDS or not label:
+        return None
+    if not CONFIDENCE_FLOOR[kind] <= confidence <= 1.0:
         return None
     if never(label):
         return None
+    expected = _meaningful(expected_label)
+    # one squashed word ("YesNo") is a code name, not a question: only a
+    # real multi-word page label can contradict vision's reading
+    if len(expected) >= 2 and not expected & _meaningful(label):
+        return None
     point = _point(raw.get("point"))
-    if point is None:
+    if point is None or not _inside(point):
         return None
     options = []
     for option in raw.get("options") or []:
@@ -151,12 +189,39 @@ def validate_proposal(raw):
             continue
         text = " ".join(str(option.get("text") or "").split())[:120]
         at = _point(option.get("point"))
-        if text and at and not never(text):
+        if text and not never(text):
+            if at is None or not _inside(at):
+                return None  # a choice vision cannot place parks the lot
             options.append({"text": text, "point": at})
     if kind in ("choice", "rating") and not options:
         return None
+    for i, first in enumerate(options):
+        for second in options[i + 1:]:
+            if _key(first["text"]) == _key(second["text"]):
+                continue  # duplicate words park later as ambiguous, honestly
+            dx = first["point"]["x"] - second["point"]["x"]
+            dy = first["point"]["y"] - second["point"]["y"]
+            if (dx * dx + dy * dy) ** 0.5 < MIN_OPTION_SEPARATION:
+                return None
+    if kind == "rating":
+        options.sort(key=lambda o: (round(o["point"]["y"], 1),
+                                    o["point"]["x"]))
     return {"kind": kind, "label": label, "confidence": confidence,
             "point": point, "options": options[:24]}
+
+
+def _inside(point):
+    return (EDGE_MARGIN <= point["x"] <= 1 - EDGE_MARGIN
+            and EDGE_MARGIN <= point["y"] <= 1 - EDGE_MARGIN)
+
+
+def opening_allowed(proposal):
+    """May the worker click a closed dropdown open for a second look?
+    That click is unverifiable until after it lands, so it needs the
+    highest confidence of any vision action (Bit 17)."""
+    return bool(proposal and proposal.get("kind") == "dropdown"
+                and not proposal.get("options")
+                and proposal.get("confidence", 0) >= OPENING_CONFIDENCE)
 
 
 def _matches(option_text, answer):
@@ -212,6 +277,11 @@ def plan_execution(proposal, answer):
         if len(scale) < 2:
             return None
         scale.sort()
+        # scale labels must march one way across the track; a jumbled
+        # reading would place the value by a broken ruler (Bit 17)
+        xs = [point["x"] for _value, point in scale]
+        if xs != sorted(xs) and xs != sorted(xs, reverse=True):
+            return None
         low, high = scale[0], scale[-1]
         if not low[0] <= value <= high[0] or high[0] == low[0]:
             return None
@@ -259,13 +329,19 @@ def learned_execution(record, entry, answer):
           or record.get("kind") == "text" and not str(answer or "").strip()
           or record.get("kind") not in KINDS):
         return None
+    try:
+        rel_x, rel_y = float(record.get("rel_x")), float(record.get("rel_y"))
+    except (TypeError, ValueError):
+        return None
+    if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
+        return None  # a learned click outside its own box is not learned
     rect = entry.get("rect") or {}
     return {
         "action": "type" if record["kind"] == "text" else "click",
         "text": str(answer).strip() if record["kind"] == "text" else "",
         "option": record.get("option", ""),
         "page_point": {
-            "x": (rect.get("x") or 0) + record.get("rel_x", 0.5) * (rect.get("width") or 0),
-            "y": (rect.get("y") or 0) + record.get("rel_y", 0.5) * (rect.get("height") or 0),
+            "x": (rect.get("x") or 0) + rel_x * (rect.get("width") or 0),
+            "y": (rect.get("y") or 0) + rel_y * (rect.get("height") or 0),
         },
     }

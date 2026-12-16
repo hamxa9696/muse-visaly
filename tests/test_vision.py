@@ -141,7 +141,7 @@ class GeometryAndLearningTests(unittest.TestCase):
         viewport = {"width": 1000, "height": 800}
         crop = vision.crop_for({"x": 100, "y": 200, "width": 300, "height": 60},
                                viewport)
-        self.assertEqual(crop, {"x": 76, "y": 136, "width": 348, "height": 148})
+        self.assertEqual(crop, {"x": 76, "y": 146, "width": 348, "height": 138})
         self.assertIsNone(vision.crop_for(
             {"x": 100, "y": 900, "width": 300, "height": 60}, viewport))
         self.assertIsNone(vision.crop_for(None, viewport))

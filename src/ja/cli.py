@@ -249,6 +249,23 @@ def parser():
     live_fixture.add_argument("--id", default="live-capture-1")
     live_fixture.add_argument("--out-dir", type=Path,
                               help="write <id>.html and <id>.manifest.json here")
+    # Vision benchmark (Bit 17): stub guardrail proof by default; --writer
+    # or --local renders the cases and scores a real proposer on this
+    # computer. Bench images are fictional controls, never answers.
+    vision_bench = form_steps.add_parser(
+        "vision-bench", parents=[shared],
+        help="measure vision rescue quality: stub failure shapes, or your "
+             "writer/local model on drawn-control cases (unsafe must be 0)")
+    vision_bench.add_argument("--writer", action="store_true",
+                              help="score your configured writer CLI")
+    vision_bench.add_argument("--local", action="store_true",
+                              help="score the local model named by "
+                                   "VISALY_LOCAL_VISION_MODEL (Ollama on "
+                                   "this computer; nothing is downloaded)")
+    vision_bench.add_argument("--limit", type=int,
+                              help="only the first N cases (real proposers)")
+    vision_bench.add_argument("--out", type=Path,
+                              help="write the markdown report here")
     # Non-web forms (Bit 14): PDF/DOCX filled copies, email drafts.
     # Nothing is submitted or sent; the candidate reviews and sends.
     document = form_steps.add_parser(
@@ -373,6 +390,38 @@ def doctor(smoke_test):
         return 2, report
 
 
+
+def _vision_bench(args):
+    from . import guide, visionbench  # noqa: PLC0415
+
+
+    stubs = visionbench.run_stubs()
+    real, real_name = None, ""
+    if args.writer or args.local:
+        if args.local:
+            proposer = guide.local_vision_proposer()
+            real_name = "local model (VISALY_LOCAL_VISION_MODEL)"
+            if proposer is None:
+                raise ValueError(
+                    "No local vision model is named. Set "
+                    "VISALY_LOCAL_VISION_MODEL to a model you "
+                    "already run in Ollama on this computer; "
+                    "Visaly downloads nothing.")
+        else:
+            proposer = guide.vision_proposer(hosts.detect_host())
+            real_name = "writer CLI"
+            if proposer is None:
+                raise ValueError(
+                    "No vision-capable writer is configured.")
+        real = visionbench.run_real(proposer, limit=args.limit)
+    report = visionbench.report_markdown(stubs, real, real_name)
+    if args.out:
+        args.out.write_text(report, "utf-8")
+    return 0, {"stubs": stubs,
+               "real": real["summary"] if real else None,
+               "report": report,
+               "file": str(args.out) if args.out else ""}
+
 def execute(args):
     if args.command == "doctor":
         return doctor(args.render)
@@ -434,6 +483,8 @@ def execute(args):
                 )
             languages = json.loads(revision["profile_json"]).get("languages", {})
         return 0, resolve_market(job, languages).summary()
+    if args.command == "forms" and args.action == "vision-bench":
+        return _vision_bench(args)  # fictional cases; no candidate needed
     default_candidate = os.environ.get("JA_CANDIDATE")
     current = data_root() / ".current"
     if not default_candidate and current.is_file():

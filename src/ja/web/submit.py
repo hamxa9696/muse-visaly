@@ -200,7 +200,8 @@ def send(app_id):
     forms.advisor = guide.advisor(host, run.logger(folder))
     # vision rescue (Bit 8): only ledger leftovers, crop to the candidate's
     # own writer, worker executes and verifies; no writer, no vision
-    forms.vision_proposer = guide.vision_proposer(host, run.logger(folder))
+    forms.vision_proposer = (guide.vision_proposer(host, run.logger(folder))
+                             or guide.local_vision_proposer())
     try:
         result = run.submit(folder, app_id, date.today(), submitter, host=host)
     except Exception as error:  # noqa: BLE001 - every stop becomes a 'needs you' card

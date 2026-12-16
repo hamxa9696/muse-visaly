@@ -627,12 +627,33 @@ structure lesson (hash only, never exported, undoable) when the candidate
 answers it inline; sensitive/consent/other-person wordings teach nothing.
 Bench: 2 of 5 remaining misses propose correctly, none wrongly.
 
-## Bit 17 — Vision quality / local model
+## Bit 17 — Vision quality / local model — DONE
 
-Improve Bit 8 rescue quality from live vision failures: better crops,
-second-look discipline, confidence calibration, and a local vision model
-only if it fits the 8 GB budget and beats the writer path measurably.
-Signature/robot/sign-in/sensitive controls remain never touched.
+Benchmark before belief: `src/ja/visionbench.py` + `ja forms vision-bench`
+score 32 labelled drawn-control cases (choice/rating/slider/toggle/text/
+dropdown, light/dark, small/large) through the real guardrails. Stub
+proposers prove the guardrails deterministically (perfect 32/32 hits,
+offset 32/32, hallucinated-extra and duplicate-point 0 unsafe,
+wrong-label parks 32/32; centre-pull/swapped geometry is measured as
+unsafe, not hidden). `--writer` / `--local` render the cases and score a
+real proposer on the candidate's computer; unsafe must be zero.
+Hardening from perturbation failures: per-kind confidence floors
+(text/slider 0.85, toggle/dropdown 0.8, choice/rating 0.75), confidence
+must be a real share, crop-edge points and too-close choices park,
+wrong-question labels park, rating choices ordered left-to-right,
+jumbled slider scales park, dropdown opening click needs 0.88,
+learned clicks outside their box refused, crop top-pad scaled/capped
+for privacy, and a confirmation look after a choice click (right choice
+visibly selected, or park and never learn). Local-model evaluation in
+`docs/VISION-LOCAL.md`: Moondream2/SmolVLM2/Qwen2.5-VL-3B (research
+licence — ruled out)/OmniParser weighed on size, licence, 8 GB fit;
+decision is no bundled/mandatory download, writer stays primary, plus an
+optional localhost-only Ollama proposer (`VISALY_LOCAL_VISION_MODEL`,
+candidate's own model, graceful absence) used only without writer
+vision. Also fixed a pre-existing `guided` name shadow in forms.py that
+broke the walker when boxes parked. Signature/robot/sign-in/sensitive
+controls remain never touched. Real model quality remains to be measured
+on the candidate's writer/machine and live forms (Bits 11/12).
 
 ## Bit 18 — Pre-submit trust check
 

@@ -652,6 +652,24 @@ read back, and walker browser tests need a sandbox-capable machine (CI
 Mac/Windows) — locally verified with sandbox off in a throwaway copy,
 product code unchanged.
 
+### Vision quality, measured (Bit 17)
+
+`ja forms vision-bench` scores 32 labelled drawn-control cases through
+the same validation/execution guardrails: stub failure shapes by default
+(perfect/offset/hallucinated/duplicate/wrong-label all end hit-or-park,
+never unsafe; centre-pull/swapped geometry is measured honestly), and
+`--writer` or `--local` renders the cases to score a real proposer on
+this computer — unsafe clicks must be zero. Guardrails hardened from the
+bench: per-kind confidence floors, edge/close-choice/wrong-label
+rejection, rating order, slider-scale monotonicity, high-confidence
+dropdown opening, learned-click bounds, privacy-scaled crop padding, and
+a confirmation look after a choice click. Local models were evaluated
+on paper (`docs/VISION-LOCAL.md`): no bundled download; an optional
+localhost-only Ollama proposer (`VISALY_LOCAL_VISION_MODEL`, a model the
+candidate already runs) backs up only when no writer vision exists.
+Real eyesight is proven by running the bench with the candidate's own
+writer/model, and ultimately on live forms.
+
 ## The learning database: structure only, opt-in (Muse Visaly Bit 9)
 
 Bits 1–8 each learned something in their own corner: episodes, operator
