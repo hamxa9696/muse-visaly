@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+python_bin="${JA_PYTHON:-python3}"
+codex_dir="${CODEX_HOME:-$HOME/.codex}"
+claude_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+bin_dir="${JA_BIN_DIR:-$HOME/.local/bin}"
+
+"$python_bin" -c 'import sys; sys.exit("Rolecraft requires Python 3.11 or later.") if sys.version_info < (3, 11) else None'
+
+targets=()
+if command -v codex >/dev/null 2>&1 || [[ -d "$codex_dir" ]]; then
+  targets+=("$codex_dir/skills/rolecraft")
+fi
+if command -v codex >/dev/null 2>&1 || [[ -d "$HOME/.agents" ]]; then
+  targets+=("$HOME/.agents/skills/rolecraft")
+fi
+if command -v claude >/dev/null 2>&1 || [[ -d "$claude_dir" ]]; then
+  targets+=("$claude_dir/skills/rolecraft")
+fi
+for path in "$bin_dir/ja" "$bin_dir/visaly" ${targets[@]+"${targets[@]}"}; do
+  expected="$root/skill"
+  if [[ "$path" == "$bin_dir/ja" ]]; then expected="$root/.venv/bin/ja"; fi
+  if [[ "$path" == "$bin_dir/visaly" ]]; then expected="$root/.venv/bin/visaly"; fi
+  if [[ -e "$path" || -L "$path" ]]; then
+    if [[ ! -L "$path" || "$(readlink "$path")" != "$expected" ]]; then
+      printf 'Existing path needs to be moved before installation: %s\n' "$path" >&2
+      exit 2
+    fi
+  fi
+done
+
+venv="$root/.venv"
+if [[ -e "$venv" || -L "$venv" ]]; then
+  if [[ -L "$venv" || ! -f "$venv/.rolecraft-managed" ]]; then
+    printf 'Existing virtual environment is outside this installer’s ownership: %s\n' "$venv" >&2
+    exit 2
+  fi
+fi
+"$python_bin" -m venv "$venv"
+touch "$venv/.rolecraft-managed"
+"$venv/bin/python" -m pip install --quiet --upgrade pip
+# the engine and the `ja` command, PDF printing, and the Visaly app
+"$venv/bin/python" -m pip install -e "$root[render,web]"
+if [[ -n "${JA_CHROMIUM:-}" ]]; then
+  JA_CHROMIUM="$(command -v "$JA_CHROMIUM")"
+  export JA_CHROMIUM
+fi
+# Visaly's own form window needs Playwright's Chromium (Google Chrome no longer loads a helper
+# from a folder), so it is installed even when JA_CHROMIUM names another browser for PDFs.
+"$venv/bin/python" -m playwright install chromium
+"$venv/bin/ja" doctor --render
+if [[ -n "${JA_CHROMIUM:-}" ]]; then
+  printf '%s\n' "$JA_CHROMIUM" > "$venv/rolecraft-chromium"
+fi
+(
+  umask 077
+  mkdir -p "${JA_DATA_HOME:-$HOME/job-apply-data}/candidates"
+)
+mkdir -p "$bin_dir"
+if [[ ! -L "$bin_dir/ja" ]]; then ln -s "$root/.venv/bin/ja" "$bin_dir/ja"; fi
+if [[ ! -L "$bin_dir/visaly" ]]; then ln -s "$root/.venv/bin/visaly" "$bin_dir/visaly"; fi
+for path in ${targets[@]+"${targets[@]}"}; do
+  mkdir -p "$(dirname -- "$path")"
+  if [[ ! -L "$path" ]]; then ln -s "$root/skill" "$path"; fi
+done
+case ":$PATH:" in
+  *":$bin_dir:"*) ;;
+  *) printf 'Add %s to PATH to run ja and visaly by name (or use the full path below).\n' "$bin_dir" ;;
+esac
+printf '\n'
+# the writer: Claude Code or Codex on the candidate's own plan (installed and signed in once)
+writers=0
+"$venv/bin/python" -m ja.writer_check || writers=$?
+if [[ "$writers" == 3 && -t 0 && -z "${CI:-}" ]]; then
+  read -r -p 'Install Claude Code now with the official installer from claude.ai? [y/N] ' answer
+  if [[ "$answer" =~ ^([yY]|yes)$ ]]; then
+    curl -fsSL https://claude.ai/install.sh | bash
+    printf 'Claude Code is installed. Open a new terminal, run: claude   then type /login to sign in.\n'
+  else
+    printf "Skipped. Visaly's Writer step shows how to install Codex or Claude when you are ready.\n"
+  fi
+fi
+printf '\nRolecraft and Visaly are installed.\n'
+printf '  Start Visaly:   %s/visaly   (opens http://127.0.0.1:8765 in your browser)\n' "$bin_dir"
