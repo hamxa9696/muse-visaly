@@ -519,6 +519,42 @@ We use cookies to improve your experience. <button onclick="document.title='ACCE
 <div id=prefs hidden><label><input type=checkbox checked disabled> Strictly necessary</label>
 <button onclick="document.getElementById('cookie-banner').remove(); document.body.dataset.declined='yes'">Reject non-essential cookies</button>
 </div></div>""",
+    # OneTrust shape: decline behind Cookie Settings, optional toggles on
+    "onetrust": FORM + """<div id=onetrust-banner-sdk style="position:fixed;bottom:0;left:0;right:0;background:#eee">
+We use cookies. <button onclick="document.title='ACCEPTED'">Accept All Cookies</button>
+<button onclick="document.getElementById('prefs').hidden=false">Cookie Settings</button>
+<div id=prefs hidden><label><input type=checkbox checked disabled> Strictly Necessary Cookies</label>
+<label><input type=checkbox id=analytics checked> Analytics Cookies</label>
+<label><input type=checkbox id=marketing checked> Marketing Cookies</label>
+<button onclick="document.body.dataset.declined='saved:'+document.getElementById('analytics').checked+
+':'+document.getElementById('marketing').checked;
+document.getElementById('onetrust-banner-sdk').remove()">Confirm My Choices</button></div></div>""",
+    # an accept-only corner notice: not blocking, so consent is left to the candidate
+    "cornerok": FORM + """<div id=cookie-banner style="position:fixed;bottom:10px;right:10px;width:220px;background:#eee">
+We use cookies. <button onclick="document.body.dataset.accepted='yes'">OK</button></div>""",
+    # a newsletter popup over the Apply button
+    "newsletter": """<title>Job</title><main><h1>Data Analyst</h1>
+<button onclick="document.getElementById('f').hidden=false">Apply now</button></main>
+<div class=newsletter-popup style="position:fixed;inset:80px;background:#fff;z-index:9">
+<h2>Sign up for job alerts</h2><label>Email <input type=email></label>
+<button onclick="this.parentNode.remove(); document.body.dataset.dismissed='yes'">No thanks</button></div>
+<div id=f hidden>""" + FORM + "</div>",
+    # postings with no form to fill
+    "alreadyapplied": """<title>Job</title><main><h1>Data Analyst</h1>
+<p>You have already applied for this job.</p></main>""",
+    "expiredjob": """<title>Job</title><main><h1>Data Analyst</h1>
+<p>This job is no longer available.</p></main>""",
+    "emailapply": """<title>Job</title><main><h1>Data Analyst</h1>
+<p>Apply by email with your CV: <a href="mailto:jobs@northwind.example">jobs@northwind.example</a></p></main>""",
+    # Apply only in a sticky header / mobile menu
+    "stickyapply": """<title>Job</title><header style="position:sticky;top:0"><nav>
+<button onclick="document.getElementById('f').hidden=false">Apply now</button></nav></header>
+<main><h1>Data Analyst</h1><p>About the role.</p></main><div id=f hidden>""" + FORM + "</div>",
+    # double Apply: manual beside Apply with LinkedIn
+    "doubleapply": """<title>Job</title><main><h1>Data Analyst</h1>
+<button onclick="document.title='LINKEDIN'">Apply with LinkedIn</button>
+<button onclick="document.getElementById('f').hidden=false">Apply manually</button></main>
+<div id=f hidden>""" + FORM + "</div>",
     # the posting's own button named only for a screen reader, and another job's "Apply now"
     # in a list of similar jobs beside it
     "semantic": """<title>Data Analyst</title><main><h1>Data Analyst</h1><p>Northwind Ltd</p>
@@ -1662,6 +1698,47 @@ class HelperInABrowserTests(unittest.TestCase):
         self.assertEqual("yes", page.evaluate("document.body.dataset.declined"))
         self.assertNotEqual("ACCEPTED", page.title())
         self.assertFilled(page, "c00c1e")
+
+    def test_onetrust_toggles_are_turned_off_before_saving(self):
+        self.fill("07e7a5", "/onetrust/07e7a5")
+        page = self.page("/onetrust/07e7a5")
+        self.assertEqual("saved:false:false", page.evaluate("document.body.dataset.declined"))
+        self.assertNotEqual("ACCEPTED", page.title())
+        self.assertFilled(page, "07e7a5")
+
+    def test_a_corner_accept_only_banner_is_left_for_the_candidate(self):
+        result = self.fill("c04e42", "/cornerok/c04e42")
+        page = self.page("/cornerok/c04e42")
+        self.assertIsNone(page.evaluate("document.body.dataset.accepted || null"))
+        self.assertEqual("left-for-candidate", result.get("consent"))
+        self.assertFilled(page, "c04e42")
+
+    def test_a_newsletter_popup_over_apply_is_dismissed(self):
+        result = self.fill("9e451e", "/newsletter/9e451e")
+        self.assertTrue(result["ok"], result)
+        page = self.page("/newsletter/9e451e")
+        self.assertEqual("yes", page.evaluate("document.body.dataset.dismissed"))
+        self.assertFilled(page, "9e451e")
+
+    def test_already_applied_and_expired_and_email_postings_park_plainly(self):
+        for name, kind in (("alreadyapplied", "already_applied"),
+                           ("expiredjob", "expired"), ("emailapply", "email_apply")):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError) as caught:
+                    self.fill("a9911e", f"/{name}/a9911e")
+                self.assertTrue(str(caught.exception), kind)
+
+    def test_apply_in_a_sticky_header_opens_the_form(self):
+        result = self.fill("571c41", "/stickyapply/571c41")
+        self.assertTrue(result["ok"], result)
+        self.assertFilled(self.page("/stickyapply/571c41"), "571c41")
+
+    def test_apply_manually_wins_over_apply_with_linkedin(self):
+        result = self.fill("d0b1e5", "/doubleapply/d0b1e5")
+        self.assertTrue(result["ok"], result)
+        page = self.page("/doubleapply/d0b1e5")
+        self.assertNotEqual("LINKEDIN", page.title())
+        self.assertFilled(page, "d0b1e5")
 
     def test_an_apply_button_named_for_screen_readers_opens_the_form_never_a_similar_job(self):
         result = self.fill("5e0a1c", "/semantic/5e0a1c")

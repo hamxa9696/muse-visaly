@@ -92,9 +92,10 @@ class CookieBannerTests(unittest.TestCase):
             "Accept only essential cookies</button></div>")
         self.assertEqual(("Accept only essential cookies", "no"), (pressed, seen))
 
-    def test_a_banner_with_only_ok_is_accepted(self):
+    def test_a_blocking_banner_with_only_ok_is_accepted(self):
         pressed, seen = self.answer(
-            "<div class=notice>This website uses cookies. <button onclick=\"document.body.dataset."
+            "<div id=cookie-banner style='position:fixed;bottom:0;left:0;right:0'>"
+            "This website uses cookies. <button onclick=\"document.body.dataset."
             "said='ok'; this.parentNode.remove()\">OK</button></div>")
         self.assertEqual(("OK", "ok"), (pressed, seen))
 

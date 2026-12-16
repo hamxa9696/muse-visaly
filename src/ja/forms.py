@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import desktop, fillsession, ledger, naming, stage
+from . import desktop, fillsession, gettoform, ledger, naming, stage
 from .discovery import safe_url
 from .inputs import digest
 from .market import skill_root
@@ -821,60 +821,216 @@ def blockers(page, fields=None):
         )
 
 
-DECLINE_COOKIES = """(accept) => {
+# Consent handling (Bit 6), the automatic walker's twin of fill.js: decline
+# first, Manage layers opened, optional toggles turned off before saving,
+# accept only when a banner offers no decline and is actually blocking.
+# Detector patterns are Visaly's own (gettoform.CMP_SELECTORS); no
+# Consent-O-Matic rules are copied (no verifiable licence).
+DECLINE_COOKIES = """(opts) => {
+  const accept = !!(opts && opts.accept), managed = !!(opts && opts.managed);
   const sure = /^(decline all|reject all|refuse all|deny all|decline optional cookies|reject optional cookies|only necessary|necessary only|use necessary cookies only|reject non-essential|decline non-essential|reject all cookies|decline all cookies|accept only essential cookies|accept only necessary cookies|accept essential cookies|accept necessary cookies|allow necessary cookies only|allow essential cookies only|only accept necessary cookies|necessary cookies only|essential cookies only|continue without accepting|alle ablehnen|nur notwendige( cookies)?|nur essenzielle cookies|nur erforderliche cookies|tout refuser|refuser tout|continuer sans accepter|alles weigeren|alleen noodzakelijke? cookies|alleen noodzakelijk|rifiuta tutti|rechazar todo|rechazar todas)$/i;
   const maybe = /^(decline|reject|refuse|deny|ablehnen|refuser|weigeren|rifiuta|rechazar|recusar|rejeitar)$/i;
   const yes = /^(accept|accept all|accept all cookies|accept cookies|allow all|allow all cookies|allow cookies|i accept|agree|i agree|agree and close|accept (and|&) close|ok|okay|got it|i understand|understood|alle akzeptieren|akzeptieren|zustimmen|alle zulassen|einverstanden|tout accepter|accepter|j'accepte|accepter et fermer|alles accepteren|accepteren|akkoord|accetta|accetta tutti|accetto|aceptar|aceptar todo|aceptar todas|aceitar|aceitar todos)[.!]?$/i;
-  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const manage = /^(manage|customi[sz]e|personali[sz]e|adjust|change|more|show|view|set)?\\s*(cookie |my |your )?(settings|preferences|options|choices|purposes|cookies)$|^(cookie )?(settings|preferences)$|^(manage|customi[sz]e)\\b|einstellungen|anpassen|personnaliser|parametres|instellingen|aanpassen|personalizza|preferenze|configurar|personalizar|gestionar|ajustes/i;
+  const keep = /^(save|confirm|accept|allow)( my| the)? (choices|selection|settings|preferences|current settings)$|^(save|confirm)( and (close|exit|continue))?$/i;
+  const BANNER = %r;
+  const shown = (e) => { const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const about = (e) => { for (let n = e, i = 0; n && i < 7; n = n.parentElement, i++) {
-      if (/cookie/i.test((n.innerText || '').slice(0, 1500) + n.id + n.className)) return true; } return false; };
+      if (/cookie/i.test((n.innerText || '').slice(0, 1500) + n.id + n.className)) return true;
+      if (n.matches && n.matches(BANNER)) return true; } return false; };
   const all = (root, out = []) => { out.push(...root.querySelectorAll('button, [role=button], a'));
-    for (const n of root.querySelectorAll('*')) if (n.shadowRoot) all(n.shadowRoot, out); return out; };
-  const buttons = all(document).filter((e) => { const text = (e.innerText || '').trim();
-    return text && text.length <= 45 && shown(e) && getComputedStyle(e).pointerEvents !== 'none'; });
+    for (const n of root.querySelectorAll('*')) {
+      if (n.shadowRoot) all(n.shadowRoot, out);
+      else if (n.tagName === 'IFRAME') { try {
+        if (n.contentDocument && n.contentDocument.body) all(n.contentDocument, out);
+      } catch (err) {} } }
+    return out; };
+  const text = (e) => (e.getAttribute('aria-label') || e.innerText || '').trim();
+  const buttons = all(document).filter((e) => { const t = text(e);
+    return t && t.length <= 60 && shown(e) && getComputedStyle(e).pointerEvents !== 'none'; });
+  const cmpOf = (e) => { let said = '';
+    for (let n = e, i = 0; n && i < 7; n = n.parentElement, i++)
+      said += ' ' + (n.id || '') + ' ' + (typeof n.className === 'string' ? n.className : '');
+    const marks = [['onetrust',/onetrust|optanon/],['cookiebot',/cookiebot|cybot/],
+      ['usercentrics',/usercentrics/],['didomi',/didomi/],['trustarc',/trustarc|truste/],
+      ['sourcepoint',/sourcepoint|sp_message/],['quantcast',/quantcast|qc-cmp/],
+      ['civic',/ccc-/],['osano',/osano/],['termly',/termly/],['iubenda',/iubenda/],
+      ['cookieyes',/cky-/],['complianz',/cmplz/],['borlabs',/borlabs/],
+      ['axeptio',/axeptio/],['klaro',/klaro/],['securiti',/securiti/],['ketch',/ketch/]];
+    for (const [name, re] of marks) if (re.test(said.toLowerCase())) return name;
+    return ''; };
+  const blocks = (e) => { let box = e;
+    for (let n = e, i = 0; n && i < 7; n = n.parentElement, i++)
+      if (n.matches && n.matches(BANNER)) { box = n; break; }
+    const r = box.getBoundingClientRect(), st = getComputedStyle(box);
+    if (box.getAttribute && (box.getAttribute('aria-modal') === 'true' ||
+        box.getAttribute('role') === 'alertdialog')) return true;
+    if (document.body && /hidden/.test(getComputedStyle(document.body).overflow) &&
+        r.width > innerWidth * 0.5) return true;
+    if ((st.position === 'fixed' || st.position === 'sticky') &&
+        r.width > innerWidth * 0.6 && r.height > 16) return true;
+    return r.width > innerWidth * 0.5 && r.height > innerHeight * 0.4 &&
+      r.top < innerHeight / 2 && r.bottom > innerHeight / 2; };
+  const turnOffOptional = () => {
+    const OPTIONAL = /analytics|marketing|advertis|tracking|performance|functional|personal|social|targeting|statistics|preferences|third.party|partner/i;
+    const NECESSARY = /strictly necessary|necessary|essential|required|always active|always on/i;
+    const scan = (root) => { for (const el of root.querySelectorAll(
+        'input[type=checkbox], [role=switch], [role=checkbox]')) {
+        if (!shown(el) || el.disabled || !about(el)) continue;
+        if (!(el.checked === true || el.getAttribute('aria-checked') === 'true')) continue;
+        const label = (el.getAttribute('aria-label') || '') + ' ' +
+          ((el.closest('label, li, div') || el).innerText || '');
+        if (NECESSARY.test(label) && !OPTIONAL.test(label)) continue;
+        el.click(); }
+      for (const n of root.querySelectorAll('*')) if (n.shadowRoot) scan(n.shadowRoot); };
+    scan(document); };
   for (const e of buttons) {
-    const text = (e.innerText || '').trim();
-    if ((sure.test(text) || maybe.test(text)) && about(e)) { e.click(); return text; }
+    const t = text(e);
+    if ((sure.test(t) || maybe.test(t)) && about(e)) {
+      if (managed) turnOffOptional();
+      e.click(); return {label: t, outcome: 'declined', cmp: cmpOf(e)}; }
   }
-  // a banner with no way to decline blocks the page until it is answered: accept it then,
-  // after a few seconds in which a decline button could still have appeared ('' = wait)
+  if (managed) for (const e of buttons) {
+    if (keep.test(text(e)) && about(e)) { turnOffOptional(); e.click();
+      return {label: text(e), outcome: 'declined', cmp: cmpOf(e)}; }
+  }
   for (const e of buttons) {
-    const text = (e.innerText || '').trim();
-    if (yes.test(text) && about(e)) { if (!accept) return ''; e.click(); return text; }
+    if (manage.test(text(e)) && about(e) && !e.dataset.visalyManaged) {
+      e.dataset.visalyManaged = '1'; e.click();
+      return {label: text(e), outcome: 'manage', cmp: cmpOf(e)}; }
   }
-  // a banner that is still sliding in: its decline button exists but has no size yet
+  for (const e of buttons) {
+    const t = text(e);
+    if (yes.test(t) && about(e)) {
+      if (!blocks(e)) return {label: t, outcome: 'left-for-candidate', cmp: cmpOf(e)};
+      if (!accept) return {label: '', outcome: 'wait', cmp: cmpOf(e)};
+      e.click(); return {label: t, outcome: 'accepted-blocking', cmp: cmpOf(e)}; }
+  }
   for (const e of document.querySelectorAll('button, [role=button]')) {
-    if (sure.test((e.textContent || '').trim()) && !shown(e)) return '';
+    if (sure.test((e.textContent || '').trim()) && !shown(e))
+      return {label: '', outcome: 'wait', cmp: ''};
   }
   return null;
-}"""
+}""" % gettoform.CMP_SELECTORS
 
 
 COOKIE_BANNER = ("[data-ui^='cookie-consent'], #onetrust-banner-sdk, #CybotCookiebotDialog, "
-                 "[id*='cookie-banner' i], [class*='cookie-banner' i], [aria-label*='cookie' i]")
+                 "[id*='cookie-banner' i], [class*='cookie-banner' i], [aria-label*='cookie' i], "
+                 + gettoform.CMP_SELECTORS)
+
+# The last banner outcome on this page, for the recipe memory.
+last_consent = {}
 
 
-def decline_cookies(page):
-    """Answer a cookie banner, which left open covers the Apply button: its decline button
-    when it has one; a banner that offers no way to decline is accepted, once it has had a
-    few seconds to show a decline button. Returns the label pressed, or None."""
+def decline_cookies(page, folder=None):
+    """Answer a cookie banner decline-first: reject/necessary-only wherever
+    it exists, Manage layers opened (up to three) with optional toggles
+    turned off before saving. An accept-only banner is accepted only when
+    it is actually blocking the form, after a few seconds in which a
+    decline could still appear; a corner notice is left for the candidate.
+    Returns the label pressed, or None. Outcome remembered per host."""
+    global last_consent
+    managed = 0
     try:
         for attempt in range(24):
-            pressed = page.evaluate(DECLINE_COOKIES, attempt >= 8)
-            if pressed:
-                # the banner goes when it goes; do not sleep a fixed half second
+            got = page.evaluate(
+                DECLINE_COOKIES, {"accept": attempt >= 8, "managed": managed > 0})
+            if got and got.get("outcome") == "manage" and managed < 3:
+                managed += 1
+                page.wait_for_timeout(250)
+                continue
+            if got and got.get("outcome") in (
+                    "declined", "accepted-blocking", "left-for-candidate"):
+                last_consent = {"outcome": got["outcome"], "cmp": got.get("cmp") or "",
+                                "host": urlsplit(page.url).hostname or ""}
+                if folder:
+                    gettoform.remember_consent(
+                        folder, last_consent["host"], got["outcome"], got.get("cmp") or "")
+                if got["outcome"] == "left-for-candidate":
+                    return None
                 try:
                     page.wait_for_function(
                         "() => !document.querySelector(%r)" % COOKIE_BANNER, timeout=500)
                 except Exception:  # noqa: BLE001,S110 - still there: the caller copes
                     pass
-                return pressed
-            if pressed is None and not page.locator(COOKIE_BANNER).count():
+                return got.get("label") or None
+            if got is None and not page.locator(COOKIE_BANNER).count():
                 return None
             page.wait_for_timeout(250)  # the banner is there but not ready to be pressed
     except Exception:  # noqa: BLE001, S110 - no banner, or the page is still loading
         pass
     return None
+
+
+DISMISS_OVERLAYS = """() => {
+  const OVERLAY = '[class*=newsletter i], [id*=newsletter i], [class*=popup i], [id*=popup i], ' +
+    '[class*=modal i], [id*=modal i], [class*=chat-widget i], [id*=chat-widget i], ' +
+    '[class*=intercom i], [id*=intercom i], [class*=drift i], [class*=crisp i], ' +
+    '[class*=tawk i], [class*=zendesk i], [class*=hubspot-messages i], ' +
+    '[class*=app-banner i], [class*=smartbanner i], [class*=survey i], [id*=survey i], ' +
+    '[class*=feedback-widget i], [aria-label*=newsletter i], [aria-label*=chat i]';
+  const WORDS = /newsletter|subscribe|sign up for (our|job) alerts|job alerts|get the app|download (our|the) app|chat with us|need help|how can we help|take (our|a) survey|feedback|rate your experience|before you go|special offer/i;
+  const CLOSE = /^(close|dismiss|no thanks|no, thanks|not now|maybe later|skip|continue to (site|website)|x|\u00d7|\u2715)$/i;
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  let dismissed = 0;
+  const all = (root, out = []) => { out.push(...root.querySelectorAll('button, [role=button], a'));
+    for (const n of root.querySelectorAll('*')) {
+      if (n.shadowRoot) all(n.shadowRoot, out);
+      else if (n.tagName === 'IFRAME') { try {
+        if (n.contentDocument && n.contentDocument.body) all(n.contentDocument, out);
+      } catch (err) {} } }
+    return out; };
+  for (const el of all(document)) {
+    if (dismissed >= 4 || !shown(el)) continue;
+    const label = (el.getAttribute('aria-label') || el.innerText || '').trim().toLowerCase();
+    if (!CLOSE.test(label) && !/close|dismiss/.test(label)) continue;
+    const box = el.closest(OVERLAY);
+    if (!box) continue;
+    const text = (box.innerText || '').slice(0, 1200);
+    if (!WORDS.test(text + ' ' + box.id + ' ' + box.className)) continue;
+    if (box.querySelector('input[type=password], input[type=file], textarea, select')) continue;
+    if (/sign in|log in|verification code|cookie|consent|required|error/i.test(text)) continue;
+    if (box.querySelectorAll('input:not([type=hidden])').length > 1) continue;
+    dismissed += 1;
+    el.click();
+  }
+  return dismissed;
+}"""
+
+
+def dismiss_overlays(page):
+    """Close non-essential overlays (newsletter/chat/app/survey) standing
+    over the form. Never a form, sign-in, consent or validation dialog."""
+    try:
+        return page.evaluate(DISMISS_OVERLAYS) or 0
+    except Exception:  # noqa: BLE001, S110 - page still changing
+        return 0
+
+
+ROUTE_TEXT = """() => {
+  const main = document.querySelector('main, article, [role=main]') || document.body;
+  return {text: (main.innerText || '').slice(0, 6000),
+          hrefs: [...document.querySelectorAll('a[href]')].map(a => a.href).slice(0, 200)};
+}"""
+
+
+def route_stop(page):
+    """A posting that announces no form to fill (already applied, closed,
+    email-only, age gate, paywall, geo wall): park with the plain reason."""
+    try:
+        got = page.evaluate(ROUTE_TEXT)
+    except Exception:  # noqa: BLE001 - page still changing
+        return ""
+    kind = gettoform.classify_route(got.get("text") or "", got.get("hrefs") or [])
+    if kind:
+        reason = gettoform.ROUTE_STOPS[kind]
+        if kind == "email_apply":
+            email = gettoform.email_of(got.get("hrefs") or [])
+            if email:
+                reason = reason.replace("the address on the posting", email)
+        raise ValueError(f"ROUTE_{kind.upper()}: {reason}")
+    return ""
 
 
 WRITTEN = {"text", "email", "tel", "textarea", "file", "url"}
@@ -924,6 +1080,8 @@ def open_form(page, labels):
             if is_form(inspect(page)):
                 return True
             decline_cookies(page)
+            dismiss_overlays(page)
+            route_stop(page)
             _label, control = button(page, labels, roles=("button", "link"), same_ok=True)
             if not control:
                 return False
@@ -975,6 +1133,7 @@ def settle(page):
     except Exception:  # noqa: BLE001, S110 - mid-navigation: inspect will see
         pass
     decline_cookies(page)
+    dismiss_overlays(page)
 
 
 def button(page, labels, roles=("button",), same_ok=False):
@@ -1417,6 +1576,10 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
     trace.update(start=[], next=[], submit=[], steps=[], guided={}, proved=[], asked=[])
     stage.say("Finding the application form")
     blockers(page)
+    decline_cookies(page)
+    dismiss_overlays(page)
+    if not is_form(inspect(page)):
+        route_stop(page)
     for _ in range(3):
         fields = inspect(page)
         blockers(page, fields)

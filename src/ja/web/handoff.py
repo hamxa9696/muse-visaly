@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .. import desktop, fillsession, forms, formtypes, hosts, naming, run, screening, tracking
+from .. import desktop, fillsession, forms, formtypes, gettoform, hosts, naming, run, screening, tracking
 from ..applylinks import eures_how, resolve
 from . import state
 
@@ -1041,8 +1041,22 @@ def done(app_id, result, given):
             _resume_others((current or {}).get("host") or (hosts[0] if hosts else ""), app_id)
         else:
             fillsession.record_result(folder, app_id, result)
+    _remember_consent(result)
     _episode_end(app_id, result)
     return True
+
+
+def _remember_consent(result):
+    """The banner outcome the helper reached, kept per host (Bit 6) so the
+    same consent wall is not fought on every visit."""
+    if not isinstance(result, dict):
+        return
+    try:
+        gettoform.remember_consent(state.folder(), result.get("host") or "",
+                                   result.get("consent") or "",
+                                   result.get("cmp") or "")
+    except Exception:  # noqa: BLE001, S110 - memory never stops a fill
+        pass
 
 
 TRACE_KEEP = 2000  # lines of the helper's progress kept (browser/fill-trace.log)
@@ -1097,7 +1111,9 @@ def _episode_end(app_id, result):
 
     if not isinstance(result, dict):
         return
-    if result.get("blocked"):
+    if result.get("route"):
+        outcome = f"route:{result['route']}"
+    elif result.get("blocked"):
         outcome = "blocked"
     elif result.get("signin"):  # a sign-in, robot check, consent or email step first
         outcome = result.get("gate") or "signin"
@@ -1452,6 +1468,7 @@ def open_filled(app_id, say=lambda text: None):
         # durable from here: however long the candidate takes, the session waits
         fillsession.wait_for_candidate(state.folder(), app_id, kind, url=data["url"])
         raise ValueError(fillsession.REASONS[kind])
+    _remember_consent(result)
     opened = result.get("opened") if isinstance(result.get("opened"), dict) else {}
     if opened.get("label"):  # the button that opened the form: tried first here from now on
         forms.remember_start(state.folder(), urlsplit(data["url"]).hostname, _plain(opened["label"], 120),

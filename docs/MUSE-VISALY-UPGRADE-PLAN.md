@@ -196,7 +196,7 @@ bench suite 33.0→27.8s at 45/45, full zoo 55.0s/21 fixtures all held or
 parked. Full suite 717 ran / 1 pre-existing error / 133 skipped
 (baseline 710/1/133). Next: Bit 6.
 
-## Bit 6 — Getting to the form: cookies, overlays, Apply routes
+## Bit 6 — Getting to the form: cookies, overlays, Apply routes — DONE
 
 **Build.** Consent-O-Matic rule import (200+ CMPs) for cookie banners;
 overlay/chat/newsletter dismissal rules; Apply-button scoring extended
@@ -206,6 +206,35 @@ the Bit 1 session.
 **Cases.** Reject hidden behind Manage, accept-only banners, geo walls,
 age gates (park), paywalls (park), similar-jobs rails, Apply via email/
 external ATS handoff.
+
+**Done.** Licence checked first: Consent-O-Matic's repository carries no
+licence we could verify, so no rules/data were copied; the detector/method
+approach was implemented in Visaly's own code (`src/ja/gettoform.py`:
+CMP fingerprints for OneTrust, CookieBot, UserCentrics, Didomi, TrustArc,
+Sourcepoint, Quantcast, Civic, Osano, Termly, Iubenda, CookieYes,
+Complianz, Borlabs, Axeptio, Tarteaucitron, Klaro, CookieScript,
+ConsentManager, Funding Choices, Securiti, Ketch). Decline-first in both
+the helper (fill.js) and the automatic walker (forms.py): Manage layers
+followed up to three deep, optional toggles turned off before saving,
+necessary toggles untouched, banners in shadow roots and same-origin
+frames, reappearing banners re-answered after sign-in/steps. Accept only
+when an accept-only banner actually blocks the form; a corner notice is
+left for the candidate and the form filled around it. Consent outcome
+remembered per host in the site recipe. Non-essential overlays
+(newsletter/job-alert, chat, app-install, survey/feedback) dismissed by
+their own close control; form/sign-in/code/consent/validation dialogs
+never. Route stops park plainly with the Bit 1 session: already applied,
+expired, email-apply (address named), age gate, paywall, geo wall.
+Apply scoring: sticky-header/mobile-menu Apply counted down not out,
+mailto never pressed, more ATS hosts recognised, manual over
+LinkedIn/Indeed and similar-jobs rails unchanged. Fixtures: OneTrust
+toggles, two-layer CookieBot manage, iframe banner, corner vs blocking
+accept-only, newsletter over Apply, sticky Apply, double Apply,
+already-applied/expired/email postings (tests/test_gettoform.py,
+tests/test_filler.py, tests/test_apply_routes.py). Full suite 734 ran /
+1 pre-existing error / 146 skipped (baseline 717/1/133; +17 tests, 13 of
+them browser-gated); bench+zoo render gate 31 tests OK, zoo 21 fixtures
+all held or parked. Next: Bit 7.
 
 ## Bit 7 — Multi-step & conditional forms end-to-end
 

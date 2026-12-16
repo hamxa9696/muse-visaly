@@ -306,7 +306,10 @@ def record_result(folder, app_id, result):
                       reason=("Some required boxes still need you"
                               + (f": {names}" if names else "") + ".")[:300])
     else:
+        # A route stop (Bit 6: already applied, closed, email-only, age gate,
+        # paywall, geo wall) parks with its kind kept, so the card can say why.
         fields.update(state="parked",
+                      gate_kind=(f"route:{result['route']}" if result.get("route") else None),
                       reason=str(result.get("why") or "The form could not be filled in.")[:300])
     return _update(folder, app_id, **fields)
 

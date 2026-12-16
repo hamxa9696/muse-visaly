@@ -12,6 +12,10 @@
 //   and "Apply with LinkedIn" are never pressed), and a cookie banner's button: its decline
 //   button, or, when the banner offers no way to decline and stays in the way, its accept
 //   button; never Submit, Send or any button that sends a form, never a robot check;
+// - gets to the form first (Bit 6): cookie banners declined (behind Manage layers too,
+//   optional toggles turned off; an accept-only banner is answered only when it blocks
+//   the form, otherwise left for the candidate), non-essential overlays dismissed,
+//   already-applied/closed/email-only postings parked with a plain reason;
 // - never fills a sign-in page or a password field;
 // - asks Visaly for any question the saved answers do not cover (the answer bank, the
 //   candidate's standing answers, the AI when needed) and fills the answer;
@@ -604,10 +608,43 @@ async (data) => {
     'tout accepter', 'accepter', "j'accepte", 'accepter et fermer', 'alles accepteren',
     'accepteren', 'akkoord', 'accetta', 'accetta tutti', 'accetto', 'aceptar', 'aceptar todo',
     'aceptar todas', 'aceitar', 'aceitar todos'];
+  // Consent platforms by their own container fingerprints (OneTrust, CookieBot,
+  // UserCentrics, Didomi, TrustArc, Sourcepoint, Quantcast, Civic, Osano, Termly,
+  // Iubenda, CookieYes, Complianz, Borlabs, Axeptio, Tarteaucitron, Klaro,
+  // CookieScript, ConsentManager, Funding Choices, Securiti, Ketch): Visaly's own
+  // patterns from public behaviour, in step with gettoform.CMP_SELECTORS.
   var BANNER = '[id*=cookie i], [class*=cookie i], [id*=consent i], [class*=consent i], ' +
-    '[aria-label*=cookie i], [aria-label*=consent i], [id*=onetrust i], [id*=didomi i], ' +
-    '[id*=usercentrics i], [id*=cookiebot i], [id*=truste i], [class*=cmp i], [id*=cmp i], ' +
-    '[id*=gdpr i], [class*=gdpr i], [class*=privacy-banner i]';
+    '[aria-label*=cookie i], [aria-label*=consent i], [class*=cmp i], [id*=cmp i], ' +
+    '[id*=gdpr i], [class*=gdpr i], [class*=privacy-banner i], ' +
+    '[id*=onetrust i], [class*=onetrust i], [id*=optanon i], [id*=cookiebot i], ' +
+    '[class*=cookiebot i], [id*=cybot i], [id*=usercentrics i], [class*=usercentrics i], ' +
+    '[id*=didomi i], [class*=didomi i], [id*=trustarc i], [class*=trustarc i], ' +
+    '[id*=truste i], [id*=sourcepoint i], [class*=sp_message i], [id*=sp_message i], ' +
+    '[class*=qc-cmp i], [id*=quantcast i], [id*=ccc- i], [class*=ccc- i], ' +
+    '[class*=osano i], [id*=osano i], [class*=termly i], [id*=iubenda i], ' +
+    '[class*=cky- i], [class*=cmplz i], [id*=borlabs i], [class*=borlabs i], ' +
+    '[class*=real-cookie-banner i], [id*=axeptio i], [class*=axeptio i], ' +
+    '[id*=tarteaucitron i], [class*=klaro i], [id*=cookiescript i], ' +
+    '[id*=cmpbox i], [class*=fc-consent i], [class*=securiti i], [id*=ketch i]';
+  var CMP_MARKS = [['onetrust', /onetrust|optanon/], ['cookiebot', /cookiebot|cybot/],
+    ['usercentrics', /usercentrics/], ['didomi', /didomi/], ['trustarc', /trustarc|truste/],
+    ['sourcepoint', /sourcepoint|sp_message/], ['quantcast', /quantcast|qc-cmp/],
+    ['civic', /civic|ccc-/], ['osano', /osano/], ['termly', /termly/],
+    ['iubenda', /iubenda/], ['cookieyes', /cookieyes|cky-/], ['complianz', /complianz|cmplz/],
+    ['borlabs', /borlabs/], ['axeptio', /axeptio/], ['tarteaucitron', /tarteaucitron/],
+    ['klaro', /klaro/], ['cookie-script', /cookiescript/],
+    ['consentmanager', /consentmanager|cmpbox/], ['funding-choices', /fc-consent/],
+    ['securiti', /securiti/], ['ketch', /ketch/]];
+  var consentOutcome = '', consentCmp = '';
+  var cmpOf = function (el) {
+    var box = closestDeep(el, BANNER);
+    var said = ((box && (box.id + ' ' + box.className)) || '') + ' ' +
+      (el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '');
+    for (var i = 0; i < CMP_MARKS.length; i += 1) {
+      if (CMP_MARKS[i][1].test(said.toLowerCase())) { return CMP_MARKS[i][0]; }
+    }
+    return '';
+  };
   // the same wordings, and others like them, by pattern ("Reject non-essential cookies",
   // "Essential cookies only", "Continue without accepting", "Nur notwendige")
   var DECLINES = /^(reject|decline|deny|refuse|disagree)\b|\b(reject|decline|refuse|deny)\b.*\b(all|cookies|optional|non[ -]?essential|additional|tracking|marketing)\b|\b(only|just)\b.*\b(necessary|essential|required|functional)\b|\b(strictly )?(necessary|essential|required|functional)( cookies)? only$|continue without (accepting|agreeing|cookies|consent)|^(accept|allow|use) (only )?(the )?(strictly )?(necessary|essential|required|functional)( cookies)?( only)?$|ablehnen|\bnur (die )?(technisch )?(notwendige|essenzielle|erforderliche)|\brefuser\b|tout refuser|continuer sans accepter|weigeren|alleen (noodzakelijke?|functionele)|rifiuta|solo (necessari|essenziali)|rechazar|solo (necesarias|esenciales)|recusar|rejeitar|apenas (necessarios|essenciais)|hylkaa|vain valttamattomat|endast nodvandiga|avvisa|kun n[oø]dvendige|afvis|avvis|bare n[oø]dvendige/;
@@ -652,13 +689,54 @@ async (data) => {
     [].push.apply(out, [].slice.call(root.querySelectorAll('button, [role=button], a, input[type=button]')));
     [].slice.call(root.querySelectorAll('*')).forEach(function (node) {
       if (node.shadowRoot) { controls(node.shadowRoot, out); }
+      else if (node.tagName === 'IFRAME') {  // a banner/overlay drawn in a frame
+        try {
+          if (node.contentDocument && node.contentDocument.body) {
+            controls(node.contentDocument, out);
+          }
+        } catch (error) { /* another site's frame: left alone */ }
+      }
     });
     return out;
+  };
+  // Is this banner actually in the way? A fixed strip across the page, a modal
+  // over the middle, or a page that will not scroll until it is answered. A
+  // small corner notice is not blocking: an accept-only one is left alone.
+  var bannerBlocks = function (el) {
+    var box = closestDeep(el, BANNER) || el;
+    var r = box.getBoundingClientRect();
+    var style = getComputedStyle(box);
+    if (box.getAttribute && (box.getAttribute('aria-modal') === 'true' ||
+        box.getAttribute('role') === 'alertdialog')) { return true; }
+    if (document.body && /hidden/.test(getComputedStyle(document.body).overflow) &&
+        r.width > innerWidth * 0.5) { return true; }
+    if ((style.position === 'fixed' || style.position === 'sticky') &&
+        r.width > innerWidth * 0.6 && r.height > 16) { return true; }
+    return r.width > innerWidth * 0.5 && r.height > innerHeight * 0.4 &&
+      r.top < innerHeight / 2 && r.bottom > innerHeight / 2;
+  };
+  // Behind Manage, optional purposes often start switched on: turn every
+  // optional toggle off before saving. Strictly-necessary ones (disabled, or
+  // named so) are never touched.
+  var OPTIONAL = /analytics|marketing|advertis|tracking|performance|functional|personal|social|targeting|statistics|preferences|third.party|partner/i;
+  var NECESSARY = /strictly necessary|necessary|essential|required|always active|always on/i;
+  var turnOffOptional = function () {
+    var off = 0;
+    deepAll('input[type=checkbox], [role=switch], [role=checkbox]').forEach(function (el) {
+      if (!shown(el) || el.disabled || !inBanner(el, false)) { return; }
+      var on = el.checked === true || el.getAttribute('aria-checked') === 'true';
+      if (!on) { return; }
+      var label = nameOf(el) + ' ' + words(el.closest('label, li, div') || el);
+      if (NECESSARY.test(label) && !OPTIONAL.test(label)) { return; }
+      el.click();
+      off += 1;
+    });
+    return off;
   };
   // Declined at once where the banner lets you. A banner that shows only an accept is
   // looked at once more a moment later (a decline may still be drawing) and opened at its
   // own "Manage preferences" once, for a decline behind it; only then is it accepted.
-  var declined = 0, bannerWait = false, managed = false;
+  var declined = 0, bannerWait = false, managed = 0, bannerLeft = null;
   var declineCookies = function (last) {
     if (declined >= 3 || (bannerWait && !last)) { return; }
     var said = function (el) { return fold(nameOf(el)).replace(/[.!]+$/, ''); };
@@ -670,14 +748,21 @@ async (data) => {
       var t = said(el);
       return (DECLINE.indexOf(t) >= 0 || DECLINES.test(t)) && inBanner(el, false);
     })[0] || (managed && buttons.filter(function (el) { return KEEP.test(said(el)) && inBanner(el, true); })[0]);
-    if (no) { declined += 1; bannerWait = false; no.click(); return; }
+    if (no) {
+      if (managed) { turnOffOptional(); }
+      declined += 1; bannerWait = false;
+      consentOutcome = 'declined'; consentCmp = cmpOf(no);
+      no.click(); return;
+    }
     var yes = buttons.filter(function (el) { return ACCEPT.indexOf(said(el)) >= 0 && inBanner(el, true); })[0];
-    if (!yes) { bannerWait = false; return; }
-    var manage = !managed && buttons.filter(function (el) {
-      return MANAGE.test(said(el)) && inBanner(el, true);
+    if (!yes) { bannerWait = false; bannerLeft = null; return; }
+    if (yes === bannerLeft) { bannerWait = false; return; }
+    var manage = managed < 3 && buttons.filter(function (el) {
+      return MANAGE.test(said(el)) && inBanner(el, true) && !el.dataset.visalyManaged;
     })[0];
     if (manage) {
-      managed = true;
+      manage.dataset.visalyManaged = '1';
+      managed += 1;
       bannerWait = true;
       manage.click();
       quiet(0, 60, 250).then(function () { bannerWait = false; declineCookies(); });
@@ -689,8 +774,74 @@ async (data) => {
       return;
     }
     bannerWait = false;
+    if (!bannerBlocks(yes)) {
+      // accept-only and not in the way: consent is the candidate's to give,
+      // and looking again must not hold the form up
+      consentOutcome = 'left-for-candidate'; consentCmp = cmpOf(yes);
+      bannerLeft = yes;
+      return;
+    }
     declined += 1;
+    consentOutcome = 'accepted-blocking'; consentCmp = cmpOf(yes);
     yes.click();
+  };
+  // Non-essential overlays between the candidate and the form: chat widgets,
+  // newsletter/app/survey popups. Only their own close/dismiss control is
+  // pressed, only inside a container that names itself as one of those, and
+  // never a dialog holding a form, a sign-in, a code or a validation message.
+  var OVERLAY = '[class*=newsletter i], [id*=newsletter i], [class*=popup i], [id*=popup i], ' +
+    '[class*=modal i], [id*=modal i], [class*=chat-widget i], [id*=chat-widget i], ' +
+    '[class*=intercom i], [id*=intercom i], [class*=drift i], [class*=crisp i], ' +
+    '[class*=tawk i], [class*=zendesk i], [class*=hubspot-messages i], ' +
+    '[class*=app-banner i], [class*=smartbanner i], [class*=survey i], [id*=survey i], ' +
+    '[class*=feedback-widget i], [aria-label*=newsletter i], [aria-label*=chat i]';
+  var OVERLAY_WORDS = /newsletter|subscribe|sign up for (our|job) alerts|job alerts|get the app|download (our|the) app|chat with us|need help|how can we help|take (our|a) survey|feedback|rate your experience|before you go|wait!|special offer/i;
+  var CLOSE = /^(close|dismiss|no thanks|no, thanks|not now|maybe later|skip|continue to (site|website)|x|\u00d7|\u2715)$/i;
+  var dismissed = 0;
+  var dismissOverlays = function () {
+    if (dismissed >= 4) { return; }
+    controls(document).forEach(function (el) {
+      if (dismissed >= 4 || !shown(el) || sends(el)) { return; }
+      var label = fold(nameOf(el)).replace(/[.!]+$/, '');
+      if (!CLOSE.test(label) && !/close|dismiss/.test(label)) { return; }
+      var box = closestDeep(el, OVERLAY);
+      if (!box) { return; }
+      var text = textOf(box).slice(0, 1200);
+      if (!OVERLAY_WORDS.test(text + ' ' + box.id + ' ' + box.className)) { return; }
+      // never a form, sign-in, code, consent or validation dialog in disguise
+      if (box.querySelector('input[type=password], input[type=file], textarea, select') ||
+          /sign in|log in|verification code|cookie|consent|required|error/i.test(text)) { return; }
+      var typed = box.querySelectorAll('input:not([type=hidden])');
+      if (typed.length > 1) { return; }  // one email box is a newsletter; more is a form
+      dismissed += 1;
+      el.click();
+    });
+  };
+  // A posting that announces there is no form to fill: already applied,
+  // closed, email-only, age gate, paywall, geo wall. Read from the main
+  // posting text only, so a similar-jobs rail cannot park this job.
+  var ROUTE_STOPS = [
+    ['already_applied', /you (have|'ve) (already )?applied|application (already )?(submitted|received|on file)|already applied for this (job|position|role)|your application (is|was) (submitted|received)/],
+    ['expired', /(this )?(job|position|posting|vacancy|role) (is )?(no longer|not) (available|accepting|open)|applications? (are )?closed|posting (has )?expired|no longer accepting applications/],
+    ['age_gate', /confirm (that )?you are (over|at least) (18|21)|are you (over|at least) (18|21)|age verification|verify your age|you must be (18|21)/],
+    ['paywall', /subscribe to (apply|continue|read|view)|subscription required|paywall|premium (members|subscribers) only|upgrade to apply/],
+    ['geo_wall', /not available in your (country|region)|content (is )?not available in your location|access from your country is (blocked|restricted)/]
+  ];
+  var routeStop = function () {
+    var main = document.querySelector('main, article, [role=main]') || document.body;
+    var text = String((main && main.innerText) || '').slice(0, 6000).toLowerCase();
+    for (var i = 0; i < ROUTE_STOPS.length; i += 1) {
+      if (ROUTE_STOPS[i][1].test(text)) { return ROUTE_STOPS[i][0]; }
+    }
+    var mailto = [].slice.call(document.querySelectorAll('a[href^="mailto:"]'))[0];
+    if (mailto && /apply (by|via) e-?mail|send your (cv|resume|application) (to|by e-?mail)|e-?mail your (cv|resume|application)/.test(text)) {
+      return 'email_apply';
+    }
+    return '';
+  };
+  var routeEmail = function () {
+    var mailto = [].slice.call(document.querySelectorAll('a[href^="mailto:"]'))[0];
+    return mailto ? String(mailto.href).slice(7).split('?')[0].toLowerCase() : '';
   };
   // What kind of page this is, before anything is filled or called filled:
   //   'form'  an application form: something to upload, or at least two of name, email, phone
@@ -804,7 +955,7 @@ async (data) => {
   var fold = function (s) { return plainName(s).normalize('NFKD').replace(/[̀-ͯ]/g, ''); };
   var STARTS = /^(apply|apply (now|today|online|here)|apply for (this|the) (job|role|position|vacancy|opening)( online)?|apply for (the )?[^,;:]{2,80} (role|job|position|vacancy)|apply to (this|the) (job|role|position)|apply (for|to) position|(start|begin|continue)( your| an| the| my)? application|apply on (the )?(company|employer'?s?) (website|site)|i'?m interested|(jetzt |online )*bewerben|jetzt online bewerben|bewerbung (starten|beginnen)|auf diese stelle bewerben|bewerbungsformular ausfullen|ich bin interessiert|postuler( maintenant| en ligne)?|je postule|je suis interesse|solliciteer( nu)?|solliciteren|ik ben geinteresseerd|candidati( ora)?|candidatarsi|inscribete|aplicar( ahora)?|postularme|candidatar-me|hae (nyt|paikkaa)|ansok( nu)?|ans[oø]g|s[oø]k (na|n[aå]|her)|sok tjansten)$/;
   // a known ATS's own address: the link goes to the application itself
-  var ATS = /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|recruitee\.com|teamtailor\.com|personio\.(de|com)|bamboohr\.com|jobvite\.com|breezy\.hr|myworkdayjobs\.com|workday\.com|icims\.com)\b/i;
+  var ATS = /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|recruitee\.com|teamtailor\.com|personio\.(de|com)|bamboohr\.com|jobvite\.com|breezy\.hr|myworkdayjobs\.com|workday\.com|icims\.com|successfactors\.(com|eu)|sapsf\.com|taleo\.net|oraclecloud\.com|pinpointhq\.com|join\.com|rippling\.com|gusto\.com|deel\.com|hibob\.com|factorialhr\.com|kenjo\.io|softgarden\.io|prescreen\.io|dvinci\.de|rexx-systems\.com|umantis\.com|concludis\.de|onlyfy\.jobs|moinworks\.com)\b/i;
   var AWAY = /log-?in|sign-?in|sign-?up|register|share|save|bookmark|refer|alert|subscribe|mailto:|linkedin\.com|facebook\.com|twitter\.com|x\.com\/intent/i;
   // a list of other jobs beside the posting ("Similar jobs", "Recommended for you"): its
   // Apply buttons are for another job, never this one
@@ -846,7 +997,10 @@ async (data) => {
       if (AWAY.test(href)) { score -= 80; }
       if (inDialog(el)) { score += 30; }
       if (el.closest('main, article, [role=main]')) { score += 10; }
-      if (el.closest('footer, nav, aside, [role=navigation], [role=contentinfo], [role=complementary]')) { score -= 60; }
+      if (el.closest('footer, aside, [role=contentinfo], [role=complementary]')) { score -= 60; }
+      // a sticky bar or mobile menu may hold the only Apply: count it down, not out
+      if (el.closest('nav, [role=navigation]')) { score -= 25; }
+      if (/^mailto:/i.test(href)) { score -= 300; }  // email route: parked, never pressed
       if (elsewhere(el)) { score -= 300; }
       if (score > 0) { scored.push({el: el, score: score, again: pressedEls.indexOf(el) >= 0 || tried.indexOf(nameOf(el).slice(0, 120)) >= 0}); }
     });
@@ -913,7 +1067,12 @@ async (data) => {
       seen = seen || document.visibilityState !== 'hidden';
       tries += 1;
       declineCookies();
+      dismissOverlays();
       var now = inspect();
+      if (!(typed(now) && pageKind(now) === 'form') && tries >= 3) {
+        var stop = routeStop();
+        if (stop) { done('route:' + stop); return; }
+      }
       if (now.some(function (f) { return f.type === 'password'; })) { done('signin'); return; }
       var kind = typed(now) ? pageKind(now) : '';
       if (kind === 'gate' && tries >= 4) { done('gate'); return; }
@@ -1054,6 +1213,22 @@ async (data) => {
     fields = await findForm();
   }
   if (STOPS[fields]) { return {ok: false, signin: true, again: true, gate: fields === 'signin' ? false : fields, gate_kind: gateKind()}; }
+  if (typeof fields === 'string' && fields.indexOf('route:') === 0) {
+    var routeKind = fields.slice(6);
+    var ROUTE_SAY = {
+      already_applied: ['You have already applied for this job.', 'Visaly has left that application as it is.'],
+      expired: ['This job posting has closed.', 'There is no form to fill in any more.'],
+      email_apply: ['This employer takes applications by email.', 'Send your CV and letter to ' + (routeEmail() || 'the address on the posting') + ' yourself.'],
+      age_gate: ['This site asks you to confirm your age first.', 'Answer that yourself: Visaly fills in the form once it opens.'],
+      paywall: ['This job is behind a paywall or subscription.', 'Visaly does not pay or subscribe for you.'],
+      geo_wall: ['This site will not show the job from your country.', 'Visaly has left it as it is.']
+    };
+    globalThis.visalyFilled = false;
+    note(ROUTE_SAY[routeKind] || ['Visaly could not reach the application form.'], 'warn');
+    return {ok: false, route: routeKind, email: routeEmail(), host: location.hostname,
+      consent: consentOutcome, cmp: consentCmp,
+      why: (ROUTE_SAY[routeKind] || []).join(' ')};
+  }
   if (fields === 'blocked') {
     globalThis.visalyFilled = false;
     note(['This site has refused Visaly\u2019s browser.',
@@ -3093,6 +3268,8 @@ async (data) => {
     if (busy || document.visibilityState === 'hidden') { return; }
     busy = true;
     try {
+      declineCookies();  // a banner that reappears after login or a step
+      dismissOverlays();
       var now = marks(inspect());
       if (now.some(function (f) { return f.type === 'password'; })) { return; }
       holdUploads();
@@ -3147,7 +3324,8 @@ async (data) => {
     return {ok: false, filled: 0, attached: [], left: left, reasons: result.reasons || {},
             timing: timing,
             ledger: result.ledger || null, inventories: result.inventories || null,
-            why: 'Visaly found the form but could not fill any of it.', host: location.hostname, opened: openedWith};
+            why: 'Visaly found the form but could not fill any of it.', host: location.hostname, opened: openedWith,
+            consent: consentOutcome, cmp: consentCmp};
   }
   report(filled, attached, left, result.reasons, {waiting: result.waiting, needsCv: needsCv});
   if (timing.slow) {  // honest about a slow portal, once, without alarm
@@ -3157,5 +3335,6 @@ async (data) => {
   }
   return {ok: true, timing: timing, filled: filled, filled_labels: (result.seen || []).filter(function (x) { return !x.left; }).map(function (x) { return x.label; }), attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
           ledger: result.ledger || null, inventories: result.inventories || null,
-          needs_cv: needsCv, driven: navigator.webdriver === true, host: location.hostname, opened: openedWith};
+          needs_cv: needsCv, driven: navigator.webdriver === true, host: location.hostname, opened: openedWith,
+          consent: consentOutcome, cmp: consentCmp};
 }

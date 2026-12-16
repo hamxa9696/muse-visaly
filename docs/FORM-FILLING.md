@@ -114,18 +114,41 @@ consent ticks, typed signature, and multi-page forms.
   role", "Apply for this job", "Start application", "Begin application",
   "Continue application", "Apply online",
   "Apply here", and the languages of `form-types.yaml`). Each is scored: links to `/apply` or
-  a known ATS and buttons in a dialog or the page's main part count up; footers, navigation
-  and side panels count down, links to sign in, share, save or refer further down, and any
+  a known ATS and buttons in a dialog or the page's main part count up; footers and side panels count down, a sticky header or mobile menu
+  counts down less (it may hold the only Apply), links to sign in, share, save or refer further down, and any
   button in a "Similar jobs" or "Recommended" list is never pressed. A button already pressed
   is pressed again only when no other is left. Visaly never presses Submit, Send or Next,
   never a CV-reading or LinkedIn/Indeed autofill, never a robot check or a sign-in.
-- **Cookie banners** are declined by pattern ("Reject all", "Reject non-essential cookies",
-  "Essential cookies only", "Only necessary", "Continue without accepting", "Nur notwendige",
-  and the other languages), read by accessible name, also inside open shadow roots. A banner
-  that shows only an accept has its own Manage/Customise/Preferences opened once, and the
-  decline behind it pressed (or its "Save my choices", which keeps what is optional off). An
-  accept-only banner is accepted after a second look 250 ms later, since it covers the form.
-  An "I agree" that is not in a cookie banner is never pressed.
+- **Cookie banners** are declined first, always ("Reject all", "Reject non-essential
+  cookies", "Essential cookies only", "Only necessary", "Continue without accepting",
+  "Nur notwendige", and the other languages), read by accessible name, also inside open
+  shadow roots and same-origin frames. The major consent platforms are recognised by
+  their own container fingerprints (OneTrust, CookieBot, UserCentrics, Didomi, TrustArc,
+  Sourcepoint, Quantcast, Civic, Osano, Termly, Iubenda, CookieYes, Complianz, Borlabs,
+  Axeptio, Tarteaucitron, Klaro, CookieScript, ConsentManager, Funding Choices, Securiti,
+  Ketch; `src/ja/gettoform.py`). The detector/method shape follows the approach
+  Consent-O-Matic made familiar, but every selector and pattern is Visaly's own, written
+  from the platforms' public behaviour: Consent-O-Matic's repository carries no licence
+  we could verify, so none of its rules or data are copied. A decline hidden behind
+  Manage/Customise is followed through up to three layers, optional toggles that start
+  switched on are turned off before "Save/Confirm my choices" is pressed, and
+  strictly-necessary toggles are never touched. Accept is never a shortcut: an
+  accept-only banner is answered only when it is actually blocking the form (a fixed
+  strip across the page, a modal, or a page that will not scroll), after a second look;
+  a corner notice that offers no decline is left for the candidate, because consent is
+  theirs to give, and the form is filled around it. An "I agree" that is not in a cookie
+  banner is never pressed. What was pressed or left, and which platform it was, is
+  remembered per host with the site's recipe. A banner that reappears after sign-in or a
+  step is answered the same way.
+- **Overlays** between the candidate and the form — newsletter and job-alert popups,
+  chat widgets, app-install banners, survey/feedback prompts — are dismissed by their
+  own close/"No thanks" control only, only inside a container that names itself as one
+  of those. A dialog holding a form, a sign-in, a code, consent or a validation message
+  is never dismissed.
+- **Postings with no form to fill** park with a plain reason instead of hunting for an
+  Apply button that is not there: already applied, posting closed, apply-by-email (the
+  address is named), age gate, paywall, geo wall. Read from the main posting text, so a
+  similar-jobs rail cannot park this job. The park is kept with the Bit 1 session.
 
 ## Layer 3: platform recipes
 
