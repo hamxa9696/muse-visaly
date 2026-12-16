@@ -1313,15 +1313,17 @@ def run_start(body: dict = Body(default={})):
 
 
 @app.get("/api/batches")
-def batch_list(size: int = 0, per_company: int = 0):
-    """Every found job, best chance first, in batches that can be run one at a time."""
-    return campaign.batches(size or None, per_company or None)
+def batch_list(size: int = 0, per_company: int = 0, place: str = ""):
+    """Every found job, best chance first, in batches that can be run one at a time; `place`
+    keeps one country (CA) or one part of it (GB-SCT)."""
+    return campaign.batches(size or None, per_company or None, place=place[:8] or None)
 
 
 @app.post("/api/batches/start")
 def batch_start(body: dict = Body(default={})):
     try:
-        return campaign.start_batch(body.get("ids"), body.get("size"), body.get("per_company"))
+        return campaign.start_batch(body.get("ids"), body.get("size"), body.get("per_company"),
+                                    place=str(body.get("place") or "")[:8] or None)
     except PermissionError:
         fail("Turn on automatic sending first.", 409)
     except ValueError as error:

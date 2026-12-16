@@ -59,6 +59,14 @@ class QuestionTypes(unittest.TestCase):
         self.facts.standing["sensitive_answers"] = {"gender": "Prefer not to say"}
         self.assertIsNone(self.ask("Title:", "select", choices))
 
+    def test_a_phone_country_code_comes_from_the_candidates_own_number(self):
+        self.facts.standing["phone"] = "+92 303 0000000"
+        choices = ["Pakistan (+92)", "Peru (+51)", "United Kingdom (+44)", "Canada (+1)", "United States (+1)"]
+        self.assertEqual("Pakistan (+92)", self.ask("Country Phone Code*", "select", choices))
+        self.assertEqual("+92", self.ask("Country calling code", "text"))
+        self.facts.standing["phone"] = "+44 20 7946 0123"
+        self.assertEqual("United Kingdom (+44)", self.ask("Country Phone Code*", "select", choices))
+
     def test_a_short_box_gets_whole_sentences(self):
         answer = self.ask("Why Acme?", "text")
         self.assertLessEqual(len(answer), 240)

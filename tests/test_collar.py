@@ -224,13 +224,25 @@ class DocumentNames(unittest.TestCase):
     def test_name_says_who_what_employer_and_job(self):
         from ja import naming
 
-        self.assertEqual(
-            naming.build("Alex Morgan", "cv", "Cohere", "Customer Success Manager, Public Sector", ".pdf"),
-            "Alex Morgan - CV - Cohere - Customer Success Manager, Public Sector.pdf")
+        self.assertEqual(naming.build("Alex Morgan", "cv", "Cohere", "Customer Success Manager", ".pdf"),
+                         "Alex Morgan - CV - Cohere - Customer Success Manager.pdf")
         name = naming.build("A B", "letter", 'Acme/Co: "North"', "Sales <Lead> | EMEA " + "x" * 90, ".pdf")
         self.assertTrue(name.startswith("A B - Cover Letter - Acme Co North - Sales Lead EMEA"))
         self.assertNotRegex(name, r'[\\/:*?"<>|]')
-        self.assertLessEqual(len(name), 170)
+        self.assertLessEqual(len(name), naming.MOST)
+
+    def test_a_long_name_is_kept_short_enough_for_job_sites(self):
+        from ja import naming
+
+        name = naming.build("Alex Morgan", "cv", "Northwind Ltd",
+                            "Account Manager Flexi-Seal - North England Scotland", ".pdf")
+        self.assertLessEqual(len(name), naming.MOST)
+        self.assertTrue(name.startswith("Alex Morgan - CV - Northwind Ltd"))
+        self.assertTrue(name.endswith(".pdf"))
+        long = naming.build("Alexandra Montgomery-Fitzwilliam", "letter",
+                            "The Northwind Engineering and Construction Group", "Programme Manager", ".docx")
+        self.assertLessEqual(len(long), naming.MOST)
+        self.assertTrue(long.startswith("Alexandra Montgomery-Fitzwilliam - Cover Letter"))
 
     def test_unknown_files_keep_their_name(self):
         from ja import naming

@@ -709,3 +709,20 @@ live runs on the user's Mac still owed; not done, not faked.
 | 17 | Vision quality / local model | Done | `0832450386a8` |
 | 18 | Pre-submit trust check | Done | this commit |
 
+
+---
+
+## Upstream sync — 2026-12-17 (visaly `086fca6e`)
+
+Original `hamxa9696/visaly` moved three commits past the last sync
+`48b74a1f`. All three were read diff-by-diff and adopted, adapted to the
+Bits 1–18 architecture and guardrails; nothing was skipped, and no Bit
+behaviour was overwritten:
+
+| Upstream | Adopted as |
+|---|---|
+| `322f89d0` upload names within 60 characters; every upload in the helper's log | Upload file names capped at 60 characters (title shortened/dropped first, then company) so strict job sites stop refusing them silently; helper traces every upload decision and the asks-for-a-CV-but-no-file-box case |
+| `01e65137` a closed job is declined, not tried again; later pages only on the employer's own site; phone codes | Broader closed-job wording in helper + walker, guarded so a notice beside a real form never declines a live application; a closed job is declined (expired, undoable, sent jobs protected) and never retried; later-page following restricted to the employer's form site, never the job board it came from; "Country Phone Code" answered from the candidate's own number, shared codes (+1) resolved by where they live |
+| `086fca6e` batches for one country, or one part of it such as Scotland | Batch country filter in API + UI, with GB regions (Scotland/Wales/Northern Ireland) recognised from the job location |
+
+Synced to upstream main `086fca6ed611e44d730b093afc234c22227b8b8f`.

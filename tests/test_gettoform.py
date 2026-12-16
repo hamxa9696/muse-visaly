@@ -22,6 +22,10 @@ class RouteClassificationTests(unittest.TestCase):
             "Data Analyst. You have already applied for this job."))
         self.assertEqual("expired", gettoform.classify_route(
             "This job is no longer available."))
+        self.assertEqual("expired", gettoform.classify_route(
+            "Sorry, this job has expired and is no longer accepting applications."))
+        self.assertEqual("expired", gettoform.classify_route(
+            "The vacancy you are looking for has been filled."))
         self.assertEqual("age_gate", gettoform.classify_route(
             "Please confirm you are over 18 to continue."))
         self.assertEqual("paywall", gettoform.classify_route(

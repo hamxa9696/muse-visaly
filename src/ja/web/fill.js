@@ -1024,7 +1024,7 @@ async (data) => {
   // posting text only, so a similar-jobs rail cannot park this job.
   var ROUTE_STOPS = [
     ['already_applied', /you (have|'ve) (already )?applied|application (already )?(submitted|received|on file)|already applied for this (job|position|role)|your application (is|was) (submitted|received)/],
-    ['expired', /(this )?(job|position|posting|vacancy|role) (is )?(no longer|not) (available|accepting|open)|applications? (are )?closed|posting (has )?expired|no longer accepting applications/],
+    ['expired', /(job|position|vacancy|role|posting|advert|opportunity|requisition)( advert| posting)? (you are looking for |you('re| are) looking for )?(has |is |was )?(now )?(expired|closed|been filled|been removed|no longer (available|active|open|accepting|exists?))|no longer (accepting|taking) applications|applications? (are |is )?(now )?closed|(this|the) (job|vacancy|position|advert) (is )?(not|no longer) (available|found)|job not found|vacancy not found|this job has ended|posting (has )?expired/],
     ['age_gate', /confirm (that )?you are (over|at least) (18|21)|are you (over|at least) (18|21)|age verification|verify your age|you must be (18|21)/],
     ['paywall', /subscribe to (apply|continue|read|view)|subscription required|paywall|premium (members|subscribers) only|upgrade to apply/],
     ['geo_wall', /not available in your (country|region)|content (is )?not available in your location|access from your country is (blocked|restricted)/]
@@ -1033,7 +1033,12 @@ async (data) => {
     var main = document.querySelector('main, article, [role=main]') || document.body;
     var text = String((main && main.innerText) || '').slice(0, 6000).toLowerCase();
     for (var i = 0; i < ROUTE_STOPS.length; i += 1) {
-      if (ROUTE_STOPS[i][1].test(text)) { return ROUTE_STOPS[i][0]; }
+      if (!ROUTE_STOPS[i][1].test(text)) { continue; }
+      // a closed-job notice beside a real form (a similar-jobs rail, a stale
+      // banner) must not decline a live application
+      if (ROUTE_STOPS[i][0] === 'expired' &&
+          document.querySelectorAll('input[type=file], textarea, input[type=email], input[type=tel]').length) { continue; }
+      return ROUTE_STOPS[i][0];
     }
     var mailto = [].slice.call(document.querySelectorAll('a[href^="mailto:"]'))[0];
     if (mailto && /apply (by|via) e-?mail|send your (cv|resume|application) (to|by e-?mail)|e-?mail your (cv|resume|application)/.test(text)) {
@@ -1456,7 +1461,7 @@ async (data) => {
     var routeKind = fields.slice(6);
     var ROUTE_SAY = {
       already_applied: ['You have already applied for this job.', 'Visaly has left that application as it is.'],
-      expired: ['This job posting has closed.', 'There is no form to fill in any more.'],
+      expired: ['This job has closed.', 'Visaly has declined it for you (job expired or closed), so it will not try it again.'],
       email_apply: ['This employer takes applications by email.', 'Send your CV and letter to ' + (routeEmail() || 'the address on the posting') + ' yourself.'],
       age_gate: ['This site asks you to confirm your age first.', 'Answer that yourself: Visaly fills in the form once it opens.'],
       paywall: ['This job is behind a paywall or subscription.', 'Visaly does not pay or subscribe for you.'],
@@ -2665,6 +2670,11 @@ async (data) => {
             : pictures(el) ? null
             : (papers.length === 1 && /resume|\bcv\b|lebenslauf/i.test(pageText)) ? 'cv' : null;
           var doc = kind && files[kind];
+          trace('upload', [String(f.label || '').slice(0, 60), 'kind ' + (kind || 'none'),
+            READER.test(marked(el)) ? 'reads the CV to fill the form: ' + marked(el).slice(0, 80) : '',
+            pictures(el) ? 'pictures only' : '', 'accept ' + String((el && el.getAttribute('accept')) || '').slice(0, 60),
+            !el ? 'no box' : el.files && el.files.length ? 'has a file already' : doc ? 'attaching "' + doc.name + '"' : 'no file of that kind'
+          ].filter(Boolean).join(' | '));
           if (!doc || !el || (el.files && el.files.length)) { continue; }
           await uploadsReady();
           attach(el, doc, false);
@@ -2951,6 +2961,10 @@ async (data) => {
     });
     written.forEach(function (pair) { meant(pair[0], pair[1]); });  // for the final check
     done.needsCv = papers.length > 0 && done.attached.indexOf('CV') < 0;
+    if (first && !list.some(function (f) { return f.type === 'file'; }) && /upload (your )?(resume|cv)|choose cv|attach (your )?(resume|cv)/i.test(pageText)) {
+      // the page asks for a CV but shows no file box yet (one made only when its button is pressed)
+      trace('upload-none', 'the page asks for a CV, no file box found; ' + deepAll('input[type=file]').length + ' file boxes in all');
+    }
     if (done.seen.length && data.app) {  // what this step asked, and what was left
       var leftNow = done.left.slice();
       done.seen.forEach(function (s) {

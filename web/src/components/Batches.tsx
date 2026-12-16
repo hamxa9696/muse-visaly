@@ -9,7 +9,8 @@ import { flag, useToast } from "./ui";
 
 type BatchJob = { id: string; title: string; company: string; country: string; collar: string | null; sendable: boolean; chance: number; size?: string; lane: string; close?: number; matched?: number };
 type Batch = { number: number; jobs: BatchJob[]; countries: { country: string; name: string; n: number }[]; auto: number; own_roles: number; top: number; low: number };
-type Plan = { size: number; per_company: number; done: number; jobs: number; batches: Batch[]; left_out?: { why: string; n: number }[] };
+type Place = { code: string; name: string; n: number; part_of: string | null };
+type Plan = { size: number; per_company: number; done: number; jobs: number; batches: Batch[]; left_out?: { why: string; n: number }[]; place?: string | null; places?: Place[] };
 
 const SIZES = [5, 10, 15, 20, 30];
 
@@ -18,7 +19,9 @@ export default function Batches({ onStarted }: { onStarted: () => void }) {
   const toast = useToast();
   const [size, setSize] = useState(0);
   const [perCompany, setPerCompany] = useState(0);
-  const { data, loading } = useApi<Plan>(`/batches?size=${size}&per_company=${perCompany}`, 60000);
+  // one country (or one part of it, such as Scotland) at a time, or every country together
+  const [place, setPlace] = useState("");
+  const { data, loading } = useApi<Plan>(`/batches?size=${size}&per_company=${perCompany}&place=${encodeURIComponent(place)}`, 60000);
   const { data: runState } = useRun(8000);
   const [open, setOpen] = useState<number | null>(null);
   const [all, setAll] = useState(false);
@@ -34,7 +37,8 @@ export default function Batches({ onStarted }: { onStarted: () => void }) {
   if (!data) return loading ? <div className="card mb-9 h-40 animate-pulse" /> : null;
   if (!data.batches.length) return (
     <section id="batches" className="card mb-9 scroll-mt-6 p-5 text-sm">
-      <h2 className="text-base font-semibold">No batch to apply to right now</h2>
+      <h2 className="text-base font-semibold">No batch to apply to right now{place ? ` in ${data.places?.find((p) => p.code === place)?.name ?? "this country"}` : ""}</h2>
+      {place && <button onClick={() => setPlace("")} className="btn btn-ghost mt-2 h-9 px-3">Show every country</button>}
       <p className="mt-1 text-muted">
         Every job found so far has been applied to, is waiting for you, or is not one a CV can honestly be written for.
         New jobs are searched every day; you can also search now from the top of this page.
@@ -50,7 +54,7 @@ export default function Batches({ onStarted }: { onStarted: () => void }) {
     if (runState && !runState.consented) { setConsent(true); return; }
     setBusy(true);
     try {
-      await api("/batches/start", { ids: batch.jobs.map((j) => j.id), size: data!.size, per_company: data!.per_company });
+      await api("/batches/start", { ids: batch.jobs.map((j) => j.id), size: data!.size, per_company: data!.per_company, place });
       toast(`Batch ${batch.number} started`);
       onStarted();
       document.getElementById("progress")?.scrollIntoView({ behavior: "smooth" });
@@ -69,6 +73,18 @@ export default function Batches({ onStarted }: { onStarted: () => void }) {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-3 text-sm">
+          {(data.places?.length ?? 0) > 0 && (
+            <label className="flex items-center gap-2 text-muted">Country
+              <select className="input h-9 px-2" value={place} onChange={(e) => setPlace(e.target.value)}>
+                <option value="">All countries</option>
+                {data.places!.filter((p) => !p.part_of).map((p) => [
+                  <option key={p.code} value={p.code}>{flag(p.code)} {p.name} ({p.n})</option>,
+                  ...data.places!.filter((r) => r.part_of === p.code).map((r) =>
+                    <option key={r.code} value={r.code}>{"\u00a0\u00a0\u00a0"}{r.name} ({r.n})</option>),
+                ])}
+              </select>
+            </label>
+          )}
           <label className="flex items-center gap-2 text-muted">Jobs per batch
             <select className="input h-9 w-[72px] px-2" value={data.size} onChange={(e) => setSize(Number(e.target.value))}>
               {[...new Set([...SIZES, data.size])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}

@@ -97,9 +97,13 @@ _PATTERNS = (
      r"(submitted|received)|bewerbung (bereits )?(eingereicht|abgeschickt)|"
      r"vous avez deja postule|je hebt al gesolliciteerd"),
     ("expired",
-     r"(this )?(job|position|posting|vacancy|role) (is )?(no longer|not) (available|"
-     r"accepting|open)|applications? (are )?closed|posting (has )?expired|"
-     r"no longer accepting applications|stelle (ist )?(besetzt|abgelaufen)|"
+     r"(job|position|vacancy|role|posting|advert|opportunity|requisition)( advert|"
+     r" posting)? (you are looking for |you('re| are) looking for )?(has |is |was )?"
+     r"(now )?(expired|closed|been filled|been removed|no longer (available|active|"
+     r"open|accepting|exists?))|no longer (accepting|taking) applications|"
+     r"applications? (are |is )?(now )?closed|(this|the) (job|vacancy|position|advert) "
+     r"(is )?(not|no longer) (available|found)|job not found|vacancy not found|"
+     r"this job has ended|posting (has )?expired|stelle (ist )?(besetzt|abgelaufen)|"
      r"offre (expiree|pourvue)|vacature (is )?gesloten"),
     ("age_gate",
      r"confirm (that )?you are (over|at least) (18|21)|are you (over|at least) "

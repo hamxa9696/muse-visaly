@@ -1098,7 +1098,9 @@ def done(app_id, result, given):
             hosts = sorted({h for h in (urlsplit(url).hostname, result.get("host")) if h})
             _handed(lambda handed: handed.update({app_id: {"at": time.time(), "hosts": hosts}}))
             if kept:
-                _follow(app_id, kept["data"], hosts)
+                # its later pages are on the site where the form was (never the job board)
+                _follow(app_id, kept["data"],
+                        [result.get("host") or urlsplit(url).hostname])
             with _lock:
                 _signin.pop(app_id, None)
             fillsession.record_result(folder, app_id, result)
@@ -1566,6 +1568,15 @@ def open_filled(app_id, say=lambda text: None):
     if opened.get("label"):  # the button that opened the form: tried first here from now on
         forms.remember_start(state.folder(), urlsplit(data["url"]).hostname, _plain(opened["label"], 120),
                              taught=bool(opened.get("ai")))
+    if result.get("route") == "expired":
+        # the employer's page says the job is no longer open: decline it so it
+        # is never tried again (undoable; a sent job cannot be declined)
+        from . import decline  # noqa: PLC0415
+
+        try:
+            decline.decline(app_id, "expired", "the employer's page said the job has closed")
+        except ValueError:
+            pass
     if not result.get("ok"):
         fillsession.record_result(state.folder(), app_id, result)
         raise ValueError(result.get("why") or "The form could not be filled in.")
@@ -1573,7 +1584,8 @@ def open_filled(app_id, say=lambda text: None):
     fillsession.record_result(state.folder(), app_id, result)
     with _lock:  # from now the helper may report the employer's confirmation for this form
         _handed(lambda kept: kept.update({app_id: {"at": time.time(), "hosts": hosts}}))
-        _follow(app_id, data, hosts)
+        # its later pages are on the site where the form was (never the job board it came from)
+        _follow(app_id, data, [result.get("host") or urlsplit(data["url"]).hostname])
     _resume_others((urlsplit(data["url"]).hostname or "").lower(), app_id)
     _front(browser_binary(), profile())
     return {**result, "home": home}

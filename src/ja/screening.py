@@ -54,6 +54,9 @@ RULES = [
     ("full_name", ASKING + r"(full )?name$|^naam$"),
     ("website", ASKING + r"(personal )?(web ?site|portfolio|home ?page|blog)( url| link| address)?$"),
     ("email", r"e ?mail"),
+    # the country part of a phone number: a list of "+92" or "Pakistan (+92)" choices
+    ("phone_country", r"\b(country|calling|dial(l?ing)?) (phone )?code\b|\bphone (country|prefix)\b|"
+                      r"\bcountry phone code\b"),
     # the number itself, not its extension, kind or country code (Workday asks all four)
     ("phone", r"^(?!.*\b(extension|ext|device|type|country|code)\b).*"
               r"(phone|mobile|t[eé]l[eé]phone|telefon|telefoon)"),
@@ -547,6 +550,22 @@ def rule_answer(category, field, facts):
     if category == "phone":
         number = facts.get("phone") or facts.contact(r"^\+?[\d ()-]{7,}$")
         return values.format_phone(number, country=country) if number else None
+    if category == "phone_country":  # from the candidate's own number: "+92 303..." -> "+92"
+        number = str(facts.get("phone") or facts.contact(r"^\+?[\d ()-]{7,}$") or "")
+        code = re.match(r"\s*\+\s*(\d{1,3})", number)
+        if not code:
+            return None
+        if not options:
+            return "+" + code.group(1)
+        for digits in (code.group(1)[:n] for n in (3, 2, 1)):
+            hit = [o for o in options if re.search(rf"\+\s*{digits}(?!\d)|\(0*{digits}\)|^0*{digits}$", o)]
+            if len(hit) == 1 or (hit and len({re.sub(r"\W", "", h) for h in hit}) == 1):
+                return hit[0]
+            if hit:  # several countries share the code (+1): the one the candidate lives in
+                place = str(facts.get("city") or facts.get("country") or "").casefold()
+                return next((h for h in hit if any(w and w in h.casefold() for w in
+                                                   re.split(r"[ ,]+", place) if len(w) > 3)), None)
+        return None
     if category == "linkedin":
         value = facts.get("linkedin") or facts.contact(r"linkedin")
         return f"https://{value}" if value and not value.startswith("http") else value

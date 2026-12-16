@@ -445,6 +445,9 @@ box.addEventListener('input', () => { if (open) draw(); });</script>""",
 <label>Upload a file <input type=file name=photo accept=".jpg,.png,image/*"></label>
 <label>Upload a file <input type=file name=paper accept=".pdf,.doc,.docx"></label><button>Send</button></form>""",
     "empty": "<title>Closed</title><h1>This job is closed.</h1>",
+    "blank": "<title>Careers</title><h1>Life at Acme</h1><p>We build things people use every day.</p>",
+    "closedjob": """<title>Project Manager</title><h1>Project Manager</h1>
+<p>Sorry, this job has expired and is no longer accepting applications.</p><a href="/jobs">See other jobs</a>""",
     # after Submit the employer's page says the application arrived: on the same page...
     "thanks": FORM.replace("document.title='SENT'; return false",
                            "document.body.innerHTML = '<h1>Thank you for applying to Acme.</h1>'; return false"),
@@ -1451,7 +1454,15 @@ class HelperInABrowserTests(unittest.TestCase):
 
     def test_a_page_without_a_form_says_so(self):
         with self.assertRaisesRegex(ValueError, "did not open"):
+            self.fill("blank", "/blank/blank", patience=4)
+        with self.assertRaisesRegex(ValueError, "has closed"):  # one that says the job closed
             self.fill("closed", "/empty/closed", patience=4)
+
+    def test_a_job_that_has_closed_is_said_to_be_closed_not_searched_for_a_form(self):
+        with self.assertRaises(ValueError) as said:
+            self.fill("closedjob", "/closedjob/closedjob")
+        self.assertIn("has closed", str(said.exception))
+        self.assertIn("will not try it again", str(said.exception))
 
     def test_a_change_to_fill_js_is_used_by_a_browser_that_is_already_open(self):
         self.fill("before", "/form/before")

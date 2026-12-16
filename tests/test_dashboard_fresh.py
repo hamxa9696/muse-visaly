@@ -41,6 +41,15 @@ class PlacesTest(unittest.TestCase):
         self.assertEqual(places.category_of("Senior Project Manager"), "delivery")
         self.assertIsNone(places.category_of("Staff Software Engineer"))
 
+    def test_a_part_of_a_country_is_known_from_the_location(self):
+        self.assertEqual("GB-SCT", places.region_of("GB", "Bellshill, North Lanarkshire, Scotland"))
+        self.assertEqual("GB-SCT", places.region_of("GB", "Glasgow"))
+        self.assertEqual("GB-WLS", places.region_of("GB", "Cardiff, Wales, United Kingdom"))
+        self.assertIsNone(places.region_of("GB", "Bristol, England, United Kingdom"))
+        self.assertIsNone(places.region_of("CA", "Perth"))  # a part is only looked for in its country
+        self.assertEqual("Scotland", places.place_name("GB-SCT"))
+        self.assertEqual("Canada", places.place_name("CA"))
+
     def test_country_order(self):
         order = ["CA", "FR", "IT"]
         ranked = sorted(["US", None, "IT", "CA"], key=lambda c: places.country_rank(c, order))

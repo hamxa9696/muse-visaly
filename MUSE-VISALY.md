@@ -16,6 +16,10 @@ This is the **Muse working repo** for Visaly upgrades.
   2026-12-16: original main `48b74a1f` (four commits: framed editors /
   honorific Title / fill-the-rest, later pages, firewall wording, decline
   with a reason) adopted with muse-visaly guardrails — see the plan doc.
+  Upstream sync 2026-12-17: original main `086fca6e` (three commits:
+  60-character upload names + upload log, closed-job decline / later pages
+  on the employer's site only / phone country codes, batches by country or
+  region) adopted the same way.
 - Audit and changes: `docs/MUSE-VISALY-AUDIT-AND-CHANGES.md`.
 
 Install and run it the same way as the original (see `README.md` and

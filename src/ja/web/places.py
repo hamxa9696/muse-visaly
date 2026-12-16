@@ -20,6 +20,31 @@ COUNTRY_NAMES = {
     "SA": "Saudi Arabia", "QA": "Qatar", "KW": "Kuwait", "OM": "Oman", "BH": "Bahrain",
 }
 DEFAULT_ORDER = ["CA", "FR", "IT", "GB", "IE", "NL"]
+# Parts of a country a batch can be made for (Scotland within the United Kingdom): a job is
+# there when its location names the part or one of its towns.
+REGIONS = {
+    "GB-SCT": ("GB", "Scotland", ["scotland", "edinburgh", "glasgow", "aberdeen", "dundee",
+                                  "inverness", "stirling", "perth", "livingston", "falkirk",
+                                  "paisley", "east kilbride", "kilmarnock", "ayr", "dumfries",
+                                  "fife", "lanarkshire", "renfrewshire", "lothian", "highlands"]),
+    "GB-WLS": ("GB", "Wales", ["wales", "cardiff", "swansea", "newport", "wrexham", "bangor",
+                               "aberystwyth"]),
+    "GB-NIR": ("GB", "Northern Ireland", ["northern ireland", "belfast", "derry", "londonderry",
+                                          "lisburn", "newry"]),
+}
+
+
+def region_of(country, location):
+    """The part of the country a job's location names (GB-SCT), or None."""
+    text = f" {str(location or '').casefold()} "
+    for code, (parent, _, towns) in REGIONS.items():
+        if parent == country and any(f" {town}" in text.replace(",", " ") for town in towns):
+            return code
+    return None
+
+
+def place_name(code):
+    return REGIONS[code][1] if code in REGIONS else COUNTRY_NAMES.get(code, code)
 # Places that name a country without saying it (cities, provinces, common short forms).
 PLACES = {
     "CA": ["canada", "toronto", "vancouver", "montreal", "montréal", "ottawa", "calgary",

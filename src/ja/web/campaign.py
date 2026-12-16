@@ -92,7 +92,7 @@ def shortlist(country, blue=True, cards=None):
     return [{"id": c["id"], "title": c["title"], "company": c["company"], "collar": c["collar"],
              "category": c["category"], "lane": "program" if c["route_kind"] == "programme"
              else "visa", "route": c["tier_label"], "sendable": sendable(c["url"]), "chance": c["chance"],
-             "size": c["size"]}
+             "size": c["size"], "location": c.get("location") or ""}
             for c in cards]
 
 
@@ -125,9 +125,11 @@ def _tried(folder):
     return known
 
 
-def batches(size=None, per_company=None, any_role=None):
+def batches(size=None, per_company=None, any_role=None, place=None):
     """All relevant jobs with a visa route, best chance first, cut into batches. Inside a
-    batch no employer appears more than `per_company` times; the rest move to later batches."""
+    batch no employer appears more than `per_company` times; the rest move to later batches.
+    `place`: only jobs in one country (CA) or one part of it (GB-SCT, Scotland)."""
+    place = str(place or "").upper().strip()
     folder = state.folder()
     dash = policy.load(folder).get("dashboard", {})
     size = max(3, min(int(size or dash.get("batch_size") or DEFAULT_BATCH), 30))
@@ -168,7 +170,18 @@ def batches(size=None, per_company=None, any_role=None):
             left_out[match["why"]] = left_out.get(match["why"], 0) + 1
             continue
         pool.append({**card, "country": code, "rank": rank, "close": match["close"],
-                     "matched": match["matched"]})
+                     "matched": match["matched"],
+                     "region": places.region_of(code, card.get("location"))})
+    # the places a batch can be made for, with how many jobs each has
+    counts = {}
+    for card in pool:
+        for key in filter(None, (card["country"], card["region"])):
+            counts[key] = counts.get(key, 0) + 1
+    where = [{"code": c, "name": places.place_name(c), "n": n, "part_of": places.REGIONS[c][0]
+              if c in places.REGIONS else None}
+             for c, n in sorted(counts.items(), key=lambda x: (places.place_name(x[0]).casefold()))]
+    if place:
+        pool = [card for card in pool if place in (card["country"], card["region"])]
     # priority: your own roles, then how close the title is to a role on your CV, then how
     # much of the ad your CV supports, then the chance of an interview
     pool.sort(key=lambda c: (c["collar"] != "white", -c["close"],
@@ -203,18 +216,18 @@ def batches(size=None, per_company=None, any_role=None):
     for index, batch in enumerate(out):
         batch["number"] = done + index + 1
     return {"size": size, "per_company": per_company, "any_role": any_role, "done": done,
-            "jobs": len(pool), "batches": out,
+            "jobs": len(pool), "batches": out, "place": place or None, "places": where,
             "left_out": [{"why": why, "n": n} for why, n in sorted(left_out.items(),
                                                                     key=lambda x: -x[1])]}
 
 
-def start_batch(ids, size=None, per_company=None, any_role=None):
+def start_batch(ids, size=None, per_company=None, any_role=None, place=None):
     """Run exactly these jobs (one batch), in priority order within each country."""
     folder = state.folder()
     missing = tasks.ready_to_apply()
     if missing:  # said once, before anything is queued, instead of every job failing on it
         raise ValueError("Before Visaly can apply, it still needs " + "; ".join(missing) + ".")
-    plan = batches(size, per_company, any_role)
+    plan = batches(size, per_company, any_role, place)
     wanted = set(ids or [])
     chosen = next((b for b in plan["batches"] if wanted and wanted <= {j["id"] for j in b["jobs"]}),
                   None) if wanted else (plan["batches"][0] if plan["batches"] else None)

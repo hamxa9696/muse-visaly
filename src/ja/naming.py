@@ -26,9 +26,25 @@ def clean(value, limit):
     return text.rstrip(" .-,(&")
 
 
+# Many job sites refuse an upload whose name is long (some at 50 or 64 characters, often
+# without saying why): a name stays within this, the job title shortened or left out first.
+MOST = 60
+
+
 def build(person, kind, company, title, suffix):
-    parts = [clean(person, 40), KINDS.get(kind, kind), clean(company, 40), clean(title, 60)]
-    return " - ".join(part for part in parts if part) + suffix
+    who, what = clean(person, 40), KINDS.get(kind, kind)
+    room = MOST - len(suffix)
+    for company_most, title_most in ((40, 60), (40, 0), (20, 0)):
+        parts = [who, what, clean(company, company_most), clean(title, title_most) if title_most else ""]
+        name = " - ".join(part for part in parts if part)
+        if len(name) <= room:
+            return name + suffix
+        if title_most:  # the title cut to what fits, at a word
+            spare = room - len(" - ".join(part for part in parts[:3] if part)) - 3
+            short = clean(title, spare) if spare >= 12 else ""
+            if short:
+                return " - ".join([*(part for part in parts[:3] if part), short]) + suffix
+    return clean(" - ".join(part for part in (who, what) if part), room) + suffix
 
 
 @functools.lru_cache(maxsize=512)
