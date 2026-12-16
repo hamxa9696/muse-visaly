@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import desktop, fillsession, gettoform, ledger, naming, stage, steps
+from . import desktop, fillsession, gettoform, ledger, naming, stage, steps, vision
 from .discovery import safe_url
 from .inputs import digest
 from .market import skill_root
@@ -417,6 +417,7 @@ LEDGER_JS = r"""(outcomes) => {
   const idOf = el => {
     if (!el.__visalyLedgerId) el.__visalyLedgerId = 'L' + (++seq) + ':' +
       (el.tagName || '') + ':' + (el.name || el.id || '');
+    try { el.setAttribute('data-visaly-ledger', el.__visalyLedgerId); } catch (e) {}
     return el.__visalyLedgerId;
   };
   const valuePresent = el => {
@@ -489,8 +490,14 @@ LEDGER_JS = r"""(outcomes) => {
     }
     const required = !!el.required || el.getAttribute('aria-required') === 'true' ||
       !!(closestUp(el, '[aria-required="true"]')) || /\*\s*$/.test(accName(el));
+    const box = el.getBoundingClientRect();
     const entry = {id: idOf(el), label, type: type || tag.toLowerCase(), role,
-                   required, question: true, expected: []};
+                   required, question: true, expected: [],
+                   rect: {x: box.x, y: box.y, width: box.width, height: box.height},
+                   kit_hint: tag.toLowerCase() + ':' + (role || '') + ':' +
+                     String(el.className && el.className.baseVal !== undefined
+                       ? el.className.baseVal : el.className || '')
+                       .split(/\s+/)[0].replace(/[0-9].*$/, '').slice(0, 24)};
     if (frameLabel) entry.note = 'inside ' + frameLabel;
     // groups and composites count once
     if ((type === 'radio' || type === 'checkbox') && el.name)
@@ -590,7 +597,7 @@ LEDGER_JS = r"""(outcomes) => {
         entry.question = false;
         entry.not_question_reason = 'a tab stop outside the form, not a question';
         entry.expected = ['tab'];
-      } else entry.parked_reason = 'Visaly could not read this box: fill it in yourself';
+      } else entry.parked_reason = 'Visaly could not read this box — it needs your eyes: fill it in yourself';
       entry.label = label || textOf(el) || 'a box without a name';
       entry.expected = ['tab'];
     } else {
@@ -641,10 +648,10 @@ LEDGER_JS = r"""(outcomes) => {
   for (const e of merged.values()) {
     let disposition, reason = '', code = '';
     if (e.honeypot) disposition = 'honeypot';
-    else if (e.uninspectable) { disposition = 'uninspectable'; reason = e.uninspectable; code = 'uninspectable'; }
     else if (e.signature) { disposition = 'parked'; reason = 'this asks for a signature: only you can sign it'; code = 'signature'; }
     else if (!e.question) disposition = 'not-a-question';
     else if (e.filled || e.value_present) disposition = 'filled';
+    else if (e.uninspectable) { disposition = 'uninspectable'; reason = e.uninspectable; code = 'uninspectable'; }
     else if (e.parked_reason) { disposition = 'parked'; reason = e.parked_reason; code = 'left'; }
     else if ((e.disabled || e.readonly) && !e.required) disposition = 'not-a-question';
     else if (e.disabled || e.readonly) { disposition = 'parked'; reason = 'this box is switched off on the page: check it yourself'; code = 'disabled'; }
@@ -721,6 +728,9 @@ def load_shared(folder):
 
 def merged(recipe, learned, shared=None):
     combined = dict(recipe)
+    combined["vision_kits"] = {
+        kit: record for kit, record in (learned.get("vision_kits") or {}).items()
+        if isinstance(record, dict) and not record.get("quarantined")}
     for key in ("start", "next", "submit"):
         seen = learned.get(key, [])
         combined[key] = list(dict.fromkeys(
@@ -775,6 +785,23 @@ def learn(folder, host, portal, trace, outcome):
         data.setdefault("taught", {})[key] = label
         shared = shared if shared is not None else load_shared(folder)
         shared[key] = list(dict.fromkeys([*(shared.get(key) or []), label]))[-40:]
+    # verified vision rescues (Bit 8): fingerprint -> how the drawn kit is
+    # operated, so next time the worker needs no vision. A learned kit that
+    # fails verification twice is quarantined, like operator recipes.
+    kits = data.setdefault("vision_kits", {})
+    for record in trace.get("vision", []):
+        if isinstance(record, dict) and record.get("fingerprint"):
+            kits[record["fingerprint"]] = {**record, "ok": kits.get(
+                record["fingerprint"], {}).get("ok", 0) + 1, "streak": 0,
+                "quarantined": False, "last_verified": data["updated"][:10]}
+    for kit in trace.get("vision_failed", []):
+        if kit in kits:
+            kits[kit]["streak"] = kits[kit].get("streak", 0) + 1
+            if kits[kit]["streak"] >= 2:
+                kits[kit]["quarantined"] = True
+    if len(kits) > 40:
+        for kit in list(kits)[:-40]:
+            del kits[kit]
     _write_private(path, data)
     if shared is not None:
         _write_private(shared_path(folder), shared)
@@ -1677,6 +1704,9 @@ def step_ledger(page, items, unfilled):
     outcomes = {item["label"]: "filled" for item in items
                 if item.get("status") in ("answer", "upload", "prefilled")
                 and item["label"] not in unfilled}
+    outcomes.update({item["label"]: "verified" for item in items
+                     if item.get("type") == "vision"
+                     and item.get("status") == "answer"})
     outcomes.update({label: "the page would not take Visaly's answer" for label in unfilled})
     try:
         got = page.evaluate(LEDGER_JS, {"filled": list(outcomes),
@@ -1685,6 +1715,184 @@ def step_ledger(page, items, unfilled):
     except Exception:  # noqa: BLE001 - accounting must not break a fill that worked
         return None
     return ledger.reconcile(got.get("inventories") or {}, outcomes)
+
+
+
+vision_proposer = None  # set by the caller: (image_png, context) -> proposal dict or None
+
+VISION_STATE = r"""(id) => {
+  const el = document.querySelector('[data-visaly-ledger="' + CSS.escape(id) + '"]');
+  if (!el) return '';
+  const parts = [el.tagName, el.className && el.className.baseVal !== undefined
+    ? el.className.baseVal : el.className || '',
+    el.getAttribute('aria-checked') || '', el.getAttribute('aria-pressed') || '',
+    el.getAttribute('aria-selected') || '', el.getAttribute('aria-valuenow') || '',
+    el.getAttribute('data-value') || '', el.getAttribute('data-selected') || '',
+    (el.innerText || el.textContent || '').slice(0, 200)];
+  for (const node of el.querySelectorAll('input, select, textarea')) {
+    parts.push(node.type, String(node.value || ''), String(!!node.checked));
+  }
+  const form = el.closest('form') || document;
+  for (const node of form.querySelectorAll('input[type=hidden]')) {
+    parts.push(node.name || '', String(node.value || ''));
+  }
+  for (const canvas of [el, ...el.querySelectorAll('canvas')]) {
+    if (canvas.tagName === 'CANVAS') {
+      try { const url = canvas.toDataURL(); parts.push(String(url.length), url.slice(-64)); }
+      catch (e) { parts.push('canvas-tainted'); }
+    }
+  }
+  return parts.join('|').slice(0, 2000);
+}"""
+
+
+def _vision_answer(answers, proposal):
+    """The worker's own answer for the question vision read, through the same
+    resolver as every other field (bank/rules/AI backup, sensitive parked).
+    Vision itself never sees or supplies the answer."""
+    kind = proposal["kind"]
+    field = {"label": proposal["label"], "required": True,
+             "type": {"choice": "select", "dropdown": "select", "rating": "select",
+                      "slider": "select", "toggle": "checkbox"}.get(kind, "text"),
+             "options": [o["text"] for o in proposal["options"]]}
+    try:
+        if callable(answers):
+            got = answers([field]) or {}
+            return got.get(proposal["label"])
+        indexed = {input_key(k): v for k, v in (answers or {}).items()}
+        return indexed.get(input_key(proposal["label"]))
+    except Exception:  # noqa: BLE001 - no answer is a park, not a crash
+        return None
+
+
+def _vision_state(page, entry):
+    identity = str(entry.get("identity") or "")
+    element_id = identity[3:] if identity.startswith("id:") else ""
+    if not element_id:
+        return ""
+    try:
+        return page.evaluate(VISION_STATE, element_id)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _vision_execute(page, execution, crop=None):
+    point = execution.get("page_point")
+    if point is None:
+        point = {"x": crop["x"] + execution["point"]["x"] * crop["width"],
+                 "y": crop["y"] + execution["point"]["y"] * crop["height"]}
+    page.mouse.click(point["x"], point["y"])
+    if execution["action"] == "type":
+        page.keyboard.type(execution["text"], delay=10)
+    settle(page)
+
+
+def vision_rescue(page, accounted, answers, recipe, trace):
+    """Bit 8: try the ledger leftovers the worker could not read, bounded.
+
+    For each: scroll it into view, re-read geometry (never stale after a
+    scroll/resize), crop-screenshot just that control, ask the candidate's
+    writer what it is, match the worker's own answer, click/type, and
+    verify the page state actually changed. A known kit fingerprint is
+    operated without vision. Anything unverified parks — no second blind
+    click. Returns [{label, value}] rescued, for the ledger re-check."""
+    leftovers = vision.leftovers(accounted)
+    if not leftovers:
+        return []
+    kits = (recipe or {}).get("vision_kits") or {}
+    if not vision_proposer and not kits:
+        return []  # no vision available: park honestly, needs your eyes
+    rescued, calls = [], 0
+    deadline = time.monotonic() + 180
+    for entry in leftovers:
+        if time.monotonic() > deadline:
+            break
+        # scroll into view, then re-inventory for fresh geometry
+        identity = str(entry.get("identity") or "")
+        element_id = identity[3:] if identity.startswith("id:") else ""
+        try:
+            if element_id:
+                page.evaluate(
+                    """id => { const el = document.querySelector(
+                      '[data-visaly-ledger="' + CSS.escape(id) + '"]');
+                      if (el) el.scrollIntoView({block: 'center'}); }""", element_id)
+            settle(page)
+            fresh = step_ledger(page, [], [])
+            if fresh:
+                again = next((e for e in fresh["entries"]
+                              if e["identity"] == identity), None)
+                if again and again.get("rect"):
+                    entry = again
+        except Exception:  # noqa: BLE001 - geometry is best-effort; crop checks bounds
+            pass
+        before = _vision_state(page, entry)
+        record = kits.get(vision.fingerprint(entry))
+        execution = proposal = crop = None
+        if record:
+            # known kit: the label is known, so the answer lookup needs no vision
+            proposal = {"kind": record.get("kind"), "label": record.get("label") or "",
+                        "options": [{"text": record.get("option") or "",
+                                     "point": {"x": 0.5, "y": 0.5}}]
+                        if record.get("option") else []}
+            answer = _vision_answer(answers, proposal)
+            execution = vision.learned_execution(record, entry, answer)
+        if execution is None and vision_proposer and calls < 6:
+            viewport = page.viewport_size or {"width": 1280, "height": 800}
+            crop = vision.crop_for(entry.get("rect"), viewport)
+            if crop is None:
+                continue
+            for _look in range(2):  # a dropdown may need a second look once open
+                if calls >= 6 or time.monotonic() > deadline:
+                    break
+                try:
+                    image = page.screenshot(clip=crop)
+                except Exception:  # noqa: BLE001
+                    image = None
+                if not image:
+                    break
+                calls += 1
+                stage.say("Asking the AI to look at a box Visaly cannot read")
+                raw = vision_proposer(image, {"label": entry.get("label") or ""})
+                image = None  # the crop lives only for the call
+                proposal = vision.validate_proposal(raw)
+                if proposal is None:
+                    break
+                answer = _vision_answer(answers, proposal)
+                execution = vision.plan_execution(proposal, answer)
+                if execution is not None:
+                    break
+                if proposal["kind"] == "dropdown" and not proposal["options"]:
+                    # open it, then look again at the opened list
+                    _vision_execute(page, {"action": "click",
+                                           "point": proposal["point"]}, crop)
+                    rect = dict(entry.get("rect") or {})
+                    rect["height"] = (rect.get("height") or 0) + 260
+                    crop = vision.crop_for(rect, viewport) or crop
+                    continue
+                break
+        if execution is None or proposal is None:
+            continue
+        try:
+            _vision_execute(page, execution, crop)
+        except Exception:  # noqa: BLE001 - a failed click parks, never retries blind
+            continue
+        after = _vision_state(page, entry)
+        verified = bool(after) and after != before
+        if not verified:
+            # hallucinated or inert control: park it, quarantine a learned kit
+            if record:
+                trace.setdefault("vision_failed", []).append(
+                    vision.fingerprint(entry))
+            continue
+        value = execution.get("option") or execution.get("text") or answer
+        rescued.append({"label": proposal["label"], "value": str(value or ""),
+                        "ledger_label": entry.get("label") or proposal["label"]})
+        if crop is not None and not record:
+            trace.setdefault("vision", []).append(
+                vision.learned_entry(entry, proposal, execution, crop))
+        elif record:
+            trace.setdefault("vision", []).append(record)
+    return rescued
 
 
 def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=30_000,
@@ -1805,6 +2013,31 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
             raise ValueError("FORM_INCOMPLETE: the page would not take "
                              + "; ".join(required_unfilled)[:200])
         accounted = step_ledger(page, items, unfilled)
+        if accounted is not None and not accounted["submit_ok"]:
+            # Vision rescue (Bit 8): only the unread leftovers, after the
+            # worker pass, bounded and verified. Rescued answers join the
+            # step; anything the rescue reveals is filled in one more round.
+            rescued = vision_rescue(page, accounted, answers, recipe, trace)
+            if rescued:
+                for got in rescued:
+                    filled_answers[got["label"]] = got["value"]
+                    items.append({"label": got["ledger_label"], "type": "vision",
+                                  "status": "answer", "value": got["value"],
+                                  "required": True})
+                fields = inspect(page)
+                more_items, _more_missing = plan_step(fields, answers, documents,
+                                                     page_text)
+                todo = [i for i in more_items
+                        if i.get("status") in ("answer", "upload")
+                        and i["label"] not in filled_answers]
+                if todo:
+                    still = fill(page, todo)
+                    items.extend(todo)
+                    unfilled = [label for label in unfilled if label in still]
+                    for i in todo:
+                        if i.get("status") == "answer" and i["label"] not in still:
+                            filled_answers[i["label"]] = i.get("value") or ""
+                accounted = step_ledger(page, items, unfilled) or accounted
         if accounted is not None:
             trace.setdefault("ledger", []).append(accounted["summary"])
             if not accounted["submit_ok"]:

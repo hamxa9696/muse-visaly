@@ -1,0 +1,54 @@
+<title>Drawn controls: div-soup and canvas</title><h1>Apply: Project Manager</h1>
+<script id="expect" type="application/json">{
+ "answers": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com"
+ },
+ "read": {
+  "Full name": "Alex Rivera",
+  "Email": "alex@example.com"
+ },
+ "parked": {
+  "YesNo": "unread",
+  "Rate your spreadsheet skill": "uninspectable"
+ }
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+
+zooText('Full name',{required:true});
+zooText('Email',{type:'email',required:true});
+// Div-soup yes/no (Bit 8): no role, no native control, only a tab stop.
+// The helper accounts for it and parks it ("needs your eyes"); the
+// automatic walker's vision rescue is what operates it (tests/test_vision.py).
+var q=document.createElement('div');
+q.innerHTML='<p>Are you willing to relocate?</p>' +
+ '<div class="yn-pills" tabindex="0" aria-required="true" ' +
+ 'style="width:300px;height:60px;border:1px solid #888">' +
+ '<span data-v="Yes" style="display:inline-block;width:140px;text-align:center">Yes</span>' +
+ '<span data-v="No" style="display:inline-block;width:140px;text-align:center">No</span></div>' +
+ '<input type="hidden" name="relocate">';
+document.getElementById('form').appendChild(q);
+q.querySelector('.yn-pills').addEventListener('click',function(e){
+  var v=e.target.getAttribute('data-v'); if(!v) return;
+  q.querySelector('input').value=v; this.className='yn-pills picked';
+  this.setAttribute('data-selected',v);
+});
+// Canvas star rating: drawn pixels only, nothing for the inventories to read.
+var r=document.createElement('div');
+r.innerHTML='<p>Rate your spreadsheet skill</p>' +
+ '<canvas class="star-rating" tabindex="0" width="250" height="50" ' +
+ 'aria-label="Rate your spreadsheet skill" aria-required="true"></canvas>';
+document.getElementById('form').appendChild(r);
+var canvas=r.querySelector('canvas'), ctx=canvas.getContext('2d');
+function draw(n){ ctx.clearRect(0,0,250,50); ctx.font='36px sans-serif';
+  for(var i=0;i<5;i++){ ctx.fillStyle=i<n?'#e8a100':'#bbb'; ctx.fillText('★',10+i*48,38); } }
+draw(0);
+canvas.addEventListener('click',function(e){
+  var box=canvas.getBoundingClientRect();
+  var n=Math.min(5,Math.max(1,Math.ceil((e.clientX-box.left)/48)));
+  canvas.setAttribute('data-value',String(n)); draw(n);
+});
+zooSubmit();
+
+</script>

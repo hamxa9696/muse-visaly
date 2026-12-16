@@ -282,7 +282,7 @@ walker parks on mismatch); walker browser tests need a sandbox-capable
 machine (CI Mac/Windows) — locally verified with sandbox off in a throwaway
 copy, product code unchanged. Next: Bit 8.
 
-## Bit 8 — Vision rescue for the leftovers
+## Bit 8 — Vision rescue for the leftovers — DONE
 
 **Build.** When inventories disagree or a required control has no semantics:
 screenshot → AI writer (or OmniParser locally if justified) to identify the
@@ -291,6 +291,32 @@ as a kit fingerprint so next time is deterministic.
 
 **Cases.** Canvas forms, image-only labels, closed shadow DOM, cross-origin
 embedded forms, PDF AcroForms.
+
+**Done.** `src/ja/vision.py`: only ledger leftovers (unread/uninspectable/
+disagreement, required first, ≤3/step, ≤6 calls, after the worker pass);
+signature/robot/sign-in/2FA/sensitive/other-person/honeypot never touched.
+Crop of the one control only, in memory, to the candidate's own writer CLI
+(`hosts.invoke_vision`, temp file deleted with the call), never stored or
+logged, answer never sent; local writer is text-only so no local vision and
+no OmniParser download (not justified on 8 GB); no vision ⇒ parks "needs
+your eyes" (the helper path, which cannot screenshot the candidate's tab,
+parks the same way). Proposal strictly validated (confidence ≥0.75,
+crop-relative points); worker matches its own answer via the normal
+resolver, executes click/type, verifies page-state change + ledger
+re-check (verified drawn box counts filled, signature never); hallucination
+parks, nothing sent, no blind retry; dropdown gets one second look;
+geometry re-read after scroll. Verified rescue learned as kit fingerprint
+(structure + relative click, no words/answers) in the host recipe, operated
+without vision next time only for the same answer, quarantined after two
+verification failures. Proof: tests/test_vision.py (18 tests incl.
+real-Chromium div-soup + canvas rating rescued/learned/second-run-without-
+vision, hallucination parks, privacy/crop-deletion) and zoo fixture
+kit-drawn. Full suite 775 ran / 1 pre-existing error / 158 skipped (baseline
+756/1/154; +19); zoo 23 fixtures held or parked, bench 45/45. Limits: real
+vision-model quality untested (stub proposer), state-change verification
+cannot prove the *right* change, cross-origin iframe inner state unreadable,
+walker browser tests need sandbox-capable CI machine (locally sandbox-off
+throwaway copy). Next: Bit 9.
 
 ## Bit 9 — The learning database (structure only, opt-in)
 

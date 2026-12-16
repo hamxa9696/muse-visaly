@@ -2124,7 +2124,7 @@ async (data) => {
     }
     if (why === 'page') { return 'the page did not take Visaly\'s answer'; }
     if (why === 'suggest') { return 'this box only takes one of its own suggestions: type and pick one'; }
-    if (why === 'unread') { return 'Visaly could not read this box: fill it in yourself'; }
+    if (why === 'unread') { return 'Visaly could not read this box — it needs your eyes: fill it in yourself'; }
     var said = aiSaid[key(f.label)];
     if (said === 'unknown') { return 'only you know this: it is not in your profile or documents'; }
     if (said === 'busy') { return 'waiting for the AI'; }

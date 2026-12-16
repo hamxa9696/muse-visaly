@@ -681,6 +681,70 @@ def _invoke_structured(host, tier, system, prompt, schema, config=None, timeout=
     return parsed, usage
 
 
+
+def invoke_vision(host, prompt, image_png, timeout=90):
+    """One vision call through the candidate's own writer CLI (Bit 8).
+
+    The image is a crop of one drawn control, written to a private temp
+    folder for the call and deleted with it; nothing is stored or logged.
+    Returns the parsed JSON object the writer replied with. Raises HostError
+    / HostTimeout when the writer cannot do vision — the caller parks the
+    control for the candidate ("needs your eyes") rather than guessing.
+    The local backup writer is text-only, so there is no local vision path
+    and no model download: vision exists only when the candidate's own
+    Claude/Codex CLI can see the crop."""
+    path = binary(host)
+    if not path:
+        raise HostError(f"The {host} CLI is not installed.")
+    with calling(), tempfile.TemporaryDirectory(prefix="visaly-vision-") as scratch:
+        scratch = Path(scratch)
+        image = scratch / "control.png"
+        old = os.umask(0o077)
+        try:
+            image.write_bytes(image_png)
+        finally:
+            os.umask(old)
+        if host == "claude":
+            args = [path, "-p",
+                    f"Look at the image at {image} . {prompt}",
+                    "--output-format", "json", "--allowedTools", "Read",
+                    "--add-dir", str(scratch), "--no-session-persistence",
+                    "--strict-mcp-config", "--permission-mode", "dontAsk"]
+        else:
+            args = [path, "exec", "--skip-git-repo-check", "--sandbox", "read-only",
+                    "--ephemeral", "--ignore-user-config",
+                    "-c", 'approval_policy="never"',
+                    *[part for name in CODEX_OFF if name != "view_image"
+                      for part in ("-c", f"features.{name}=false")],
+                    "--image", str(image),
+                    "-o", str(scratch / "answer.txt"), prompt]
+        args, given = by_stdin(args, args[-1] if host != "claude" else prompt)
+        try:
+            done = subprocess.run(args, capture_output=True, **_stdin(given),
+                                  text=True, cwd=scratch, check=False,
+                                  timeout=timeout, env=plan_environment())
+        except subprocess.TimeoutExpired as error:
+            raise HostTimeout(f"{host} vision timed out.") from error
+        if host == "claude":
+            try:
+                envelope = json.loads(done.stdout)
+            except json.JSONDecodeError:
+                envelope = {}
+            answer = envelope.get("structured_output") or envelope.get("result") or ""
+            if envelope.get("is_error") or done.returncode or not answer:
+                raise HostError(str(answer or done.stderr)[:300]
+                                or f"claude vision exited {done.returncode}")
+        else:
+            if done.returncode or not (scratch / "answer.txt").is_file():
+                raise HostError((done.stderr or done.stdout).strip()[-300:]
+                                or f"codex vision exited {done.returncode}")
+            answer = (scratch / "answer.txt").read_text("utf-8")
+    parsed = answer if isinstance(answer, dict) else parse_json(answer)
+    if not isinstance(parsed, dict):
+        raise HostError(f"{host} vision did not return a JSON object.")
+    return parsed
+
+
 def record(connection, kind, ref, host, tier, est_in, est_out, outcome):
     """One AI call: what it was for, which writer, how it ended, and (when it was timed here)
     how long it waited for other Visaly work and how long it took."""

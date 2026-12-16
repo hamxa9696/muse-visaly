@@ -347,6 +347,22 @@
      "Employer"
     ]
    ]
+  },
+  {
+   "id": "kit-drawn",
+   "kind": "kit",
+   "name": "Drawn controls (div-soup, canvas)",
+   "file": "fixtures/kit-drawn.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "YesNo",
+    "Rate your spreadsheet skill"
+   ],
+   "parked": [
+    "YesNo",
+    "Rate your spreadsheet skill"
+   ]
   }
  ]
 }

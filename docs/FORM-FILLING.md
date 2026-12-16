@@ -584,3 +584,70 @@ review mismatch, review Continue never pressed, add-another, expiry
 mid-step, eight steps then review) and the zoo's `flow-multistep` fixture
 (branching, conditional reveal, dependent country → state, progress card)
 at 6/6, Submit never pressed by the helper.
+
+## Vision rescue for the leftovers (Muse Visaly Bit 8)
+
+One honest gap remained after Bits 2–7: a control with no semantics at all —
+a canvas dropdown, a div-soup yes/no, an icon-only choice, a star rating
+drawn as pictures. The ledger accounted for it and parked it, but the worker
+could not read it. Vision rescue (`src/ja/vision.py`) is the bounded last
+resort for exactly those parked items, and nothing else:
+
+- **Trigger**: only ledger leftovers parked as unread / uninspectable /
+  disagreement, required first, at most 3 per step and 6 vision calls, after
+  the worker pass — never a whole form the worker already handles, and never
+  blocking the quick fill. Signature pads, robot checks, sign-in/2FA/code
+  boxes, diversity/legal/other-person questions and honeypots are never
+  looked at or acted on; they park for the candidate exactly as before.
+- **Privacy — what leaves the computer**: a screenshot *crop* of the one
+  drawn control (plus room above for its drawn label), never the full page
+  with the candidate's other answers. The crop is held in memory, written to
+  a private temp folder only for the call to the candidate's own configured
+  writer CLI (Claude/Codex, `hosts.invoke_vision`), and deleted with the
+  call. It is never stored in the repo, the candidate folder, or logs, and
+  no new cloud service is introduced. The candidate's answer is never sent:
+  vision only says what the control is and where its choices sit. The local
+  backup writer is text-only, so there is no local vision path and no model
+  download (OmniParser was not vendored: a heavy model for a rare leftover
+  is not justified on an 8 GB machine); with no vision-capable writer the
+  control parks honestly as "needs your eyes".
+- **Worker executes and verifies**: the proposal is checked strictly (kind,
+  label, confidence ≥ 0.75, points inside the crop as shares of its size, so
+  display scaling cannot shift the click). The worker matches its *own*
+  saved answer — through the same resolver as every field, sensitive
+  questions parked — to a proposed choice; no match or an ambiguous match
+  parks, never guesses. A dropdown that opens gets one second look. The
+  click/type is the worker's, geometry is re-read after scrolling into view
+  (never stale after scroll/resize), and verification is the page state
+  actually changing (class/aria/data/hidden value/canvas pixels) plus the
+  ledger re-check counting the verified drawn box as filled. A hallucinated
+  or inert control parks with nothing sent and no second blind click.
+- **Learned kit fingerprint**: a verified rescue is kept in the host recipe
+  as a fingerprint (structure + size/aspect buckets, never words or answers)
+  with the click as a share of the control's own box, so the same drawn kit
+  is operated deterministically next time, wherever it sits — only when the
+  saved answer still matches the learned choice. A learned kit that fails
+  verification twice is quarantined, like operator recipes. The same
+  guardrails as Bit 4 learning apply: nothing sensitive is ever learned.
+- **Helper path**: the in-page helper cannot screenshot the candidate's tab,
+  so drawn controls there park with the plain reason "Visaly could not read
+  this box — it needs your eyes"; the automatic walker's vision rescue is
+  what operates them.
+
+Proof: `tests/test_vision.py` (18 tests: leftover selection and never-touch
+guardrails, proposal/confidence/answer-matching discipline, crop geometry,
+fingerprint learning, proposer privacy and crop deletion, verified-drawn-box
+ledger accounting; plus real-Chromium walker fixtures with a deterministic
+stub proposer — div-soup yes/no and canvas star rating rescued, verified and
+learned, second run operated with no vision at all, hallucinated point parks
+with nothing sent, no-vision parks). Zoo fixture `kit-drawn` (div-soup +
+canvas parked honestly in the helper, required ones blocking the filled
+verdict). Full suite 775 ran / 1 pre-existing error / 158 skipped (baseline
+756/1/154; +19 tests); zoo 23 fixtures all held or parked, bench 45/45.
+Honest limits: real vision-model quality is untested here (stub proposer in
+tests; the writer CLI's image path is exercised only by construction), a
+click that changes state wrongly can still verify as changed, cross-origin
+iframe contents are cropped as drawn pixels but their inner state cannot be
+read back, and walker browser tests need a sandbox-capable machine (CI
+Mac/Windows) — locally verified with sandbox off in a throwaway copy,
+product code unchanged.

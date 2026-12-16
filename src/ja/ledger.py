@@ -36,7 +36,8 @@ REASONS = {
     "uninspectable": "Visaly cannot look inside this part of the form: "
                      "fill it in yourself",
     "signature": "this asks for a signature: only you can sign it",
-    "unread": "Visaly could not read this box: fill it in yourself",
+    "unread": "Visaly could not read this box — it needs your eyes: "
+              "fill it in yourself",
     "disabled": "this box is switched off on the page: check it yourself",
     "required_empty": "this required box is still empty",
 }
@@ -94,6 +95,7 @@ def reconcile(inventories, outcomes=None):
                     "signature": False, "disabled": False, "readonly": False,
                     "value_present": False, "filled": False, "parked_reason": "",
                     "not_question_reason": "", "note": "", "expected": [],
+                    "rect": None, "kit_hint": "",
                 }
                 order.append(identity)
             held["sources"] = sorted(set(held["sources"]) | {source})
@@ -121,6 +123,11 @@ def reconcile(inventories, outcomes=None):
                 held[flag] = held[flag] or bool(entry.get(flag))
             if entry.get("expected"):
                 held["expected"] = sorted(set(held["expected"]) | set(entry["expected"]))
+            if isinstance(entry.get("rect"), dict) and not held["rect"]:
+                held["rect"] = {k: entry["rect"].get(k)
+                                for k in ("x", "y", "width", "height")}
+            if entry.get("kit_hint") and not held["kit_hint"]:
+                held["kit_hint"] = str(entry["kit_hint"])[:80]
             for text in ("uninspectable", "parked_reason", "not_question_reason", "note"):
                 if entry.get(text) and not held[text]:
                     held[text] = str(entry[text])[:300]
@@ -129,7 +136,11 @@ def reconcile(inventories, outcomes=None):
     for identity in order:
         held = merged[identity]
         outcome = outcomes.get(held["label"]) or outcomes.get(_key(held["label"]))
-        if outcome == "filled" and (held["type"] in ("file", "listbox", "combobox",
+        if outcome == "verified":
+            # the worker operated a drawn control and read the page state
+            # change back (Bit 8 vision rescue): that is proof, not a label
+            held["filled"] = True
+        elif outcome == "filled" and (held["type"] in ("file", "listbox", "combobox",
                                                      "radio", "checkbox", "dateparts")
                                     or held["role"] in ("combobox", "listbox", "radio",
                                                         "checkbox", "switch")):
@@ -177,14 +188,14 @@ def _disposition(e):
     """(disposition, plain reason, reason code) for one merged entry."""
     if e["honeypot"]:
         return "honeypot", "a trap box for programs: never filled", "honeypot"
-    if e["uninspectable"]:
-        return "uninspectable", e["uninspectable"], "uninspectable"
     if e["signature"]:
         return "parked", REASONS["signature"], "signature"
     if not e["question"]:
         return "not-a-question", e["not_question_reason"] or "not a question", "not_a_question"
     if e["filled"] or e["value_present"]:
         return "filled", "", ""
+    if e["uninspectable"]:
+        return "uninspectable", e["uninspectable"], "uninspectable"
     if e["parked_reason"]:
         return "parked", e["parked_reason"], _reason_code(e["parked_reason"])
     if (e["disabled"] or e["readonly"]) and not e["required"]:
