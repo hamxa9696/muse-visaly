@@ -2438,13 +2438,36 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
     # knowing where it got to. Degrades to nothing without a candidate db.
     folder_path = Path(folder) if folder else None
     if folder_path is not None:
+        # Bit 19: a host that blocked the walker is helper-only, and one
+        # host gets one paced form at a time. Explicit blocks are parked
+        # for the candidate, never retried through.
+        from . import workerroute
+
+        decision = workerroute.decide(folder_path, url)
+        if decision["route"] == "parked":
+            raise ValueError(f"HELPER_ONLY: {decision['reason']}")
+        if decision["route"] == "helper":
+            raise ValueError(f"HELPER_FIRST: {decision['reason']}")
+        wait = workerroute.claim(folder_path, url)
+        if wait:
+            raise ValueError(
+                f"PACING_WAIT: this site is being paced so it does not turn "
+                f"Visaly away; try again in about {max(1, wait // 60)} minutes.")
         fillsession.start(folder_path, package.get("application_id"), url, portal=portal)
     try:
         with sync_playwright() as driver:
             session = profile_dir(folder, portal, host) if folder else None
             options = {"executable_path": executable, "chromium_sandbox": True, "timeout": 20_000}
-            if session and session.is_dir():
-                context = driver.chromium.launch_persistent_context(session, **options)
+            if session:
+                # Bit 19 profile hygiene: always the persistent per-portal
+                # profile (cookies, consent and sign-in survive between
+                # applications, storage is never cleared), with the
+                # candidate's own locale/timezone, consistent every run.
+                from . import workerroute
+
+                session.mkdir(mode=0o700, parents=True, exist_ok=True)
+                context = driver.chromium.launch_persistent_context(
+                    session, **options, **workerroute.profile_options(folder))
                 browser = None
             else:
                 browser = driver.chromium.launch(**options)
@@ -2476,6 +2499,14 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
                 if browser:
                     browser.close()
     except ValueError as error:
+        if folder_path is not None:
+            from . import workerroute
+
+            if any(code in str(error).upper() for code in
+                   ("CAPTCHA", "ANTI_BOT", "FIREWALL", "BLOCKED")):
+                workerroute.note_warning(folder_path, url, blocked=True)
+            else:
+                workerroute.release(folder_path, url)
         learn(folder, host, portal, trace, str(error).split(":", 1)[0])
         if folder_path is not None and trace.get("graph"):
             fillsession.record_steps(folder_path, package.get("application_id"),
@@ -2491,12 +2522,20 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
         if not attempted["value"] or str(error).startswith("CAPTCHA_REFUSED"):
             raise  # nothing was sent: this is a stop, not an unconfirmed send
     except Error as error:
+        if folder_path is not None:
+            from . import workerroute
+
+            workerroute.release(folder_path, url)
         learn(folder, host, portal, trace, "BROWSER_ERROR")
         if not attempted["value"]:
             raise ValueError(
                 f"Portal run could not finish: {str(error).splitlines()[0]}"
             ) from error
     else:
+        if folder_path is not None:
+            from . import workerroute
+
+            workerroute.release(folder_path, url)
         learn(folder, host, portal, trace, outcome)
         if folder_path is not None and trace.get("graph"):
             fillsession.record_steps(folder_path, package.get("application_id"),

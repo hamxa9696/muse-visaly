@@ -1098,3 +1098,36 @@ reworded by the form) is judged by the review sweep, not the snapshot;
 declaration tick attribution is only as good as the helper's observation
 of the page; duplicate history covers applications Visaly knows about.
 Bits 11/12 remain pending live proof on the user's Mac.
+
+## Anti-block resilience, part 1: helper first, pacing, profile hygiene (Muse Visaly Bit 19)
+
+Most blocks are false positives: a site seeing behaviour no person
+produces. Bit 19 reduces those; it never evades an explicit check —
+robot checks and blocks still park for the candidate, and there is no
+fingerprint spoofing.
+
+- **Helper first** (`src/ja/workerroute.py`): when the candidate's own
+  browser has checked in recently, forms fill there, in their real
+  session. The automatic walker is a recorded fallback with a plain
+  reason. A host that blocked the walker before (structure trait
+  `walker_blocked`, never shared in a pack, plus the robot-check
+  memory) is helper-only from then on; no candidate override sends the
+  walker back there. Overrides live in `policy.json` under `worker`
+  (`route`: helper-first/helper-only/walker,
+  `min_spacing_seconds`, `locale`, `timezone`).
+- **Pacing**: one form at a time per host, a minimum spacing between
+  starts on the same host (90 seconds by default), exponential backoff
+  after a warning or block (capped at a day). The autopilot queue
+  orders ready applications due-host-first, longest-idle host next, and
+  skips a pacing host instead of hammering it. State is host names and
+  timestamps only (`worker-pacing.json` in the candidate's folder).
+- **Profile hygiene**: the walker always uses the persistent per-portal
+  browser profile — cookies, consent choices and sign-in survive
+  between applications and storage is never cleared — with the
+  candidate's own locale and timezone, consistent every run.
+
+Proof: `tests/test_workerroute.py` (11 tests, clock-injected: routing,
+overrides, blocked-host rule, spacing, one-in-flight, backoff,
+fairness, profile options, summary privacy). Limits: block rate can
+only be measured on live forms (Bits 11/12); helper presence is a
+recent check-in, not proof the tab is still open.

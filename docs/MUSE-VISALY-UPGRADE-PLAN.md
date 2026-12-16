@@ -726,3 +726,34 @@ behaviour was overwritten:
 | `086fca6e` batches for one country, or one part of it such as Scotland | Batch country filter in API + UI, with GB regions (Scotland/Wales/Northern Ireland) recognised from the job location |
 
 Synced to upstream main `086fca6ed611e44d730b093afc234c22227b8b8f`.
+
+## Bits 19–24 — Browser-worker anti-block series (approved 2026-12-17)
+
+Browser-worker only, in proper bits. Boundary throughout: explicit
+blocks and robot checks are respected and parked for the candidate;
+the work reduces false-positive blocks, never evades a check.
+
+| Bit | What | Status |
+|---|---|---|
+| 19 | Helper-first routing, pacing/queue discipline, session/profile hygiene | Done (this commit) |
+| 20 | Block taxonomy + per-host memory, official-route preference | Next |
+| 21 | Human-shaped interaction, network resilience | Planned |
+| 22 | Helper survival: SPA route changes, tab crash, page replaced | Planned |
+| 23 | Self-healing selectors with rollback | Planned |
+| 24 | Downloads/print, clipboard and autofill conflicts | Planned |
+
+### Bit 19 — DONE
+
+`src/ja/workerroute.py`: helper-first routing when the candidate's
+browser has checked in recently, walker as recorded fallback, a host
+that blocked the walker (non-shareable `walker_blocked` structure
+trait + robot-check memory) helper-only thereafter with no override
+back. Per-host pacing: one form in flight per host, 90-second default
+minimum spacing, exponential backoff after warning/block; autopilot
+queue orders due/longest-idle hosts first and skips pacing hosts.
+Walker always uses the persistent per-portal profile with the
+candidate's locale/timezone; storage never cleared. Candidate
+override and plain-words status via `policy.json` `worker` and the
+autopilot status summary. Proof: `tests/test_workerroute.py` (11
+clock-injected tests). Bits 11/12 remain pending live proof, which is
+also where block rate gets measured.

@@ -12,7 +12,7 @@ import os
 import sys
 from datetime import date
 
-from .. import forms, formtypes, guide, hosts, naming, policy, portal, run, tracking
+from .. import forms, formtypes, guide, hosts, naming, policy, portal, run, tracking, workerroute
 from ..applylinks import resolve
 from ..db import Busy, exclusive, transaction
 from ..inputs import encode
@@ -210,6 +210,7 @@ def send(app_id):
             with transaction(folder) as connection:
                 url = tracking.ready_package(connection, folder, app_id).get("apply_url")
             tabs.note_refusal(folder, resolve(url))
+            workerroute.note_warning(folder, resolve(url), blocked=True)
         questions = getattr(error, "questions", None)
         if questions:  # kept whole, so the dashboard can ask each one
             detail += "\nQUESTIONS " + json.dumps([q[:300] for q in questions[:30]])

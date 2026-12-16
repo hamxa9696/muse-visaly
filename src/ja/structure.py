@@ -55,7 +55,7 @@ SAFE_CATEGORIES = {
 }
 CONTROL_KINDS = {"text", "textarea", "select", "combobox", "radio",
                  "checkbox", "number", "date", "file", "tel", "email", "url"}
-TRAITS = {"upload_wait", "account_confirmed"}
+TRAITS = {"upload_wait", "account_confirmed", "walker_blocked"}
 # Traits that may travel in a shared pack. account_confirmed is the
 # candidate's own judgement about a shared/family account on a host
 # (Bit 13): personal, never exported, never imported.

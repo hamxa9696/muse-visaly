@@ -12,7 +12,7 @@ import json
 import re
 from datetime import date
 
-from .. import fillsession, formtypes, policy, run, status as status_mod
+from .. import fillsession, formtypes, policy, run, status as status_mod, workerroute
 from . import state, tasks
 
 LIVE = ("queued", "running")
@@ -47,6 +47,11 @@ def plain_reason(detail):
         return "This job is applied for on Job Bank itself, which needs your own Job Bank sign-in."
     if "ACCOUNT" in upper:
         return "The site asks you to sign in or create an account first."
+    if "HELPER_ONLY" in upper or "HELPER_FIRST" in upper:
+        return ("This site is filled in your own browser, where Visaly works "
+                "with you — automatic sending there could get your account turned away.")
+    if "PACING_WAIT" in upper:
+        return "Visaly is pacing applications to this site so it does not turn you away."
     if "FORM_AMBIGUOUS" in upper:
         return "Visaly couldn't tell which button sends the form, so it didn't press any."
     if "FORM_UNAVAILABLE" in upper:
@@ -157,6 +162,17 @@ def _help(kind, detail):
                 ["The posting's apply link is missing or no longer opens a form.",
                  "Open the posting to check whether it is still open.",
                  "If it is open, apply there yourself and mark it as sent."], ["own", "sent"])
+    if "HELPER_ONLY" in upper or "HELPER_FIRST" in upper:
+        return ("own", "Finish it in your own browser",
+                [open_step,
+                 "This site is filled in your browser, where Visaly works with you; "
+                 "its automatic browser could get your account turned away there.",
+                 "Check what Visaly filled in and press Submit yourself.", done_step],
+                ["own", "sent"])
+    if "PACING_WAIT" in upper:
+        return ("form", "Waiting to pace this site",
+                ["Visaly spaces applications to this site so it does not turn you away.",
+                 "It tries again by itself; nothing is lost."], ["retry", "own", "sent"])
     if upper.startswith("FORM_") or "PORTAL RUN" in upper:
         return ("form", "Finish the form",
                 ["Visaly filled what it could but could not finish this form.", open_step,
@@ -259,6 +275,7 @@ def status():
         "auto": policy.auto_submit_enabled(folder), "paused": run.paused(folder),
         "consent_text": policy.CONSENT_TEXT, "consented_at": submission.get("consented_at"),
         "limit": limit, "sent_today": sent_today, "sending": sending, "writing": writing,
+        "worker": workerroute.summary(folder),
         "up_next": up_next, "to_write": to_write, "retry_next_run": retry_next, "needs_you": needs, "recent": recent,
     }
 
@@ -288,6 +305,22 @@ def tick():
         if failed or run.happened_today(connection, "submitted", date.today()) >= limit:
             return None
         ready = [row["id"] for row in connection.execute(run.READY_SQL)]
+        if ready:
+            # Bit 19 pacing/fairness: due hosts first, longest-idle host
+            # next; a host still pacing is skipped, never hammered.
+            urls = {}
+            for row in connection.execute(
+                    "SELECT a.id AS id, j.job_json AS job_json FROM applications a "
+                    "JOIN jobs j ON j.id = a.job_id"):
+                if row["id"] in ready:
+                    try:
+                        urls[row["id"]] = json.loads(row["job_json"]).get("apply_url")
+                    except (ValueError, AttributeError):
+                        urls[row["id"]] = None
+            ordered = workerroute.order_ready(
+                folder, [{"id": a, "url": urls.get(a)} for a in ready])
+            ready = [item["id"] for item in ordered
+                     if not workerroute.due_in(folder, item["url"])]
         writing = connection.execute("SELECT 1 FROM web_tasks WHERE kind = 'write' AND status IN "
                                      "('queued', 'running')").fetchone()
         recent_fail = {r["ref"] for r in connection.execute(
