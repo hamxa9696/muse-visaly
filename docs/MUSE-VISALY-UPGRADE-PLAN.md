@@ -141,7 +141,7 @@ choice, virtualised-list scrolling, ledger naming for list buttons /
 pressed groups / uploads / signature). Limit: faithful simulations, not
 live kits/ATS. Next: Bit 4.
 
-## Bit 4 — Smarter question understanding (worker first, AI backup)
+## Bit 4 — Smarter question understanding (worker first, AI backup) — DONE
 
 **Build.** Local embedding paraphrase matching (Model2Vec/fastembed) over
 the taxonomy + answer bank, multilingual patterns refreshed from
@@ -154,6 +154,20 @@ provenance, and turned into a worker rule where safe (learning loop).
 diversity questions, salary/notice variants, work-authorisation per
 country, language variants (DE/FR/ES/NL…), coded field names, label-less
 fields, placeholder-only fields.
+
+**Evidence.** Self-contained paraphrase matcher (`src/ja/understand.py`:
+synonym/multilingual canonicalisation, TF-IDF word/char n-grams +
+RapidFuzz over taxonomy prototypes; no model download — offline/8 GB
+installer safety, embedding swap behind the same interface later),
+explicit thresholds/margins, strict bank paraphrase reuse with section
+guard, DE/FR/ES/NL rule + fieldkind patterns, value formatting
+(`src/ja/values.py`: phone/date/salary/country), learning loop with
+provenance and retirement on refusal, never learning essay/diversity/
+legal/other-person answers. Labelled bench (`tests/paraphrase_cases.py`):
+worker-only 37/97 (38.1%) → 97/97, wrong fills 0, trap false-fills 0;
+further 35 variants 14/35 → 35/35 (sets used while tuning). Full suite
+710 ran / 1 pre-existing error / 133 skipped (baseline 699/1/133);
+bench + zoo render gate passed. Next: Bit 5.
 
 ## Bit 5 — Faster: prepare ahead, never wait on fixed timers
 

@@ -25,6 +25,16 @@ AUTOCOMPLETE = {
     "tel-national": "phone",
     "url": "website",
     "address-level2": "location",
+    "address-level1": "location",
+    "street-address": "address",
+    "address-line1": "address",
+    "country": "country_of_residence",
+    "country-name": "country_of_residence",
+    "organization": "current_company",
+    "organization-title": "current_title",
+    "honorific-prefix": None,  # a title: never guessed
+    "bday": None,  # sensitive: never from markup alone
+    "sex": None,
 }
 # a field coded with one of these names (its name or id); the words are matched whole, after
 # splitting camelCase and separators ("applicantFirstName" -> "applicant first name")
@@ -40,6 +50,12 @@ CODES = [
     ("website", r"\b(website|web site|homepage|portfolio|personal url|personal site)\b"),
     ("location", r"\b(city|town|ville|stadt|wohnort|plaats|woonplaats|ciudad|citt[aà]|"
                  r"kaupunki|stad)\b"),
+    ("address", r"\b(street address|home address|adresse|direccion|adres|anschrift)\b"),
+    ("country_of_residence", r"\b(country of residence|land|pays|pais)\b"),
+    ("current_company", r"\b(current employer|employer name|arbeitgeber|employeur|"
+                        r"empleador|werkgever)\b"),
+    ("current_title", r"\b(job title|current title|stellenbezeichnung|fonction|"
+                      r"puesto actual|functietitel)\b"),
 ]
 TOKEN = re.compile(r"[a-z]+(?:-[a-z0-9]+)*")
 

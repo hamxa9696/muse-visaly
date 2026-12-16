@@ -17,7 +17,7 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-from . import desktop, fieldkind, hosts, stage
+from . import desktop, fieldkind, hosts, stage, understand, values
 from . import questions
 from .db import transaction
 from .portal import input_key
@@ -65,8 +65,9 @@ RULES = [
         "work_authorisation",
         r"(authori[sz]ed|eligib|right|permit)\w* to work|work (authori[sz]ation|permit)",
     ),
-    ("relocation", r"relocat"),
-    ("nationality", r"^(what is )?(your )?(citizenship|nationality|country of citizenship)\b"),
+    ("relocation", r"relocat|umzug|d[eé]m[eé]nagement|mudanza|verhuiz"),
+    ("nationality", r"^(what is )?(your )?(citizenship|nationality|country of citizenship)\b|"
+                    r"staatsangeh|nationalit[eé]|nacionalidad|nationaliteit"),
     ("citizen", r"citi?zen|permanent residen"),
     ("clearance", r"security clearance|\bclearance\b"),
     (
@@ -77,7 +78,8 @@ RULES = [
     ("office", r"in[- ]person|on[- ]?site|in (the|our|one of our) offices?|hybrid|days? (a|per) week"),
     ("acknowledge", r"ai policy|acknowledg|i have read|i confirm|i agree|i understand"),
     ("notice", r"notice period|k[uü]ndigungsfrist|opzegtermijn|pr[eé]avis"),
-    ("start_date", r"start date|earliest start|when can you start|available to start|availability"),
+    ("start_date", r"start date|earliest start|when can you start|available to start|availability|"
+                    r"startdatum|date de d[eé]but|fecha de (inicio|incorporaci)|aanvangsdatum"),
     # what the candidate earns now: only they know it; never their expectation
     ("current_salary", r"\b(current|present|existing|last|previous|latest|most recent)\b.{0,25}"
                        r"\b(salary|compensation|pay|ctc|remuneration|base|package|earnings)\b|"
@@ -88,7 +90,8 @@ RULES = [
     ("convictions", r"\bconvict|criminal (record|offen[cs]e|history|background)|\bunspent\b"),
     (
         "total_years",
-        r"^(how many )?(total )?years (of )?(professional |work |relevant )?experience",
+        r"^(how many )?(total )?years (of )?(professional |work |relevant )?experience|"
+        r"jahre berufserfahrung|ann[eé]es d exp[eé]rience|a[nñ]os de experiencia|jaar werkervaring",
     ),
     ("source", r"how did you (hear|find)|where did you (hear|find|see)|referr(al|ed) source"),
     # the letter box, also when it says it is optional or how long it may be: a letter that
@@ -540,15 +543,18 @@ def rule_answer(category, field, facts):
     if category == "email":
         return facts.get("email") or facts.contact(r"@")
     if category == "phone":
-        return facts.get("phone") or facts.contact(r"^\+?[\d ()-]{7,}$")
+        number = facts.get("phone") or facts.contact(r"^\+?[\d ()-]{7,}$")
+        return values.format_phone(number, country=country) if number else None
     if category == "linkedin":
         value = facts.get("linkedin") or facts.contact(r"linkedin")
         return f"https://{value}" if value and not value.startswith("http") else value
     if category == "location":
-        return pick_option(options, facts.profile.get("city") or facts.get("city", ""))
+        city = facts.profile.get("city") or facts.get("city", "")
+        return pick_option(options, city) or values.country_option(options, city)
     if category == "nationality":
         value = facts.get("nationality")
-        return (pick_option(options, value) if options else value) if value else None
+        return ((pick_option(options, value) or values.country_option(options, value))
+                if options else value) if value else None
     if category == "located_in":
         # "Are you located in Ottawa and able to work on site?": answered from the city on the
         # CV. Someone elsewhere who will relocate says so when the form allows text.
@@ -607,7 +613,9 @@ def rule_answer(category, field, facts):
             else None
         )
     if category == "start_date":
-        return facts.get("earliest_start")
+        start = facts.get("earliest_start")
+        return (values.format_date(start, label=field.get("label", ""),
+                                   field_type=field.get("type")) if start else None)
     if category == "current_salary":
         current = facts.get("current_salary")
         return str(current) if current not in (None, "", {}) and not isinstance(current, dict) else None
@@ -618,7 +626,7 @@ def rule_answer(category, field, facts):
         if amount is None or field.get("type") in ("select", "combobox", "radio"):
             return None
         if field.get("type") == "number" or NUMBER_ONLY.search(str(field.get("label", ""))):
-            return str(amount)
+            return values.format_salary(amount, number_only=True)
         for text in salary_sentence(amount, currency):
             if len(text) <= (field.get("maxlength") or 10_000):
                 return text
@@ -976,7 +984,8 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
             unknown=None):
     """Return ({label: value}, report). The report lists the source of each answer and parks."""
     bank = load_bank(facts.folder)
-    answers, report, questions = {}, {"bank": 0, "rules": 0, "model": 0, "parked": [],
+    answers, report, questions = {}, {"bank": 0, "rules": 0, "model": 0, "paraphrase": 0,
+                                      "confidence": {}, "parked": [],
                                       "brief": brief_mark(facts)}, []
     seen = set()
     sources = {}  # label -> "bank" (the candidate's own), "rules", "model" (the AI) or "earlier"
@@ -1052,7 +1061,15 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
             saved, entry = pick_option(field.get("options"), bank[key]["value"]), bank[key]
         if not saved:
             saved, entry = same_meaning_entry(bank, key, field.get("options"))
+        if not saved and not field.get("error"):
+            saved, entry, score = understand.bank_match(
+                bank, field["label"], field.get("options"), field.get("section"))
+            if saved:
+                report["confidence"][field["label"]] = score
         refused = bool(field.get("error"))  # the form showed an error for its answer: the AI corrects it
+        if refused and tried and key in bank and input_key(bank[key].get("value") or "") == tried:
+            understand.record_outcome(facts.folder, field["label"], verified=False)
+            bank = load_bank(facts.folder)  # a learned rule the form refused is retired
         if saved and not refused and (not tried or input_key(saved) != tried):
             answers[field["label"]] = saved
             report["bank"] += 1
@@ -1063,6 +1080,12 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
         category = None if refused else rule_category(key)
         if not category and not refused and fieldkind.weak(field, key):
             category = fieldkind.kind(field)  # what the page coded the box as (autocomplete)
+        paraphrased = False
+        if not category and not refused:
+            category, score = understand.classify(field["label"], field)
+            paraphrased = bool(category)
+            if category:
+                report["confidence"][field["label"]] = score
         if category:
             verdict = guard(field, facts)  # asked in the negative, or two questions in one
             if verdict and verdict[0] == "answer" and (not tried or input_key(verdict[1]) != tried):
@@ -1079,9 +1102,11 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
             if value and (not tried or input_key(value) != tried):
                 answers[field["label"]] = value
                 report["rules"] += 1
+                if paraphrased:
+                    report["paraphrase"] += 1
                 continue
             if category in ("privacy", "salary", "current_salary", "sponsorship", "work_authorisation",
-                            "convictions"):
+                            "convictions", "declaration"):
                 if field.get("required"):
                     report["parked"].append(
                         {"label": field["label"], "reason": f"NEEDS_{category.upper()}"}
@@ -1185,10 +1210,18 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
                     report["model"] += 1
                     sources[question["label"]] = "model"
                     if item["confidence"] == "high" and question["type"] != "textarea":
-                        bank[question["key"]] = {"value": item["value"], "source": f"model:{tier}",
-                                                 **shape(question.get("type"),
-                                                         question.get("options"),
-                                                         question.get("label"))}
+                        # verified AI answer -> bank + safe worker rule where the
+                        # category allows; otherwise the exact question only
+                        category, _ = understand.classify(question["label"], question)
+                        if understand.learn(facts.folder, question["label"],
+                                            item["value"], category=category,
+                                            tier=tier, field=question):
+                            bank = load_bank(facts.folder)
+                        else:
+                            bank[question["key"]] = {
+                                "value": item["value"], "source": f"model:{tier}",
+                                **shape(question.get("type"), question.get("options"),
+                                        question.get("label"))}
                 else:
                     if not report.get("ai_failed"):
                         report.setdefault("unknown", []).append(question["label"])

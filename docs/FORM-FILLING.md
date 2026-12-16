@@ -399,3 +399,49 @@ later rounds, an upload parse-prefill overwrite is put back, and DMY/MDY/
 ISO date shapes are honoured. Honest limit: these are faithful simulations,
 not the real kits or live ATS pages — real-kit drift is what the bench's
 saved forms and later bits keep proving against.
+
+## Smarter question understanding (Muse Visaly Bit 4)
+
+The worker now recognises the same question said differently, without a
+model and without a download. `src/ja/understand.py` canonicalises a label
+(synonyms plus DE/FR/ES/NL phrasing for identity, contact, work
+authorisation, salary, notice, relocation, start, experience, licence,
+nationality) and scores it against per-category prototype wordings —
+taxonomy examples included — with TF-IDF cosine over word/character
+n-grams blended with RapidFuzz (already a dependency). No Model2Vec/
+fastembed model is bundled: a model download and per-platform wheels
+would break the offline installer on an 8 GB machine for a gain this
+matcher already covers; the scorer sits behind `classify()`/`bank_match()`
+so an embedding scorer can swap in later behind the same interface.
+
+Confidence discipline is explicit: a category needs score ≥ 0.55, a
+0.07 margin over the runner-up and a distinctive shared word; reusing a
+banked answer for a differently-worded question needs ≥ 0.80 with a
+0.08 margin, the same form section, and options the answer fits. Ties
+and near-misses go to the AI or park — never a guess. Other-person,
+diversity, automation-check, compound and barred-essay wordings never
+classify here; negated questions classify and the existing guard turns
+the answer round or parks it. Textareas only ever classify as essays.
+
+Measured on the labelled wording variants in `tests/paraphrase_cases.py`
+(97 positives + 20 traps, DE/FR/ES/NL included): worker-only coverage
+37/97 (38.1%) before Bit 4 → 97/97 after, wrong fills 0 both ways, trap
+false-fills 0. A further 35 variants: 14/35 (40.0%) → 35/35, traps 0.
+These sets were used while tuning, so treat 100% as bench evidence, not
+a live-form guarantee.
+
+Value formatting (`src/ja/values.py`, self-contained — no
+libphonenumber/Babel weight for the shapes forms demand): phone numbers
+shaped country-aware (+44 7700 900123, national-only when asked), start
+dates in the box's own dd/mm or mm/dd order, salary parsed from
+£40,000 / 40.000 € / 40.5k and written number-only when the box wants a
+number, country options matched across synonyms (UK = United Kingdom,
+UAE = United Arab Emirates). Unknown shapes are left untouched.
+
+Learning loop: a verified high-confidence AI answer is banked with
+provenance, category and confidence (`understand.learn`) where the
+category is safe to generalise; essay, diversity, legal-declaration,
+consent and other-person answers are never learned as reusable rules,
+and a candidate's own answer always wins. If a later form refuses a
+learned value, the entry is retired (`record_outcome`) and never reused.
+Low-confidence AI answers still park and are never banked.
