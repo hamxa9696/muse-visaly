@@ -43,6 +43,7 @@ PROVENANCE = {
     "ai": "Written by the AI — check it",
     "best-guess": "AI best guess — check this carefully",
     "assisted": "Filled with your help (guided/vision)",
+    "browser-autofill": "Already in the box (your browser's autofill?) — check it",
     "unknown": "Source not recorded — check it",
 }
 
@@ -53,6 +54,8 @@ _SOURCE_MAP = {
     "model": "ai", "ai": "ai",
     "best-guess": "best-guess", "best_guess": "best-guess", "guessed": "best-guess",
     "assisted": "assisted", "guided": "assisted", "vision": "assisted",
+    "browser-autofill": "browser-autofill", "autofill": "browser-autofill",
+    "prefilled": "browser-autofill",
 }
 
 _DIVERSITY = re.compile(
@@ -325,8 +328,12 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
                             f"{item['label']}")
         elif item["provenance"] == "ai":
             item["flags"].append("ai")
-        elif item["provenance"] == "unknown":
+        elif item["provenance"] in ("unknown", "browser-autofill"):
             item["flags"].append("check-this")
+            if item["provenance"] == "browser-autofill":
+                warnings.append("Already in the box before Visaly filled "
+                                f"anything, so its source is not recorded — "
+                                f"check it: {item['label']}")
         reason = sensitive_reason(item["label"])
         if reason:
             item["flags"].append("check-this")
@@ -411,7 +418,7 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
     for item in rest:
         by_provenance.setdefault(item["provenance"], []).append(item)
     for provenance in ("candidate", "rule", "learned", "assisted", "ai",
-                       "best-guess", "unknown"):
+                       "best-guess", "browser-autofill", "unknown"):
         rows = by_provenance.get(provenance)
         if rows:
             groups.append({"key": provenance,

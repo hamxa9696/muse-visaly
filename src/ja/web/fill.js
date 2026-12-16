@@ -1022,6 +1022,10 @@ async (data) => {
       var box = closestDeep(el, OVERLAY);
       if (!box) { return; }
       var text = textOf(box).slice(0, 1200);
+      // Bit 24: password-manager and browser-autofill surfaces are never
+      // interacted with — no credential UI is clicked, read or dismissed.
+      if (/password manager|1password|bitwarden|lastpass|dashlane|keepass|saved (password|login|credential)|autofill|suggested (address|profile)/i
+          .test(text + ' ' + box.id + ' ' + box.className)) { return; }
       if (!OVERLAY_WORDS.test(text + ' ' + box.id + ' ' + box.className)) { return; }
       // never a form, sign-in, code, consent or validation dialog in disguise
       if (box.querySelector('input[type=password], input[type=file], textarea, select') ||
@@ -2271,6 +2275,18 @@ async (data) => {
   };
   document.addEventListener('input', onCandidateEdit, true);
   document.addEventListener('change', onCandidateEdit, true);
+  // Bit 24: a paste is the candidate's own answer. Remember it once it
+  // lands (the paste event fires before the value changes); later rounds
+  // refill the candidate's words, never over them. Visaly never writes
+  // the clipboard itself: copying a summary is the candidate's action.
+  var onCandidatePaste = function (event) {
+    if (!event.isTrusted || !event.target) { return; }
+    var target = event.target;
+    setTimeout(function () {
+      onCandidateEdit({isTrusted: true, target: target});
+    }, 0);
+  };
+  document.addEventListener('paste', onCandidatePaste, true);
   // a question by its words, its kind and its place among questions with the same words
   var marks = function (list) {
     var count = {};
@@ -2692,7 +2708,7 @@ async (data) => {
     list = list.map(function (f, i) { return [rank(f), i, f]; })
       .sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; })
       .map(function (x) { return x[2]; });
-    var done = {filled: 0, attached: [], left: [], seen: [], missed: [], reasons: {}};
+    var done = {filled: 0, attached: [], left: [], seen: [], missed: [], reasons: {}, autofillUnknown: []};
     var papers = list.filter(function (f) { return f.type === 'file' && !pictures(byId(f.id)) && !READER.test(marked(byId(f.id))); });
     var pageText = (document.body.innerText || '').slice(0, 20000);
     // A question Visaly had no answer for: what the candidate types or chooses there (a
@@ -2780,9 +2796,19 @@ async (data) => {
         if (f.value && el && wrong[k] && key(f.value).length >= 12 && (wrong[k].indexOf(key(f.value)) === 0 || key(f.value).indexOf(wrong[k]) === 0)) {  // written by Visaly, wrongly
           put(el, ''); unmark(el); f.value = ''; aiSaid[k] = 'unknown';
         }
-        // a later question that already has an answer was answered by the candidate: kept.
-        // On the first pass Visaly's answer is written (a saved draft may be stale).
-        if (f.value && (!first || !want)) { continue; }
+        // A box that already holds words keeps them: the candidate's own
+        // paste/typing, or their browser's autofill (provenance unknown,
+        // flagged for the trust check). A differing planned answer never
+        // overwrites what is already there (Bit 24).
+        if (f.value && (!first || !want ||
+            (['text', 'email', 'tel', 'url', 'number', 'date'].indexOf(f.type) >= 0 &&
+             key(f.value) !== key(want)))) {
+          if (want && key(f.value) !== key(want) &&
+              done.autofillUnknown.indexOf(leftName(f)) < 0) {
+            done.autofillUnknown.push(leftName(f));
+          }
+          continue;
+        }
         if (!want) {
           if (f.required) { leave(f, f.type === 'radio' ? null : el); } else { keepAsked(f, el); }
           continue;
@@ -3065,6 +3091,7 @@ async (data) => {
         s.left = leftNow.indexOf(String(s.label).replace(/^\*|\*\s*$/g, '').trim().slice(0, 70)) >= 0;
       });
       ask('/seen', {app: data.app, url: location.href, steps: stepGraph,
+        autofill_unknown: done.autofillUnknown,
         fields: episode(done.seen, list, done)});
     }
     done.gone = gone;
@@ -4105,6 +4132,7 @@ async (data) => {
     document.removeEventListener('visibilitychange', onVisibleWake);
     document.removeEventListener('input', onCandidateEdit, true);
     document.removeEventListener('change', onCandidateEdit, true);
+    document.removeEventListener('paste', onCandidatePaste, true);
     handledEls = {}; candidateWords = {}; editPending = {};
     if (globalThis.visalySurvival) { globalThis.visalySurvival.alive = false; }
     if (why !== 'sent' && globalThis.visalyFilled &&

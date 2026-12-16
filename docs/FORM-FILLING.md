@@ -1268,3 +1268,29 @@ way. Proof: `tests/test_heal.py` — redesign benchmark (wrapper added, label
 reworded, neighbours moved) repairs 3/3 healable cases with **zero false
 heals**; duplicate, role-changed, sensitive and gone cases all park.
 Limits: fixture-proven; live redesigns are Bits 11/12 evidence.
+
+## Downloads/print, clipboard and autofill conflicts (Muse Visaly Bit 24)
+
+Confirmation, offer and application-copy downloads are captured into the
+candidate's own `documents/` folder under a safe name (`src/ja/downloads.py`):
+known document types only, 25 MB cap, magic-byte check where the format has
+a signature, owner-only permissions, never overwriting a different file,
+and never executed or opened by Visaly. Executables, archives, HTML and
+unknown types are refused and parked in plain words; a failed download
+parks plainly and never changes the application outcome. Where no
+download control works, a print-to-PDF review/confirmation copy is saved
+the same way where the browser allows it.
+
+A paste is the candidate's own answer: the helper remembers it as a
+candidate edit and later rounds refill the candidate's words, never over
+them. Visaly never writes the clipboard itself; a copyable summary is
+built for the candidate's own copy action and never contains passwords
+or codes. Values already in a box — the candidate's paste or their
+browser's autofill — are never overwritten by a differing planned answer;
+they keep unknown provenance (`browser-autofill`) and the pre-submit
+trust check flags them "already in the box — check it". Password-manager
+and browser-autofill overlays are never interacted with: no credential
+surface is clicked, read or dismissed. Proof: `tests/test_downloads.py`
+plus a real-Chromium download/print fixture. Limits: helper-path
+downloads in the candidate's own browser remain theirs to press; live
+confirmation pages are Bits 11/12 evidence.

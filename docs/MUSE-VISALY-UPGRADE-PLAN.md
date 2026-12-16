@@ -740,7 +740,7 @@ the work reduces false-positive blocks, never evades a check.
 | 21 | Human-shaped interaction, network resilience | Done (this commit) |
 | 22 | Helper survival: SPA route changes, tab crash, page replaced | Done (this commit) |
 | 23 | Self-healing selectors with rollback | Done (this commit) |
-| 24 | Downloads/print, clipboard and autofill conflicts | Next |
+| 24 | Downloads/print, clipboard and autofill conflicts | Done (this commit) |
 
 ### Bit 19 — DONE
 
@@ -823,4 +823,27 @@ previous version in history and the old entry superseded; a healed
 version failing before proving itself rolls back to the previous
 version, quarantined. Proof: `tests/test_heal.py` redesign benchmark
 3/3 healable repaired, zero false heals, 7 park cases parked right.
-Bits 11/12 remain pending live proof. Next: Bit 24.
+Bits 11/12 remain pending live proof.
+
+### Bit 24 — DONE
+
+`src/ja/downloads.py` + walker/helper/trust-check wiring: confirmation,
+offer and application-copy downloads captured into the candidate's
+`documents/` under safe names — known document types only, 25 MB cap,
+magic-byte check, owner-only, never overwriting, never executed;
+executables/archives/unknown types refused and parked plainly, failures
+park without changing the outcome. Print-to-PDF review/confirmation copy
+where the browser allows. A paste is a candidate edit, remembered and
+never overwritten; Visaly never writes the clipboard (copy summary is
+the candidate's own action, no secrets). Values already in a box keep
+unknown `browser-autofill` provenance, win conflicts, and are flagged by
+the trust check. Password-manager/autofill overlays are never touched.
+Proof: `tests/test_downloads.py` (14 tests incl. real-Chromium
+download/print capture), bench/zoo gate.
+
+**Browser series 19–24 complete:** helper-first routing/pacing/profile
+hygiene (19), block taxonomy/per-host memory/official route (20),
+natural interaction/network resilience (21), helper survival (22),
+self-healing selectors (23), downloads/print/clipboard/autofill (24).
+Bits 11/12 remain PENDING live proof on the candidate's machine, which
+is also where block rate and live confirmation pages get measured.

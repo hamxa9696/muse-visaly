@@ -25,7 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import desktop, fillsession, gettoform, interact, ledger, naming, stage, steps, vision
+from . import (desktop, downloads, fillsession, gettoform, interact, ledger,
+               naming, stage, steps, vision)
 from . import guided as guided_mode  # Bit 17: `guided` below is a function; the module needs its own name
 from .discovery import safe_url
 from .inputs import digest
@@ -1505,6 +1506,20 @@ def plan_step(fields, answers, documents, page_text):
                 item.update(status="upload", document=record)
         elif kind in FILLABLE and key in indexed and indexed[key] and not inner(field):
             value = indexed[key]
+            # Bit 24: a value already in the box (the candidate's paste or
+            # their browser's autofill) is never overwritten by a differing
+            # planned answer. It stays, provenance unknown, flagged for
+            # the trust check; the candidate's own words win.
+            existing = str(field.get("value") or "").strip()
+            if existing and kind in ("text", "email", "tel", "url",
+                                     "number", "textarea", "date") and \
+                    " ".join(existing.split()).casefold() != \
+                    " ".join(value.split()).casefold():
+                item.update(status="prefilled", value=existing,
+                            provenance="browser-autofill",
+                            autofill_conflict=True)
+                items.append(item)
+                continue
             if kind in ("radio", "listbox", "select") and field["options"]:
                 value = option_match(field["options"], value)  # the form's own words
             if not value or kind == "checkbox" and value.casefold() not in CHECKED:
@@ -2039,6 +2054,84 @@ def vision_rescue(page, accounted, answers, recipe, trace):
     return rescued
 
 
+
+DOWNLOAD_CONTROLS = """() => [...document.querySelectorAll('a[href], button, [role=button]')]
+  .filter(el => { const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0; })
+  .map((el, i) => { el.setAttribute('data-rc-download', String(i));
+    return {index: i,
+      label: (el.getAttribute('aria-label') || el.innerText || '').trim().slice(0, 160),
+      href: el.href || '', download: el.hasAttribute('download')}; })"""
+
+
+def capture_copies(page, package, trace, *, review=False):
+    """Bit 24: capture confirmation/offer/application-copy downloads and a
+    print-to-PDF copy into the candidate's documents/. Best-effort and
+    truthful: a refused or failed copy is parked in the trace in plain
+    words and never changes the application outcome. Nothing downloaded
+    is ever executed or opened."""
+    folder = package.get("candidate_folder")
+    trace.setdefault("downloads", [])
+    trace.setdefault("download_parked", [])
+    if not folder:
+        return
+    company = str(package.get("company") or "")
+    title = str(package.get("title") or "")
+    try:
+        controls = page.evaluate(DOWNLOAD_CONTROLS) or []
+    except Exception:  # noqa: BLE001 - page still changing
+        controls = []
+    captured = 0
+    for control in controls:
+        if captured >= 3:
+            break
+        label, href = control.get("label", ""), control.get("href", "")
+        if not downloads.is_download_control(
+                label, href, bool(control.get("download"))):
+            continue
+        kind = downloads.kind_of(label, href)
+        suggested = href.rsplit("/", 1)[-1].split("?")[0] if href else ""
+        if re.search(r"\bprint\b", label, re.I) and not suggested:
+            continue  # print handled by print-to-PDF below, not a click
+        ok, reason = downloads.decide(suggested)
+        if suggested and not ok:
+            trace["download_parked"].append(reason)
+            continue
+        try:
+            with page.expect_download(timeout=8_000) as waiting:
+                page.locator(
+                    f'[data-rc-download="{control["index"]}"]').click(
+                    timeout=5_000)
+            download = waiting.value
+            record = downloads.save_file(
+                folder, download.path(),
+                download.suggested_filename or suggested,
+                kind=kind, company=company, title=title)
+            trace["downloads"].append(record)
+            captured += 1
+        except ValueError as error:
+            trace["download_parked"].append(str(error))
+        except Exception:  # noqa: BLE001 - a copy is never worth the outcome
+            trace["download_parked"].append(
+                "a copy the site offered did not download, so none was "
+                "kept; download it yourself from the site if you need it")
+    if captured:
+        return
+    # No download control worked: a print-to-PDF copy where the browser
+    # allows it (Chromium headless). Failure parks plainly.
+    try:
+        pdf = page.pdf(prefer_css_page_size=True,
+                       display_header_footer=False)
+        record = downloads.print_copy(folder, pdf, company=company,
+                                      title=title)
+        record["kind"] = "review-copy" if review else "confirmation"
+        trace["downloads"].append(record)
+    except Exception:  # noqa: BLE001
+        trace["download_parked"].append(
+            "Visaly could not save a print copy of this page; use your "
+            "browser's Print / Save as PDF if you want one")
+
+
 def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=30_000,
          trace=None):
     """Fill and submit a multi-step form on an already opened page.
@@ -2205,6 +2298,9 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
         # Review sweep (Bit 7): the summary must agree with what was filled,
         # before any button that could send is pressed.
         if review_step:
+            if not trace.get("review_copy_done"):
+                trace["review_copy_done"] = True
+                capture_copies(page, package, trace, review=True)
             check = steps.review_check(summary_pairs(page), filled_answers)
             graph["review"] = {**check, "swept_at": datetime.now(UTC).isoformat()}
             if check["mismatched"]:
@@ -2212,6 +2308,11 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                     "FORM_REVIEW: the review page disagrees with what Visaly filled ("
                     + ", ".join(check["mismatched"][:5])
                     + "), so nothing was sent. Check it yourself.")
+        for item in items:
+            if item.get("autofill_conflict"):
+                trace.setdefault("autofill_unknown", []).append(
+                    item["label"])
+                filled_answers[item["label"]] = item.get("value") or ""
         dispositions = {}
         for item in items:
             if item.get("status") in ("answer", "upload", "prefilled"):
@@ -2343,6 +2444,7 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
             settle(page)
             observed = receipt(page)
             if observed:
+                capture_copies(page, package, trace)
                 if submit_label == trace["guided"].get("submit"):
                     trace["proved"].append("submit")
                 return observed, trace
@@ -2460,7 +2562,8 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
     try:
         with sync_playwright() as driver:
             session = profile_dir(folder, portal, host) if folder else None
-            options = {"executable_path": executable, "chromium_sandbox": True, "timeout": 20_000}
+            options = {"executable_path": executable, "chromium_sandbox": True,
+                       "timeout": 20_000, "accept_downloads": True}
             if session:
                 # Bit 19 profile hygiene: always the persistent per-portal
                 # profile (cookies, consent and sign-in survive between
@@ -2474,7 +2577,7 @@ def route_generic(package, answers, approved, executable, begin, finish, *, setu
                 browser = None
             else:
                 browser = driver.chromium.launch(**options)
-                context = browser.new_context()
+                context = browser.new_context(accept_downloads=True)
             try:
                 if setup:
                     setup(context)  # tests serve a fake portal; registered before the guard
