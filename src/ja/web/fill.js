@@ -32,8 +32,10 @@ async (data) => {
   //   'wait' (waiting for the AI); more = {stats: ['14 fields filled', ...],
   //   left: [{name, why}], extra: n more left, wait: {doing, left: seconds}, next: 'sentence'}.
   // Inline styles only, each reset, so the employer's page cannot restyle it.
-  var noteTimer = null;
+  var noteTimer = null, lastNote = null, cardClosed = false;
   var note = function (lines, tone, more) {
+    lastNote = [lines, tone, more];  // restored if the page replaces its body (Bit 22)
+    cardClosed = false;
     more = more || {};
     var old = document.getElementById('visaly-note');
     if (old) { old.remove(); }
@@ -236,12 +238,23 @@ async (data) => {
       'cursor:pointer;font-size:18px;line-height:24px;text-align:center;color:#64748b;background:none;', '×');
     close.type = 'button';
     close.setAttribute('aria-label', 'Close');
-    close.onclick = function () { box.remove(); if (noteTimer) { clearInterval(noteTimer); noteTimer = null; } };
+    close.onclick = function () { cardClosed = true; box.remove(); if (noteTimer) { clearInterval(noteTimer); noteTimer = null; } };
     box.appendChild(close);
     document.body.appendChild(box);
   };
 
-  if (globalThis.visalyFilled) { return {again: true}; }  // once for a page: edits are kept
+  // Once for a page (Bit 22): a duplicate injection or an SPA route change
+  // wakes the survival watcher from the first fill instead of filling twice
+  // over the candidate's edits. A different application in the same tab
+  // stops the old watcher and fills its own form.
+  if (globalThis.visalyFilled && typeof globalThis.visalyFilled === 'object') {
+    if (globalThis.visalyFilled.app === data.app &&
+        globalThis.visalySurvival && globalThis.visalySurvival.alive) {
+      globalThis.visalySurvival.wake('duplicate');
+      return {again: true, surviving: true};
+    }
+    if (globalThis.visalySurvival) { globalThis.visalySurvival.stop('replaced'); }
+  } else if (globalThis.visalyFilled) { return {again: true}; }
   var host = location.hostname;
   if (!data.followed && data.site && host !== data.site && host.slice(-data.site.length - 1) !== '.' + data.site) {
     note(['Nothing was filled in.', 'These answers are for ' + (data.company || 'another employer') +
@@ -1246,7 +1259,7 @@ async (data) => {
     })[0];
     return frame ? frame.src : '';
   };
-  globalThis.visalyFilled = true;
+  globalThis.visalyFilled = {app: data.app || '', url: location.href, at: Date.now()};
   var started = Date.now(), seen = false, presses = 0;
   // when no known name opens the form, the AI picks one of the page's own buttons (never one
   // that sends, signs in or applies elsewhere: Visaly refuses those whatever it says)
@@ -1282,7 +1295,8 @@ async (data) => {
         });
         if (!ours && !finished) { again(60); }
       });
-      watcher.observe(document.documentElement, {childList: true, subtree: true});
+      watcher.observe(document.documentElement,
+        {childList: true, subtree: true, attributes: true, attributeFilter: ['src']});
     } catch (error) { watcher = null; }
     var lastLook = 0;
     var look = function () {
@@ -2205,6 +2219,58 @@ async (data) => {
     return !!accept && !/pdf|doc|rtf|odt|text|application|\*\/\*/.test(accept);
   };
   var handled = {};  // questions already filled or left: never touched again
+  // Survival (Bit 22): which element each handled question lived in, and the
+  // candidate's own words where they changed a box. If the page replaces
+  // its boxes (an SPA step, a redraw), an empty replacement is refilled
+  // with the candidate's words first, never over an edit they kept, and
+  // never after they deliberately cleared the box.
+  var handledEls = {}, candidateWords = {}, fieldByEl = new WeakMap();
+  var editPending = {}, editTimer = null;
+  var rememberCandidate = function (label, value, markName) {
+    if (!label || /password|passcode|\botp\b|one[- ]time|verification code|security code|captcha/i.test(label)) { return; }
+    value = String(value == null ? '' : value).slice(0, 8000);
+    if (markName) { candidateWords[markName] = value; }
+    if (value.trim()) { answers[key(label)] = value; } else { delete answers[key(label)]; }
+    editPending[String(label).slice(0, 300)] = value;
+    if (editTimer) { clearTimeout(editTimer); }
+    editTimer = setTimeout(function () {
+      editTimer = null;
+      var typed = editPending; editPending = {};
+      if (data.app && Object.keys(typed).length) {
+        ask('/typed', {app: data.app, typed: typed, kinds: {}});
+      }
+    }, 900);  // debounced: kept with the application, so a crash loses no edit
+  };
+  var candidateValueOf = function (el) {
+    if (!el) { return ''; }
+    if (el.tagName === 'SELECT') {
+      var on = el.selectedOptions && el.selectedOptions[0];
+      return on ? String(on.text || '').trim() : '';
+    }
+    if (el.type === 'radio' || el.type === 'checkbox') {
+      if (!el.checked) { return ''; }
+      return String((el.labels && el.labels[0] && el.labels[0].innerText) ||
+        el.getAttribute('aria-label') || el.value || '').trim();
+    }
+    if (el.isContentEditable) { return String(el.innerText || '').trim(); }
+    return String(el.value || '');
+  };
+  var onCandidateEdit = function (event) {
+    if (!event.isTrusted) { return; }  // Visaly's own writes are not the candidate's
+    var info = event.target && fieldByEl.get(event.target);
+    if (!info || info.type === 'dateparts' || info.type === 'listbox') { return; }
+    if (info.many && event.target.type === 'checkbox') {
+      // every ticked choice together, never just the last one touched
+      var group = [].slice.call(document.querySelectorAll(
+        'input[type=checkbox][name="' + String(event.target.name || '').replace(/"/g, '') + '"]:checked'));
+      rememberCandidate(info.label, group.map(candidateValueOf).filter(Boolean).join('; '),
+        info.mark);
+      return;
+    }
+    rememberCandidate(info.label, candidateValueOf(event.target), info.mark);
+  };
+  document.addEventListener('input', onCandidateEdit, true);
+  document.addEventListener('change', onCandidateEdit, true);
   // a question by its words, its kind and its place among questions with the same words
   var marks = function (list) {
     var count = {};
@@ -2670,6 +2736,14 @@ async (data) => {
       var there = f.type === 'radio' ? byId(f.id + ':0') : f.type === 'dateparts' ? true : f.id < 0 || el;
       if (!there) { gone += 1; continue; }
       handled[mark(f)] = true;
+      handledEls[mark(f)] = f.type === 'radio' ? byId(f.id + ':0') : el;
+      [el].concat(f.type === 'radio'
+        ? (f.options || []).map(function (o, i) { return byId(f.id + ':' + i); })
+        : f.type === 'dateparts'
+          ? Object.keys(f.parts || {}).map(function (part) { return byId(f.parts[part]); })
+          : []).forEach(function (one) {
+        if (one) { fieldByEl.set(one, {label: f.label, mark: mark(f), type: f.type, many: !!f.many}); }
+      });
       // the country-code menu of a phone box: the number, written with its +code, sets it
       // (choosing a country there wipes the number already typed)
       if (CALLING.test(String(f.label || '')) && f.type !== 'tel' &&
@@ -3896,22 +3970,123 @@ async (data) => {
   var filled = result.filled, attached = result.attached, left = result.left;
   var needsCv = result.needsCv;
 
-  // Later questions: a follow-up that appears after an answer, or the next step the candidate
-  // moves to. Filled as they appear; what was filled or typed before is left alone.
+  // Later questions and survival (Bit 22): a follow-up that appears after an
+  // answer, the next step the candidate moves to, an SPA route change, a
+  // page that replaces its boxes or its body, a back/forward-cache restore.
+  // Filled as they appear; what was filled or typed before is left alone.
+  // The watcher is bounded (four hours, heartbeat slowing after half an
+  // hour), cleans up after itself, and says plainly when Visaly on this
+  // computer stops answering instead of leaving a green card behind.
   var rounds = 0, busy = false, laterTimer = null, laterWatch = null, laterFrom = Date.now();
-  var later = async function () {
-    rounds += 1;
-    if (Date.now() - laterFrom > 30 * 60 * 1000) {  // half an hour
-      if (laterWatch) { laterWatch.disconnect(); }
+  var lastRoute = location.href, beatAt = 0, beatFails = 0, disconnected = false;
+  var claimedByOther = false, noteBeforeDisconnect = null;
+  var scheduleLater = function (ms) {
+    if (laterTimer) { clearTimeout(laterTimer); }
+    laterTimer = setTimeout(later, ms);
+  };
+  var wakeLater = function () {
+    if (!globalThis.visalySurvival || !globalThis.visalySurvival.alive) { return; }
+    if (!busy) { scheduleLater(60); }
+  };
+  var onRouteWake = function () { wakeLater(); };
+  var onVisibleWake = function () {
+    if (document.visibilityState === 'visible') { wakeLater(); }
+  };
+  var stopSurvival = function (why) {
+    if (laterWatch) { laterWatch.disconnect(); laterWatch = null; }
+    if (laterTimer) { clearTimeout(laterTimer); laterTimer = null; }
+    if (editTimer) { clearTimeout(editTimer); editTimer = null; }
+    window.removeEventListener('popstate', onRouteWake);
+    window.removeEventListener('hashchange', onRouteWake);
+    window.removeEventListener('pageshow', onRouteWake);
+    document.removeEventListener('visibilitychange', onVisibleWake);
+    document.removeEventListener('input', onCandidateEdit, true);
+    document.removeEventListener('change', onCandidateEdit, true);
+    handledEls = {}; candidateWords = {}; editPending = {};
+    if (globalThis.visalySurvival) { globalThis.visalySurvival.alive = false; }
+    if (why !== 'sent' && globalThis.visalyFilled &&
+        globalThis.visalyFilled.app === data.app) {
+      globalThis.visalyFilled = false;  // a fresh injection may start again
+    }
+    trace('survival-stop', why || '');
+  };
+  var heartbeat = async function () {
+    if (!data.app || Date.now() - beatAt < 60000) { return; }
+    beatAt = Date.now();
+    var beat = await ask('/session/' + data.app +
+      (data.owner === null || data.owner === undefined
+        ? '' : '?owner=' + encodeURIComponent(data.owner)), undefined, 10);
+    if (!beat) {
+      beatFails += 1;
+      if (beatFails >= 2 && !disconnected) {
+        disconnected = true;
+        noteBeforeDisconnect = lastNote;
+        note(['Visaly\u2019s helper is not connected.',
+          'Nothing is being filled right now and nothing has been sent. ' +
+          'Open Visaly on your computer; this form resumes from where it stopped.'],
+          'error');
+      }
       return;
     }
-    if (busy || document.visibilityState === 'hidden') { return; }
+    beatFails = 0;
+    claimedByOther = !!beat.claimed_by_other;
+    if (disconnected) {
+      disconnected = false;
+      if (noteBeforeDisconnect) {
+        note(noteBeforeDisconnect[0], noteBeforeDisconnect[1], noteBeforeDisconnect[2]);
+        noteBeforeDisconnect = null;
+      }
+      trace('survival-reconnected', '');
+    }
+  };
+  var later = async function () {
+    rounds += 1;
+    if (Date.now() - laterFrom > 4 * 60 * 60 * 1000) {  // bounded watch
+      stopSurvival('expired');
+      return;
+    }
+    if (busy) { return; }
+    if (document.visibilityState === 'hidden') {
+      scheduleLater(30000);  // a hidden tab is looked at again when shown
+      return;
+    }
     busy = true;
     try {
+      if (location.href !== lastRoute) {
+        lastRoute = location.href;
+        trace('survival-route', location.pathname.slice(0, 80));
+      }
+      if (!cardClosed && lastNote && !document.getElementById('visaly-note') &&
+          document.body) {
+        note(lastNote[0], lastNote[1], lastNote[2]);  // the page replaced its body
+      }
+      await heartbeat();
+      if (claimedByOther) { return; }  // another tab owns this form now
       declineCookies();  // a banner that reappears after login or a step
       dismissOverlays();
       var now = marks(inspect());
       if (now.some(function (f) { return f.type === 'password'; })) { return; }
+      if (!now.length && embedded()) {
+        // the form moved into a job-board frame after the page loaded
+        location.assign(embedded());
+        return;
+      }
+      // Boxes the page replaced (Bit 22): a handled question drawn again
+      // empty is filled again with the candidate's own words where they
+      // edited it, else the saved answer. A box they deliberately cleared
+      // (candidateWords empty) and a box still holding their edit are
+      // never touched.
+      now.forEach(function (f) {
+        var m = mark(f);
+        if (!handled[m] || !empty(f) || f.type === 'file' || f.type === 'password') { return; }
+        var own = candidateWords[m];
+        if (own !== undefined && !String(own).trim()) { return; }  // cleared by the candidate
+        var want = own !== undefined ? own : answers[key(f.label)];
+        if (!want) { return; }
+        answers[key(f.label)] = want;
+        delete handled[m];
+        trace('survival-refill', String(f.label || '').slice(0, 60));
+      });
       holdUploads();
       await mendProfile(now);
       // the AI was busy or slow: ask again every 15 seconds for what is still empty
@@ -4054,10 +4229,31 @@ async (data) => {
       }
     } catch (error) { /* the page is changing: look again */ } finally {
       busy = false;
-      laterTimer = setTimeout(later, 5000);  // heartbeat; mutations wake it sooner
+      // prune what the page has thrown away, so a long-lived tab holds little
+      if (rounds % 20 === 0) {
+        intended.forEach(function (value, el) {
+          if (!el.isConnected) { intended.delete(el); }
+        });
+        Object.keys(handledEls).forEach(function (m) {
+          if (handledEls[m] && !handledEls[m].isConnected && !handled[m]) {
+            delete handledEls[m];
+          }
+        });
+        if (waiting.length > 60) { waiting = waiting.slice(-60); }
+      }
+      scheduleLater(Date.now() - laterFrom > 30 * 60 * 1000 ? 30000 : 5000);
     }
   };
-  try {  // a follow-up question or next step is filled when it appears
+  globalThis.visalySurvival = {
+    app: data.app || '', alive: true,
+    wake: function () { wakeLater(); },
+    stop: function (why) { stopSurvival(why); },
+  };
+  window.addEventListener('popstate', onRouteWake);
+  window.addEventListener('hashchange', onRouteWake);
+  window.addEventListener('pageshow', onRouteWake);
+  document.addEventListener('visibilitychange', onVisibleWake);
+  try {  // a follow-up question, next step or frame navigation wakes it
     var wakeAt = 0;
     laterWatch = new MutationObserver(function (records) {
       var ours = records.every(function (r) {
@@ -4065,10 +4261,10 @@ async (data) => {
       });
       if (ours || busy || Date.now() - wakeAt < 900) { return; }
       wakeAt = Date.now();
-      if (laterTimer) { clearTimeout(laterTimer); }
-      laterTimer = setTimeout(later, 350);
+      scheduleLater(350);
     });
-    laterWatch.observe(document.documentElement, {childList: true, subtree: true});
+    laterWatch.observe(document.documentElement,
+      {childList: true, subtree: true, attributes: true, attributeFilter: ['src']});
   } catch (error) { laterWatch = null; }
   laterTimer = setTimeout(later, 1500);
 

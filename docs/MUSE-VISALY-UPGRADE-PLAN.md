@@ -738,8 +738,8 @@ the work reduces false-positive blocks, never evades a check.
 | 19 | Helper-first routing, pacing/queue discipline, session/profile hygiene | Done (this commit) |
 | 20 | Block taxonomy + per-host memory, official-route preference | Done (this commit) |
 | 21 | Human-shaped interaction, network resilience | Done (this commit) |
-| 22 | Helper survival: SPA route changes, tab crash, page replaced | Next |
-| 23 | Self-healing selectors with rollback | Planned |
+| 22 | Helper survival: SPA route changes, tab crash, page replaced | Done (this commit) |
+| 23 | Self-healing selectors with rollback | Next |
 | 24 | Downloads/print, clipboard and autofill conflicts | Planned |
 
 ### Bit 19 — DONE
@@ -786,3 +786,25 @@ Sequential walker and browser caching unchanged. No fingerprint
 spoofing, CAPTCHA evasion or proxy rotation. Proof:
 `tests/test_interact.py` plus bench/zoo timing and correctness.
 Bits 11/12 remain pending live proof, where block rate is measured.
+
+### Bit 22 — DONE
+
+Helper survival: the loader injects on SPA route changes as well as
+full loads; the agent is one per page (duplicate injection wakes it,
+single-flight), watches popstate/hashchange/pageshow (back/forward
+cache), visibility and iframe navigation, retries a silent Visaly
+with bounded backoff and re-sends a lost fill report instead of
+refilling. The fill watcher survives replaced boxes and a replaced
+body (card restored), refills redrawn boxes with the candidate's own
+edited words first, never over a kept edit or a deliberate clear;
+candidate edits are kept with the application at once so a crash or
+reload refills their words. Durable sessions in flight, parked or
+done are offered again on reload; the owning tab reclaims its claim
+immediately, a duplicate tab is refused while the lease lives, and
+another tab's heartbeat never extends it. Disconnect heartbeats say
+plainly when Visaly stops answering (never green) and restore the
+card on reconnect. Watches are bounded and clean up observers,
+listeners and timers. Proof: `tests/test_helper_survival.py` plus
+real-Chromium SPA/replaced-body/reload/duplicate-injection/iframe
+fixtures in `tests/test_filler.py`, bench/zoo gate. Bits 11/12 remain
+pending live proof.

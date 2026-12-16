@@ -23,6 +23,7 @@ database is unavailable (a bare folder in tests), every function degrades to a
 no-op returning None/[] rather than stopping a form being filled.
 """
 
+import hashlib
 import json
 import re
 import secrets
@@ -459,8 +460,8 @@ def reap(folder):
                 "UPDATE fill_sessions SET state = CASE WHEN gate_kind IS NOT NULL"
                 " THEN 'waiting-login' ELSE 'waiting-user' END, claim_token = NULL,"
                 " claim_until = NULL, updated_at = ?"
-                " WHERE state = 'filling' AND claim_until IS NOT NULL AND claim_until < ?"
-                " AND gate_kind IS NOT NULL", (now, now)).rowcount
+                " WHERE state = 'filling' AND claim_until IS NOT NULL AND claim_until < ?",
+                (now, now)).rowcount
             return expired + freed
     except Exception:  # noqa: BLE001
         return 0
@@ -487,41 +488,100 @@ def waiting(folder, host=None):
         return []
 
 
-def claim(folder, app_id):
-    """Single-flight resume: exactly one tab/run may resume a waiting session.
+def resumable(folder):
+    """Sessions a reloaded or restored tab may resume (Bit 22): a fill that
+    was in flight when the tab crashed, a parked form with boxes still left,
+    or a filled form the candidate reloads before submitting. Route stops
+    (already applied, closed, email-only) and expired sessions never resume.
+    Newest first, bounded, so a page load is offered only live threads."""
+    if not _available(folder):
+        return []
+    reap(folder)
+    try:
+        with db.reading(folder) as read:
+            rows = read.execute(
+                "SELECT * FROM fill_sessions WHERE state IN ('filling', 'parked', 'done')"
+                " AND expires_at >= ? AND (gate_kind IS NULL OR gate_kind NOT LIKE 'route:%')"
+                " ORDER BY updated_at DESC LIMIT 20", (_stamp(_now()),)).fetchall()
+        return [_row(row) for row in rows]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _owner_token(owner):
+    """A claim owner (the helper's tab) as an opaque stored token: the same
+    tab after a reload or crash reclaims its own fill at once, another tab
+    cannot take it while the lease lives. The tab number itself is not kept."""
+    if owner is None or str(owner) == "":
+        return None
+    return "tab:" + hashlib.sha256(str(owner).encode("utf-8")).hexdigest()[:24]
+
+
+def claim(folder, app_id, owner=None, resume=False):
+    """Single-flight resume: exactly one tab/run may resume a session.
     Returns a claim token, or None when another resume holds it (duplicate
-    triggers are then harmless no-ops)."""
+    triggers are then harmless no-ops). With ``resume`` a parked, done or
+    crashed-in-flight session may be claimed again (Bit 22); the owning tab
+    reclaims immediately, any other tab waits for the lease to lapse."""
     if not _available(folder):
         return None
     reap(folder)
-    token = secrets.token_urlsafe(12)
+    token = _owner_token(owner) or secrets.token_urlsafe(12)
     until = _stamp(_now() + timedelta(seconds=CLAIM_SECONDS))
+    allowed = (*WAITING, "filling", "parked", "done") if resume else WAITING
     try:
         with db.transaction(folder) as connection:
+            row = _row(connection.execute(
+                "SELECT * FROM fill_sessions WHERE app_id = ?", (app_id,)).fetchone())
+            if row is None or row["state"] not in allowed:
+                return None
+            if str(row.get("gate_kind") or "").startswith("route:"):
+                return None
+            expires = _parse(row.get("expires_at"))
+            if expires and expires < _now():
+                return None
+            held_until = _parse(row.get("claim_until"))
+            if (row["state"] == "filling" and row.get("claim_token")
+                    and held_until and held_until >= _now()
+                    and row["claim_token"] != token):
+                return None  # another tab is filling this form right now
+            same = row["state"] == "filling" and row.get("claim_token") == token
             changed = connection.execute(
                 "UPDATE fill_sessions SET state = 'filling', claim_token = ?,"
-                " claim_until = ?, attempts = attempts + 1, updated_at = ?"
-                " WHERE app_id = ? AND state IN (?, ?)",
-                (token, until, _stamp(_now()), app_id, *WAITING)).rowcount
+                " claim_until = ?, attempts = attempts + ?, updated_at = ?"
+                " WHERE app_id = ? AND state = ?"
+                " AND (claim_token IS ? OR claim_token = ? OR claim_until IS NULL"
+                "      OR claim_until < ?)",
+                (token, until, 0 if same else 1, _stamp(_now()), app_id,
+                 row["state"], row.get("claim_token"), token,
+                 _stamp(_now()))).rowcount
         return token if changed else None
     except Exception:  # noqa: BLE001
         return None
 
 
-def heartbeat(folder, app_id):
+def heartbeat(folder, app_id, owner=None):
     """From the helper watching a gated page: is this session still waiting,
-    and for how much longer? Keeps the claim alive while a fill is running."""
+    and for how much longer? Keeps the claim alive while a fill is running,
+    but only for the tab that owns it: another tab's heartbeat never extends
+    a lease it does not hold (Bit 22)."""
     session = get(folder, app_id)
     if session is None:
         return None
     reap(folder)
     session = get(folder, app_id)
-    if session["state"] == "filling" and session.get("claim_token"):
+    token = _owner_token(owner)
+    claimed_by_other = bool(
+        session["state"] == "filling" and session.get("claim_token")
+        and token and session["claim_token"] != token)
+    if session["state"] == "filling" and session.get("claim_token") \
+            and not claimed_by_other:
         _update(folder, app_id,
                 claim_until=_stamp(_now() + timedelta(seconds=CLAIM_SECONDS)))
     expires = _parse(session["expires_at"])
     return {"state": session["state"], "gate_kind": session.get("gate_kind"),
             "reason": session.get("reason"),
+            "claimed_by_other": claimed_by_other,
             "progress": steps_mod.graph_summary(session.get("steps") or {}),
             "expires_in": max(0, int((expires - _now()).total_seconds())) if expires else 0}
 

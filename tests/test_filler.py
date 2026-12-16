@@ -944,6 +944,33 @@ document.querySelector('[name=email]').addEventListener('change', () => {
     "person": "<title>Job</title><h1>Job</h1><div id=slot></div><template id=f>" + FORM + """</template><script>
 setTimeout(() => document.getElementById('slot').appendChild(
   document.getElementById('f').content.cloneNode(true)), 5000);</script>""",
+    # Bit 22 survival: an SPA step that changes route without loading again
+    # and redraws its boxes empty
+    "spa": """<title>Apply</title><div id=app><form onsubmit="document.title='SENT'; return false">
+<label>First name <input name=first required></label>
+<label>Email <input type=email name=email></label>
+<fieldset><legend>Do you require visa sponsorship?</legend>
+<label><input type=radio name=visa value=yes> Yes</label>
+<label><input type=radio name=visa value=no> No</label></fieldset>
+<label>Phone <input type=tel name=phone required></label>
+<label>Resume <input type=file name=cv accept=".pdf,.doc"></label>
+<button type=button id=next>Next step</button><button>Submit application</button></form></div>
+<script>document.getElementById('next').onclick = () => {
+  history.pushState({}, '', '/spa/NAME/step2');
+  document.getElementById('app').innerHTML =
+    '<h1>Step 2</h1><form onsubmit="document.title=\\'SENT\\'; return false">' +
+    '<label>First name <input name=first required></label>' +
+    '<label>Email <input type=email name=email></label>' +
+    '<label>Notice period <input name=notice required></label>' +
+    '<button>Submit application</button></form>'; };</script>""",
+    # Bit 22: the page replaces its whole body, card and boxes together
+    "replacebody": "<title>Apply</title><div id=app>" + FORM + "</div>",
+    # Bit 22: the form arrives by an iframe navigating, top page unchanged
+    "framechange": """<title>Job</title><h1>Job</h1>
+<iframe width=440 height=150 src='/blank/NAME'></iframe>
+<script>setTimeout(() => { document.querySelector('iframe').src =
+  'https://job-boards.greenhouse.io/embed/job_app?for=acme&token=NAME'; }, 900);</script>""",
+
 }
 
 
@@ -973,7 +1000,13 @@ class Site(BaseHTTPRequestHandler):
             asked = dict(parse_qsl(query))
             return self.answer(handoff.pending(asked.get("home", "window"), given, asked.get("build")))
         if path.startswith("/api/filler/pending/"):
-            return self.answer(handoff.answers(path.rsplit("/", 1)[1], given))
+            asked = dict(parse_qsl(query))
+            return self.answer(handoff.answers(path.rsplit("/", 1)[1], given,
+                                               owner=asked.get("owner") or None))
+        if path.startswith("/api/filler/session/"):
+            asked = dict(parse_qsl(query))
+            return self.answer(handoff.session(path.rsplit("/", 1)[1], given,
+                                               owner=asked.get("owner") or None))
         if path == "/api/filler/panel":
             # only in the panel's own test, where the desk is a stand-in: the real one would
             # load the dashboard, which sets the helper's port back to Visaly's own
@@ -2059,6 +2092,68 @@ class HelperInABrowserTests(unittest.TestCase):
                                timeout=20000)
         self.assertEqual("To lead delivery.", page.input_value("[name=why]"))
         self.assertNotEqual("SENT", page.title())
+
+    def test_an_spa_step_refills_replaced_boxes_with_the_candidates_words(self):
+        self.assertTrue(self.fill("spa01", "/spa/spa01")["ok"])
+        page = self.page("/spa/spa01")
+        page.fill("[name=email]", "spa01.work@example.com")  # the candidate's edit
+        page.evaluate("document.getElementById('next').click()")  # SPA route, no page load
+        page.wait_for_url("**/step2", timeout=10000)
+        page.wait_for_function(
+            "document.querySelector('[name=email]').value === 'spa01.work@example.com' && "
+            "document.querySelector('[name=first]').value === 'spa01'",
+            timeout=15000)
+        self.assertIn("step2", page.evaluate("location.href"))
+        self.assertEqual(1, page.evaluate("document.querySelectorAll('#visaly-note').length"))
+        self.assertNotEqual("SENT", page.title())
+
+    def test_a_replaced_body_restores_the_card_and_the_candidates_edit(self):
+        self.assertTrue(self.fill("body01", "/replacebody/body01")["ok"])
+        page = self.page("/replacebody/body01")
+        page.fill("[name=first]", "Edited Name")
+        page.evaluate("""() => { document.body.innerHTML =
+          '<h1>Apply</h1><form onsubmit="return false">' +
+          '<label>First name <input name=first required></label>' +
+          '<label>Email <input type=email name=email></label>' +
+          '<button>Submit application</button></form>'; }""")
+        page.wait_for_function(
+            "document.querySelector('[name=first]').value === 'Edited Name' && "
+            "document.querySelector('[name=email]').value === 'body01@example.com' && "
+            "!!document.getElementById('visaly-note')",
+            timeout=15000)
+        self.assertEqual(1, page.evaluate("document.querySelectorAll('#visaly-note').length"))
+
+    def test_a_reload_resumes_the_form_with_the_candidates_edit(self):
+        self.assertTrue(self.fill("crash1", "/form/crash1")["ok"])
+        page = self.page("/form/crash1")
+        page.fill("[name=email]", "crash1.work@example.com")
+        page.wait_for_timeout(1400)  # the edit is kept with the application
+        page.reload(wait_until="commit")  # tab crash / reload: a fresh document
+        page.wait_for_function(
+            "document.querySelector('[name=email]') && "
+            "document.querySelector('[name=email]').value === 'crash1.work@example.com' && "
+            "document.querySelector('[name=first]').value === 'crash1'",
+            timeout=20000)
+        self.assertEqual(1, page.evaluate("document.querySelectorAll('#visaly-note').length"))
+
+    def test_a_duplicate_route_injection_never_fills_over_an_edit(self):
+        self.assertTrue(self.fill("dup01", "/form/dup01")["ok"])
+        page = self.page("/form/dup01")
+        page.fill("[name=first]", "Kept Name")
+        page.evaluate("history.pushState({}, '', '/form/dup01?step=2')")
+        page.wait_for_timeout(2500)  # loader reinjects on the route change
+        self.assertEqual("Kept Name", page.input_value("[name=first]"))
+        self.assertEqual(1, page.evaluate("document.querySelectorAll('#visaly-note').length"))
+        self.assertNotEqual("SENT", page.title())
+
+    def test_a_form_arriving_by_iframe_navigation_is_filled(self):
+        board = lambda route: route.fulfill(content_type="text/html", body=FORM)  # noqa: E731
+        self.context.route("https://job-boards.greenhouse.io/**", board)
+        try:
+            self.assertTrue(self.fill("frame2", "/framechange/frame2", routed=True)["ok"])
+            self.assertFilled(self.page("greenhouse.io"), "frame2")
+        finally:
+            self.context.unroute("https://job-boards.greenhouse.io/**", board)
 
     def test_a_later_page_of_the_form_in_a_new_tab_is_filled_too(self):
         self.assertTrue(self.fill("acaba4", "/form/acaba4")["ok"])

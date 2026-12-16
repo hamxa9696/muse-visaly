@@ -70,7 +70,10 @@ const place = (tabId, url) => {
   chrome.scripting.executeScript({target: {tabId}, files: ["fill.js", "agent.js"]}).catch(() => {});
 };
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
-  if (change.status === "complete") place(tabId, tab.url);
+  // a full load, and an in-page (SPA) route change, which never reaches
+  // "complete" again: the agent in the page is idempotent, so putting it
+  // there again only wakes it to look at the new route (Bit 22)
+  if (change.status === "complete" || change.url) place(tabId, change.url || tab.url);
 });
 chrome.tabs.onCreated.addListener(async (tab) => {  // a form the posting opens in a new tab
   const from = tab.openerTabId !== undefined && (await claims())[tab.openerTabId];
@@ -96,7 +99,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   if (message.op === "claim" && tab !== undefined) {
     claims(message.app ? (kept) => { kept[tab] = message.app; } : null)
-      .then((kept) => respond(kept[tab] || null));
+      .then((kept) => respond({app: kept[tab] || null, tab: tab}));
     return true;
   }
   return false;
@@ -490,6 +493,14 @@ def pending(home, given, build=None):
         live += [{"app": kept["app_id"], "url": kept["url"], "waiting": True}
                  for kept in fillsession.waiting(state.folder())
                  if kept["app_id"] not in known_apps]
+        # a tab that crashed, reloaded or was restored after its form was
+        # filled (or while it was filling) is offered its session again, so
+        # the fill resumes from the saved answers (Bit 22); the agent only
+        # takes it on the form's own address or its claimed tab
+        known_apps = {form["app"] for form in live}
+        live += [{"app": kept["app_id"], "url": kept["url"], "surviving": True}
+                 for kept in fillsession.resumable(state.folder())
+                 if kept["app_id"] not in known_apps and not _gone(kept["app_id"])]
         later = [{"app": app, "hosts": kept["hosts"]} for app, kept in _followed.items()
                  if time.time() - kept["at"] < REMEMBER and app not in _slots
                  and not _gone(app)]
@@ -1011,27 +1022,44 @@ def panel(given):
     return {"forms": forms, "sent": sent, "reasons": reasons()}
 
 
-def answers(app_id, given):
+def _claim_resume(app_id, owner):
+    """One tab fills one form (Bit 22): the owning tab reclaims after a
+    reload or crash at once; a duplicate tab or duplicate injection is
+    refused while the lease lives. No session record (a bare folder) never
+    blocks a fill."""
+    try:
+        folder = state.folder()
+    except Exception:  # noqa: BLE001 - no candidate folder: never block a fill
+        return True
+    if fillsession.get(folder, app_id) is None:
+        return True
+    return fillsession.claim(folder, app_id, owner=owner, resume=True) is not None
+
+
+def answers(app_id, given, owner=None):
     """For the helper: the answers and files for a form it found. A form whose
     session was waiting for the candidate's sign-in is resumed here, whenever
-    the candidate got through the gate: single-flight, so duplicate tabs or
+    the candidate got through the gate; a form whose tab crashed or reloaded
+    resumes the same way. Single-flight by owning tab, so duplicate tabs or
     triggers cannot fill it twice."""
     if not known(given):
         return None
     with _lock:
         slot = _slots.get(app_id)
         if slot and slot["result"] is None and time.time() - slot["at"] < WAIT:
+            if not _claim_resume(app_id, owner):
+                return None
             slot["asked"] = True
             return slot["data"]
         kept = _signin.get(app_id)
         if kept and time.time() - kept["at"] < SIGNIN_WAIT:
-            return kept["data"]
+            return kept["data"] if _claim_resume(app_id, owner) else None
         later = _followed.get(app_id)  # a later page of a form already filled
         if later and time.time() - later["at"] < REMEMBER and not _gone(app_id):
-            return later["data"]
+            return later["data"] if _claim_resume(app_id, owner) else None
     folder = state.folder()
-    if fillsession.claim(folder, app_id) is None:
-        return None  # no waiting session, or another resume already holds it
+    if fillsession.claim(folder, app_id, owner=owner, resume=True) is None:
+        return None  # no resumable session, or another tab holds it
     try:
         return payload(app_id)
     except ValueError as error:  # sent meanwhile, or the form is gone: park honestly
@@ -1039,11 +1067,11 @@ def answers(app_id, given):
         return None
 
 
-def session(app_id, given):
+def session(app_id, given, owner=None):
     """For the helper watching a gated page: still waiting, and for how long."""
     if not known(given) or not APP_ID.fullmatch(str(app_id)):
         return None
-    return fillsession.heartbeat(state.folder(), app_id)
+    return fillsession.heartbeat(state.folder(), app_id, owner=owner)
 
 
 _resuming = threading.Lock()
@@ -1289,22 +1317,94 @@ _typed = {}  # app -> what the candidate typed in its form, kept only once it is
 _kinds = {}  # app -> {question: {kind, options}} for those answers
 
 
+def _remember_candidate_words(app_id, values):
+    """The candidate's own words on this application, kept with it (Bit 22):
+    an answer they typed into a left box, or an edit they made to a box
+    Visaly filled, joins the session's answers (and answers.json) at once,
+    so a crashed or reloaded tab refills their words, never the stale
+    prepared ones. Clearing a box withdraws its answer the same way.
+    Returns only what actually changed, so an unchanged prepared answer
+    (an AI essay included) is never banked as the candidate's own."""
+    folder = state.folder()
+    session = fillsession.get(folder, app_id)
+    before = dict((session or {}).get("answers") or {})
+    by_key = {screening.input_key(label): label for label in before}
+    changed, answers = {}, dict(before)
+    for label, value in list((values or {}).items())[:40]:
+        label = " ".join(str(label).split())[:300]
+        value = str(value).strip()[:8000]  # their words, formatting kept
+        key = screening.input_key(label)
+        if not key or not label or PRIVATE.search(label):
+            continue
+        old_label = by_key.get(key)
+        old_value = " ".join(str(before.get(old_label) or "").split()) if old_label else ""
+        if value == old_value:
+            continue
+        changed[label] = value
+        if old_label and old_label != label:
+            answers.pop(old_label, None)
+        if value:
+            answers[label] = value
+        else:
+            answers.pop(label, None)
+    if not changed:
+        return {}
+    for held in (_slots, _signin, _followed):  # in-memory copies stay current too
+        entry = held.get(str(app_id)) or {}
+        data = entry.get("data") if isinstance(entry, dict) else None
+        if isinstance(data, dict) and isinstance(data.get("answers"), dict):
+            for label, value in changed.items():
+                if value:
+                    data["answers"][label] = value
+                else:
+                    data["answers"].pop(label, None)
+    if session is not None:
+        parked = [item for item in session.get("parked") or []
+                  if screening.input_key(item.get("label") or "")
+                  not in {screening.input_key(label) for label, value in changed.items() if value}]
+        fillsession.merge_answers(folder, app_id, answers, parked)
+    path = folder / "applications" / str(app_id) / "answers.json"
+    try:
+        saved = json.loads(path.read_text("utf-8"))
+        kept = dict(saved.get("answers") or {})
+        kept_by_key = {screening.input_key(label): label for label in kept}
+        for label, value in changed.items():
+            old_label = kept_by_key.get(screening.input_key(label))
+            if old_label and old_label != label:
+                kept.pop(old_label, None)
+            if value:
+                kept[label] = value
+            else:
+                kept.pop(label, None)
+        saved["answers"] = kept
+        _write(path, json.dumps(saved, ensure_ascii=False, indent=1))
+    except (OSError, ValueError):
+        pass  # no prepared file: the session copy above still rescues resume
+    return changed
+
+
 def typed(app_id, values, given, kinds=None):
-    """From the helper: the candidate's answers in fields Visaly left empty, as they type, and
-    only for a form Visaly handed over. Kept at once for every later form (the latest words
-    win), so an answer the candidate gave is never asked again, also when Visaly restarts or
-    this application is never sent."""
+    """From the helper: the candidate's answers in fields Visaly left empty,
+    and edits they made to fields Visaly filled, as they type, and only for
+    a form Visaly handed over. Kept at once with the application (Bit 22)
+    and, where the guarded rules allow, for every later form (the latest
+    words win), so an answer the candidate gave is never asked again, also
+    when Visaly restarts or this application is never sent."""
     if not known(given) or not isinstance(values, dict):
         return False
     with _lock:
         if str(app_id) not in _slots and str(app_id) not in _handed():
-            return False
-        _typed[str(app_id)] = {str(k)[:300]: str(v)[:600] for k, v in list(values.items())[:40]}
+            # a resumed session (tab crash/reload) is still Visaly's form
+            session = fillsession.get(state.folder(), str(app_id))
+            if not session or session["state"] in ("expired",) or _gone(str(app_id)):
+                return False
+        _typed[str(app_id)] = {str(k)[:300]: str(v)[:8000] for k, v in list(values.items())[:40]}
         if isinstance(kinds, dict):
             _kinds[str(app_id)] = {str(k)[:300]: v for k, v in list(kinds.items())[:40]
                                    if isinstance(v, dict)}
         given_now = dict(_typed[str(app_id)])
-    _keep_typed(given_now)
+    changed = _remember_candidate_words(str(app_id), given_now)
+    _keep_typed({label: value for label, value in changed.items() if value})
     return True
 
 
@@ -1318,8 +1418,9 @@ def _keep_typed(values):
     for label, value in values.items():
         value = " ".join(str(value).split())
         key = screening.input_key(label)
-        if not key or not value or PRIVATE.search(label) or screening.another_person(label):
-            continue  # a referee's details are never kept as the candidate's own
+        if not key or not value or len(value) > 600 or PRIVATE.search(label) \
+                or screening.another_person(label):
+            continue  # long text stays with its application, never banked
         category = screening.sensitive_category(key)
         try:
             if category:

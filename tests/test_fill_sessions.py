@@ -131,7 +131,11 @@ class FillSessionTests(unittest.TestCase):
         self.assertEqual("done", session["state"])
         self.assertEqual(["Email", "First name"], session["filled"])
         self.assertEqual("Notice period", session["parked"][0]["label"])
-        self.assertEqual([], handoff.pending("window", good, build)["forms"])
+        # Bit 22: a filled form is still offered as surviving, so a reload
+        # or crash before Submit resumes it; the agent only takes it on
+        # the form's own address or its claimed tab
+        self.assertEqual([{"app": "APP-aaaaaa", "url": URL, "surviving": True}],
+                         handoff.pending("window", good, build)["forms"])
 
     def test_expiry_mid_form_parks_again_and_resumes_again(self):
         self.park()

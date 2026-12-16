@@ -1199,3 +1199,49 @@ Proof: `tests/test_interact.py` (interaction sequence, typing
 cadence bounds, transient retry, Retry-After, DNS/TLS parking) plus
 the bench/zoo render gate for timing and correctness. Limits: cadence
 and retry shapes are fixture-proven; live block rate is Bits 11/12.
+
+## Helper survival: SPA routes, tab crash, page replaced (Muse Visaly Bit 22)
+
+The helper in the candidate's browser no longer dies with the first page
+load. The loader puts the agent into a page on a full load **and** on an
+in-page (SPA) route change, which never reaches "complete" again; the
+agent is one per page however often it is injected — a duplicate
+injection only wakes it to look at the new route, single-flight, so a
+form is never filled twice over the candidate's edits. `popstate`,
+`hashchange`, back/forward-cache restores (`pageshow` persisted),
+visibility returns and iframe navigations all re-check idempotently.
+
+The fill's later-rounds watcher is now a survival watcher: a step the
+candidate moves to, boxes the page redraws empty, and a body the page
+replaces wholesale (card included) are all recovered — replaced boxes
+are refilled with the candidate's own edited words first, else the
+saved answer; a box they deliberately cleared, and a box still holding
+their edit, are never touched. Their edits are kept with the
+application at once (session + `answers.json`, debounced), so a tab
+crash or reload refills their words, never the stale prepared ones; an
+unchanged prepared answer is never banked as their own. A form whose
+tab crashed mid-fill, was parked with boxes left, or was filled and
+reloaded before submitting is offered again from its durable session;
+the owning tab reclaims its claim immediately, a duplicate tab is
+refused while the lease lives, and another tab's heartbeat never
+extends a lease it does not hold. Route stops and expired sessions
+never resume.
+
+Disconnect is honest: the watcher heartbeats the session each minute;
+two silences replace the card with a plain not-connected error (never
+green), and reconnecting restores the previous card and resumes. The
+agent retries a silent Visaly with bounded backoff and re-sends a lost
+fill report rather than filling again. Watches are bounded (four hours
+for the fill watcher with a slowing heartbeat, a day for the receipt
+watch, half an hour for an unrelated page) and clean up their
+observers, listeners and timers, pruning detached elements, so a
+long-lived tab holds little.
+
+Proof: `tests/test_helper_survival.py` (owner claim/reclaim, heartbeat
+ownership, resumable states, candidate-edit persistence, code
+contracts) plus real-Chromium fixtures in `tests/test_filler.py`: SPA
+step with redrawn boxes, replaced body with card restore, reload with
+the candidate's edit, duplicate route injection, and a form arriving
+by iframe navigation. Limits: a real tab crash and back/forward-cache
+restore are simulated by reload/route fixtures here; live proof is
+Bits 11/12.

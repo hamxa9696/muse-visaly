@@ -916,18 +916,18 @@ def filler_pending(request: Request, home: str = "window", build: str = ""):
 
 
 @app.get("/api/filler/pending/{app_id}")
-def filler_answers(request: Request, app_id: str):
+def filler_answers(request: Request, app_id: str, owner: str = ""):
     """For the helper: the answers for a form it found."""
-    data = handoff.answers(app_id, request.headers.get("x-visaly"))
+    data = handoff.answers(app_id, request.headers.get("x-visaly"), owner=owner or None)
     if data is None:
         fail("Nothing to fill in.", 404)
     return data
 
 
 @app.get("/api/filler/session/{app_id}")
-def filler_session(request: Request, app_id: str):
+def filler_session(request: Request, app_id: str, owner: str = ""):
     """For the helper watching a gated page: still waiting, and for how long."""
-    found = handoff.session(app_id, request.headers.get("x-visaly"))
+    found = handoff.session(app_id, request.headers.get("x-visaly"), owner=owner or None)
     if found is None:
         fail("Unknown.", 404)
     return found
