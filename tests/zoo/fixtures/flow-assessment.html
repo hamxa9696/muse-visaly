@@ -1,0 +1,15 @@
+<title>Assessment</title><h1>Online assessment</h1>
+<script id="expect" type="application/json">{
+ "answers": {"Full name": "Alex Rivera"},
+ "read": {"Full name": "Alex Rivera"},
+ "parked": {"Coding challenge answer": "parked"}
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+// Assessment shape (Bit 15): identity fills; the test itself is parked
+// untouched — Visaly never sits it.
+zooText('Full name', {required: true});
+zooText('Coding challenge answer', {textarea: true, required: true});
+zooText('Email', {type: 'email'});
+zooSubmit('Submit assessment');
+</script>

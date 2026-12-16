@@ -936,3 +936,47 @@ meaningless field names and no alternate names will park more; DOCX
 free-text blanks without table/placeholder/control shape are not
 guessed at; real Google/Typeform/Microsoft pages are simulated, not
 live-proven (Bits 11/12 still pending live evidence).
+
+## Adjacent steps: scheduling, references, onboarding (Muse Visaly Bit 15)
+
+What surrounds the application, in `src/ja/adjacent.py`, under the same
+rule: Visaly prepares and records, the candidate decides. The gate sits
+inside `screening.resolve` (and document forms via `docforms`), before
+bank, rules or AI, so a parked adjacent field is never answered or
+learned from.
+
+- **Interview scheduling**: the candidate's availability rules (time
+  zone, weekday windows, blackout dates, minimum notice) live only in
+  their data folder (`adjacent.json`, owner-only). Offered slots are
+  ranked against the rules and shown in the employer's zone and the
+  candidate's, explicitly — a slot with no zone is refused, never
+  guessed; taken, too-soon, blackout and outside-window slots are
+  refused with reasons. Proposals book nothing: the candidate confirms
+  the exact slot (`ja forms adjacent confirm-slot --i-confirm`), Visaly
+  records it, and the employer's confirm button stays their press. No
+  calendar is read, and every proposal says a slot may still clash.
+- **References**: the candidate supplies the referee — never invented,
+  never the candidate themselves — and confirms the referee agreed to
+  be contacted before a draft is prepared. The exact words are the
+  candidate's to approve and send; Visaly never contacts a referee.
+  Referee-consent questions on forms park for the candidate.
+- **Onboarding**: ordinary profile fields are prepared from the
+  candidate's own facts; bank, tax and identity numbers, right-to-work
+  declarations, signatures and document uploads park with plain
+  reasons. Those answers are never banked, learned or shared
+  (`screening.bankable` refuses them whoever asks). Offer/contract
+  signatures park the same way.
+- **Assessments always park**: aptitude, coding, personality and
+  video-interview questions are recognised by page and by field shape
+  and left untouched with a plain reason. Visaly never sits a test,
+  writes assessment answers, or rehearses them.
+
+CLI: `ja forms adjacent availability|propose-slots|confirm-slot|
+reference|classify|onboarding-plan`. Proof: `tests/test_adjacent.py`
+(zone/DST conversion, taken/blackout/notice refusals, confirm gate,
+referee self/consent, onboarding dispositions, bank refusal, resolve
+gate with zero AI calls) and four zoo fixtures (`flow-scheduling`,
+`flow-reference`, `flow-onboarding`, `flow-assessment`). Limits:
+scheduling shapes are simulated; a real employer's slot list must be
+given to `propose-slots` as JSON until live evidence (Bits 11/12)
+shows which scheduling pages to read directly.

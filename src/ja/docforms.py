@@ -30,7 +30,7 @@ import re
 from email.message import EmailMessage
 from pathlib import Path
 
-from . import ledger, screening, values
+from . import adjacent, ledger, screening, values
 from .portal import input_key
 
 SIGNATURE = re.compile(
@@ -55,6 +55,10 @@ def _humanise(name):
 def park_reason(field):
     """Why this field is the candidate's alone, or '' if Visaly may fill it."""
     label = str(field.get("label") or "")
+    adjacent_why = adjacent.park_reason(
+        field, adjacent.classify(field.get("section") or "", [label]))
+    if adjacent_why:
+        return adjacent_why
     if field.get("type") == "signature" or SIGNATURE.search(label):
         return "signature: only you can sign this — Visaly never signs for you"
     if screening.sensitive_category(input_key(label)):

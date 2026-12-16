@@ -418,6 +418,65 @@
     "Sponsorship details",
     "Spreadsheet skill"
    ]
+  },
+  {
+   "id": "flow-scheduling",
+   "kind": "adjacent",
+   "name": "Interview scheduling",
+   "file": "fixtures/flow-scheduling.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "Choose interview time"
+   ],
+   "parked": [
+    "Choose interview time"
+   ]
+  },
+  {
+   "id": "flow-reference",
+   "kind": "adjacent",
+   "name": "Reference request",
+   "file": "fixtures/flow-reference.html",
+   "controls": [
+    "Full name",
+    "Referee email",
+    "May we contact your referee"
+   ],
+   "parked": [
+    "Referee email",
+    "May we contact your referee"
+   ]
+  },
+  {
+   "id": "flow-onboarding",
+   "kind": "adjacent",
+   "name": "Onboarding paperwork",
+   "file": "fixtures/flow-onboarding.html",
+   "controls": [
+    "Full name",
+    "Email",
+    "Bank account number",
+    "Sort code"
+   ],
+   "parked": [
+    "Bank account number",
+    "Sort code"
+   ]
+  },
+  {
+   "id": "flow-assessment",
+   "kind": "adjacent",
+   "name": "Assessment (parked)",
+   "file": "fixtures/flow-assessment.html",
+   "controls": [
+    "Full name",
+    "Coding challenge answer",
+    "Email"
+   ],
+   "parked": [
+    "Coding challenge answer"
+   ]
   }
  ]
 }

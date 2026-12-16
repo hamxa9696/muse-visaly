@@ -280,6 +280,46 @@ def parser():
                                   "(default: your data folder, documents/)")
     email_draft.add_argument("--no-ai", action="store_true",
                              help="worker only, no AI backup")
+    # Adjacent steps (Bit 15): scheduling proposals, reference drafts,
+    # onboarding plans. Nothing is booked, sent or submitted here.
+    adjacent_cmd = form_steps.add_parser(
+        "adjacent", parents=[shared],
+        help="interview scheduling, references and onboarding: Visaly "
+             "prepares and records, you decide; assessments always park")
+    adjacent_steps = adjacent_cmd.add_subparsers(dest="adjacent_action",
+                                                 required=True)
+    adj_prefs = adjacent_steps.add_parser(
+        "availability", parents=[shared],
+        help="show your interview availability rules, or set them from a "
+             "JSON file (timezone, windows, blackout_dates, min_notice_hours)")
+    adj_prefs.add_argument("--set", dest="set_file", type=Path)
+    adj_slots = adjacent_steps.add_parser(
+        "propose-slots", parents=[shared],
+        help="rank offered interview slots (JSON list) against your rules; "
+             "nothing is booked")
+    adj_slots.add_argument("file", type=Path)
+    adj_confirm = adjacent_steps.add_parser(
+        "confirm-slot", parents=[shared],
+        help="record the exact slot you chose (JSON object); you still "
+             "press the employer's confirm button yourself")
+    adj_confirm.add_argument("file", type=Path)
+    adj_confirm.add_argument("--i-confirm", action="store_true",
+                             help="you confirm this exact slot")
+    adj_ref = adjacent_steps.add_parser(
+        "reference", parents=[shared],
+        help="prepare a reference request draft (JSON: candidate, referee, "
+             "company, role, words, consent_confirmed); never sent")
+    adj_ref.add_argument("file", type=Path)
+    adj_classify = adjacent_steps.add_parser(
+        "classify", parents=[shared],
+        help="what kind of page is this text: assessment, scheduling, "
+             "reference, onboarding, offer or application")
+    adj_classify.add_argument("file", type=Path)
+    adj_plan = adjacent_steps.add_parser(
+        "onboarding-plan", parents=[shared],
+        help="disposition onboarding fields (JSON list): what Visaly may "
+             "prepare and what parks for you")
+    adj_plan.add_argument("file", type=Path)
     run = commands.add_parser("run", parents=[shared])
     run.add_argument("--phase", choices=("auto", "daily", "slot", "all"), default="auto")
     run.add_argument("--host", choices=("auto", *hosts.HOSTS))
@@ -479,6 +519,40 @@ def execute(args):
                            "manifest": str(manifest_path),
                            "entry": made["manifest_entry"]}
             return 0, made
+        if args.action == "adjacent":
+            from . import adjacent  # noqa: PLC0415
+
+            if args.adjacent_action == "availability":
+                if args.set_file:
+                    return 0, adjacent.set_preferences(
+                        folder, read_object(args.set_file))
+                return 0, {"preferences": adjacent.preferences(folder),
+                           "where": "your own data folder only; "
+                                    "no calendar is read"}
+            if args.adjacent_action == "propose-slots":
+                slots = read_object(args.file)
+                if isinstance(slots, dict):
+                    slots = slots.get("slots") or []
+                return 0, adjacent.propose_slots(folder, slots)
+            if args.adjacent_action == "confirm-slot":
+                return 0, adjacent.confirm_slot(
+                    folder, read_object(args.file),
+                    candidate_confirmed=args.i_confirm)
+            if args.adjacent_action == "reference":
+                spec = read_object(args.file)
+                return 0, adjacent.prepare_reference(
+                    spec.get("candidate") or {}, spec.get("referee") or {},
+                    company=spec.get("company") or "",
+                    role=spec.get("role") or "",
+                    words=spec.get("words") or "",
+                    consent_confirmed=bool(spec.get("consent_confirmed")))
+            if args.adjacent_action == "classify":
+                return 0, {"kind": adjacent.classify(
+                    args.file.read_text("utf-8"))}
+            fields = read_object(args.file)
+            if isinstance(fields, dict):
+                fields = fields.get("fields") or []
+            return 0, adjacent.onboarding_plan(fields)
         if args.action in ("document", "email-draft"):
             from . import docforms  # noqa: PLC0415
 

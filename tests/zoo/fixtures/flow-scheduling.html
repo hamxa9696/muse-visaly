@@ -1,0 +1,16 @@
+<title>Interview scheduling</title><h1>Schedule your interview</h1>
+<script id="expect" type="application/json">{
+ "answers": {"Full name": "Alex Rivera", "Email": "alex@example.com"},
+ "read": {"Full name": "Alex Rivera", "Email": "alex@example.com"},
+ "parked": {"Choose interview time": "parked"}
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+// Scheduling shape (Bit 15): identity boxes fill; the slot choice is the
+// candidate's exact confirmation, never accepted silently.
+zooText('Full name', {required: true});
+zooText('Email', {type: 'email', required: true});
+zooChoices('Choose interview time',
+  ['Mon 09:00 Europe/London', 'Tue 14:00 Europe/London'], {required: true});
+zooSubmit('Confirm booking');
+</script>

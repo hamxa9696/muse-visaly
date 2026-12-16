@@ -1,0 +1,15 @@
+<title>Reference request</title><h1>Your references</h1>
+<script id="expect" type="application/json">{
+ "answers": {"Full name": "Alex Rivera"},
+ "read": {"Full name": "Alex Rivera"},
+ "parked": {"Referee email": "parked", "May we contact your referee": "parked"}
+}</script>
+<form onsubmit="document.title='SENT'; return false" id="form"></form>
+<script>
+// Reference shape (Bit 15): the candidate supplies the referee and says
+// whether they consented; Visaly never invents or contacts them.
+zooText('Full name', {required: true});
+zooText('Referee email', {type: 'email', required: true});
+zooChoices('May we contact your referee', ['Yes', 'No'], {required: true});
+zooSubmit('Submit');
+</script>

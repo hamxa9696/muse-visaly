@@ -17,7 +17,7 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-from . import desktop, fieldkind, hosts, stage, structure, understand, values
+from . import adjacent, desktop, fieldkind, hosts, stage, structure, understand, values
 from . import questions
 from .db import transaction
 from .portal import input_key
@@ -771,6 +771,9 @@ def bankable(label, section=None):
     other-person answers are used on the form they were given for and no
     further."""
     key = input_key(label or "")
+    if adjacent.never_bank(label, section):
+        return False, ("sensitive onboarding, assessment or referee-consent "
+                       "answer: never banked, learned or shared")
     if another_person(label, section):
         return False, "about another person: kept for this application only"
     if sensitive_category(key) or NEVER_BANK.search(str(label or "")) \
@@ -1063,6 +1066,19 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
         if field["type"] == "file":
             continue
         key = input_key(field["label"])
+        # Adjacent steps (Bit 15): assessments, sensitive onboarding,
+        # referee consent and slot choice park before bank/rules/AI —
+        # never answered, never learned from. Page kind from the section
+        # the field sits in; the field's own words can park it anywhere.
+        adjacent_why = adjacent.park_reason(
+            field, adjacent.classify(field.get("section") or ""))
+        if key and adjacent_why:
+            if ("adjacent", key, field.get("section")) not in seen:
+                seen.add(("adjacent", key, field.get("section")))
+                report["parked"].append({"label": field["label"],
+                                         "reason": "ADJACENT_STEP",
+                                         "why": adjacent_why})
+            continue
         if key and another_person(field["label"], field.get("section")):
             # a referee's or emergency contact's details: never the candidate's own, never the AI's
             if ("other", key, field.get("section")) not in seen:

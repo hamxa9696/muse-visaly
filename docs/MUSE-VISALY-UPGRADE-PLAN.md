@@ -584,7 +584,7 @@ CLI `ja forms document` / `ja forms email-draft`. No new dependency
 `tests/test_docforms.py` plus the three service zoo fixtures. Bits
 11/12 remain pending live evidence.
 
-## Bit 15 — Adjacent steps: scheduling, references, onboarding
+## Bit 15 — Adjacent steps: scheduling, references, onboarding — DONE
 
 What surrounds the application: interview scheduling links (candidate
 picks the time; Visaly prepares and records), reference requests
@@ -592,6 +592,25 @@ picks the time; Visaly prepares and records), reference requests
 after an offer. Assessments are parked for the candidate, always —
 Visaly never sits a test, writes assessment answers, or impersonates
 the candidate's ability.
+
+**Built (2026-12-16).** `src/ja/adjacent.py`: page/field classification
+(assessment wins over onboarding), one park gate inside
+`screening.resolve` and `docforms` before bank/rules/AI. Scheduling:
+candidate availability rules in their data folder only, slots ranked
+with employer and candidate zones shown explicitly (no-zone refused,
+taken/blackout/minimum-notice/outside-window refused with reasons,
+DST-correct), proposals book nothing, exact-slot confirmation is
+recorded and the employer's button stays the candidate's press, no
+calendar read and clashes never pretended away. References: referee
+supplied by the candidate, never invented or themselves, consent
+confirmed before a draft in the candidate's exact words, never sent
+or contacted. Onboarding: profile fields prepared, bank/tax/identity,
+right-to-work declarations, signatures and uploads park and are never
+banked/learned/shared; offer signatures park. Assessments (aptitude,
+coding, personality, video) park untouched. CLI `ja forms adjacent
+availability|propose-slots|confirm-slot|reference|classify|
+onboarding-plan`; four zoo fixtures join the gate. Bits 11/12 remain
+pending live evidence.
 
 ## Bit 16 — Embedding + active learning, measured
 
