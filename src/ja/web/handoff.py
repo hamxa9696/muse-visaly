@@ -136,7 +136,8 @@ def script():
         return "\n".join(line for line in text.splitlines()
                          if line.strip() and not line.lstrip().startswith("//"))
 
-    return squeeze(SCRIPT.read_text("utf-8")).replace("__INSPECT__", forms.INSPECT)
+    return (squeeze(SCRIPT.read_text("utf-8")).replace("__INSPECT__", forms.INSPECT)
+            .replace("__LEDGER__", forms.LEDGER_JS))
 
 
 def payload(app_id):
@@ -192,7 +193,8 @@ def payload(app_id):
         # the resumable session: what was already filled/parked, and how long a
         # gate will be waited for (the helper polls slowly, then resumes by itself)
         "session": ({"state": session["state"], "filled": session.get("filled") or [],
-                     "parked": session.get("parked") or []} if session else None),
+                     "parked": session.get("parked") or [],
+                     "ledger": session.get("ledger") or {}} if session else None),
         "signin_wait": (fillsession.heartbeat(folder, app_id) or {}).get("expires_in")
                        if session else None,
         **cv_entries(folder / "applications" / app_id / "doc-model.json"),

@@ -29,7 +29,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from . import db
+from . import db, ledger as ledger_mod
 
 STATES = ("ready", "filling", "waiting-login", "waiting-user", "verifying",
           "done", "parked", "expired")
@@ -131,6 +131,10 @@ def _row(record):
             out[name] = json.loads(out.pop(f"{name}_json") or ("{}" if name == "answers" else "[]"))
         except ValueError:
             out[name] = {} if name == "answers" else []
+    try:
+        out["ledger"] = json.loads(out.pop("ledger_json", None) or "{}")
+    except ValueError:
+        out["ledger"] = {}
     return out
 
 
@@ -269,15 +273,44 @@ def record_result(folder, app_id, result):
     parked = [{"label": str(label)[:300],
                "reason": str((result.get("reasons") or {}).get(label) or "")[:300]}
               for label in (result.get("left") or [])][:100]
+    # Completeness accounting (Bit 2): reconcile the three inventories here,
+    # authoritatively, whatever the helper concluded. A form with a required
+    # question parked, uninspectable or unaccounted for is never "done".
+    summary = result.get("ledger") if isinstance(result.get("ledger"), dict) else None
+    if isinstance(result.get("inventories"), dict):
+        outcomes = {str(label): "filled" for label in filled}
+        outcomes.update({str(k): str(v) for k, v in (result.get("reasons") or {}).items()})
+        summary = ledger_mod.reconcile(result["inventories"], outcomes)["summary"]
     fields = {"filled_json": json.dumps([str(x)[:300] for x in filled][:200]),
-              "parked_json": json.dumps(parked),
               "claim_token": None, "claim_until": None}
-    if result.get("ok"):
+    if summary:
+        fields["ledger_json"] = json.dumps(summary, ensure_ascii=False)[:20000]
+        seen = {item["label"] for item in parked}
+        for item in summary.get("parked") or []:
+            if item.get("label") not in seen:
+                parked.append({"label": str(item["label"])[:300],
+                               "reason": str(item.get("reason") or "")[:300]})
+    fields["parked_json"] = json.dumps(parked[:100])
+    if result.get("ok") and (not summary or summary.get("filled_ok", True)):
         fields.update(state="done", gate_kind=None, reason=None)
+    elif result.get("ok"):
+        names = ", ".join(summary.get("required_unaccounted") or [])[:200]
+        fields.update(state="parked",
+                      reason=("Some required boxes still need you"
+                              + (f": {names}" if names else "") + ".")[:300])
     else:
         fields.update(state="parked",
                       reason=str(result.get("why") or "The form could not be filled in.")[:300])
     return _update(folder, app_id, **fields)
+
+
+def record_ledger(folder, app_id, summary):
+    """Keep a step's ledger summary with its session (Bit 2), without moving
+    the session's state: later steps replace it, the last one is the verdict."""
+    if not isinstance(summary, dict) or get(folder, app_id) is None:
+        return None
+    return _update(folder, app_id,
+                   ledger_json=json.dumps(summary, ensure_ascii=False)[:20000])
 
 
 def reap(folder):

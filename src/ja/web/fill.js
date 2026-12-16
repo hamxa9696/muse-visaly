@@ -205,6 +205,8 @@ async (data) => {
   }
 
   var inspectAll = __INSPECT__;
+  var ledgerCheck = __LEDGER__;
+  var lastLedger = null;
   // a box the reader marked, also inside a web component's shadow root
   var deepOne = function (selector, root) {
     root = root || document;
@@ -1584,6 +1586,16 @@ async (data) => {
       : 'The form is filled in';
     var lines = [title];
     if (opts.needsCv) { lines.push('Attach your CV yourself: Visaly could not attach it here.'); }
+    if (lastLedger && lastLedger.counts) {
+      var c = lastLedger.counts, bits = [];
+      if (c.filled) { bits.push(c.filled + ' filled'); }
+      if (lastLedger.parked && lastLedger.parked.length) {
+        bits.push(lastLedger.parked.length + ' left for you');
+      }
+      if (c.uninspectable) { bits.push(c.uninspectable + ' Visaly could not look inside'); }
+      if (c.honeypot) { bits.push(c.honeypot + ' trap box(es) ignored'); }
+      if (bits.length) { lines.push('Checked every box on the form: ' + bits.join(', ') + '.'); }
+    }
     if (waiting) { lines.push('Visaly fills them in by itself when the AI is free: keep this window open, or fill them yourself now.'); }
     note(lines, waiting ? 'wait' : names.length ? 'warn' : 'ok', {
       stats: stats,
@@ -2607,6 +2619,28 @@ async (data) => {
       el.setAttribute('data-visaly-goto', name);
     }
   };
+  // Completeness accounting (Bit 2): three inventories of the step as it now
+  // stands, reconciled. Anything one inventory sees and another misses, a
+  // closed component, a frame from another site, a signature pad: parked for
+  // the candidate with a plain reason, never a silent skip behind "filled".
+  var accountStep = function (list, out) {
+    try {
+      var filled = list.filter(function (f) { return !empty(f); })
+        .map(function (f) { return f.label; });
+      var got = ledgerCheck({filled: filled, reasons: out.reasons || {}});
+      out.ledger = got.summary;
+      out.inventories = got.inventories;
+      lastLedger = got.summary;
+      got.parked.forEach(function (item) {
+        if (!out.left.some(function (n) { return key(n) === key(item.label); })) {
+          out.left.push(item.label);
+          out.reasons[item.label] = item.reason;
+        }
+      });
+      trace('ledger', JSON.stringify(got.summary.counts) +
+        ' parked ' + got.parked.length);
+    } catch (error) { trace('ledger-failed', String(error).slice(0, 80)); }
+  };
   var finalCheck = async function (list, out) {
     var off = function () {
       return list.filter(function (f) {
@@ -2635,6 +2669,7 @@ async (data) => {
       if (error) { listFor(out, f, el, 'the form shows an error here: ' + error.slice(0, 140), intended.has(el)); }
     });
     markAI(list, out);
+    accountStep(list, out);
   };
   // Boxes filled with an answer the AI wrote: a quiet blue dashed outline and a note on hover,
   // and their names on the card, for the candidate to check. Never the candidate's own answers.
@@ -2721,9 +2756,11 @@ async (data) => {
       left.length ? 'Every question here is left for you (outlined in orange).'
         : 'The form may be drawn in a way Visaly cannot read yet: fill it in yourself.'], 'warn');
     return {ok: false, filled: 0, attached: [], left: left, reasons: result.reasons || {},
+            ledger: result.ledger || null, inventories: result.inventories || null,
             why: 'Visaly found the form but could not fill any of it.', host: location.hostname, opened: openedWith};
   }
   report(filled, attached, left, result.reasons, {waiting: result.waiting, needsCv: needsCv});
   return {ok: true, filled: filled, filled_labels: (result.seen || []).filter(function (x) { return !x.left; }).map(function (x) { return x.label; }), attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
+          ledger: result.ledger || null, inventories: result.inventories || null,
           needs_cv: needsCv, driven: navigator.webdriver === true, host: location.hostname, opened: openedWith};
 }

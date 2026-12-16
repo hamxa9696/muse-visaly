@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import desktop, fillsession, naming, stage
+from . import desktop, fillsession, ledger, naming, stage
 from .discovery import safe_url
 from .inputs import digest
 from .market import skill_root
@@ -286,6 +286,328 @@ INSPECT = r"""() => {
   // an icon's fallback text is never a question (Workable: "SVGs not supported by this browser")
   for (const f of out) if (f.label) f.label = squash(String(f.label).replace(ICONS, ' '));
   return out;
+}"""
+
+# Completeness accounting (Muse Visaly Bit 2): three independent inventories of
+# one form step, collected in the page so the candidate's browser helper and the
+# automatic walker are judged by exactly the same reading. The DOM inventory
+# knows native controls, frames and components; the accessibility inventory
+# knows roles and accessible names (computed in-page: the helper has no
+# Playwright/CDP, and one collector for both paths beats two readings that can
+# drift; no new dependency, same on Mac and Windows); the tab inventory knows
+# what sequential keyboard focus reaches. ja.ledger reconciles them.
+# Outcomes ({filled: [labels], reasons: {label: reason}}) mark what filling did;
+# the returned summary mirrors ja.ledger for the card, and the inventories go
+# back to Visaly, which reconciles them authoritatively before recording.
+LEDGER_JS = r"""(outcomes) => {
+  outcomes = outcomes || {};
+  const filledLabels = new Set((outcomes.filled || []).map(x => String(x).toLowerCase()));
+  const reasons = outcomes.reasons || {};
+  const squash = t => String(t || '').replace(/\s+/g, ' ').trim();
+  const up = node => node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
+  const closestUp = (node, sel) => {
+    for (let n = node; n; n = up(n)) if (n.matches && n.matches(sel)) return n;
+    return null;
+  };
+  const shown = el => {
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 &&
+      s.display !== 'none' && s.visibility !== 'hidden';
+  };
+  const labelShown = el => (el.labels && [...el.labels].some(shown)) ||
+    (el.id && [...document.querySelectorAll('label[for="' + CSS.escape(el.id) + '"]')].some(shown));
+  const ariaHidden = el => !!closestUp(el, '[aria-hidden="true"]');
+  const inNav = el => !!closestUp(el, 'header, nav, footer, [role=navigation], [role=banner], [role=contentinfo]');
+  const textOf = el => squash(el.innerText || el.textContent || '').slice(0, 160);
+  const accName = el => {
+    const by = el.getAttribute && el.getAttribute('aria-labelledby');
+    if (by) {
+      const root = el.getRootNode();
+      const parts = by.split(/\s+/).map(id => {
+        const n = (root.getElementById && root.getElementById(id)) || document.getElementById(id);
+        return n ? textOf(n) : '';
+      }).filter(Boolean);
+      if (parts.length) return parts.join(' ');
+    }
+    if (el.getAttribute && el.getAttribute('aria-label')) return squash(el.getAttribute('aria-label'));
+    if (el.labels && el.labels.length) return squash([...el.labels].map(textOf).join(' '));
+    const host = el.getRootNode && el.getRootNode().host;
+    if (host && host.getAttribute && host.getAttribute('aria-label')) return squash(host.getAttribute('aria-label'));
+    if (el.placeholder) return squash(el.placeholder);
+    if (el.title) return squash(el.title);
+    return '';
+  };
+  const wrapperLabel = el => {
+    // the question's words drawn beside the box, when no label names it
+    // (a code like QA_12703466 is never a question's name)
+    for (let box = up(el), depth = 0; box && depth < 4; box = up(box), depth += 1) {
+      if (!box.querySelectorAll) continue;
+      for (const node of box.querySelectorAll('legend, strong, span, p, label, div')) {
+        if (node.contains(el) || node.querySelector('input, select, textarea, button')) continue;
+        const words = textOf(node).replace(/SVGs not supported by this browser\.?/gi, '').trim();
+        if (words && words.length > 2 && words.length < 160) return words;
+      }
+    }
+    return '';
+  };
+  const codeLike = text => /^[A-Za-z]{1,5}_?\d{4,}$/.test(text || '') ||
+    !/[a-z]/i.test(text || '');
+  const groupLabel = el => {
+    const box = closestUp(el, 'fieldset, [role=radiogroup], [role=group]');
+    if (!box) return '';
+    const legend = box.querySelector && box.querySelector('legend');
+    return squash((legend && textOf(legend)) || box.getAttribute('aria-label') || '');
+  };
+  const IMPLICIT = {SELECT: 'combobox', TEXTAREA: 'textbox', BUTTON: 'button', SUMMARY: 'button'};
+  const roleOf = el => {
+    const role = (el.getAttribute && el.getAttribute('role') || '').split(/\s+/)[0];
+    if (role) return role;
+    const tag = el.tagName;
+    if (tag === 'A') return el.hasAttribute('href') ? 'link' : '';
+    if (tag === 'INPUT') {
+      const t = (el.type || 'text').toLowerCase();
+      return {checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton',
+              search: 'searchbox', submit: 'button', button: 'button', reset: 'button',
+              image: 'button', file: 'button', hidden: '', password: 'textbox'}[t] || 'textbox';
+    }
+    if (el.isContentEditable) return 'textbox';
+    return IMPLICIT[tag] || '';
+  };
+  const QUESTION_ROLES = new Set(['textbox', 'combobox', 'listbox', 'radio', 'checkbox',
+    'switch', 'slider', 'spinbutton', 'searchbox']);
+  const NAV_ROLES = new Set(['button', 'link', 'tab', 'menuitem', 'treeitem', 'option']);
+  const SKIP_ROLES = new Set(['presentation', 'none', 'img', 'heading', 'list', 'listitem',
+    'alert', 'status', 'group', 'radiogroup', 'form', 'region', 'main', 'dialog',
+    'tooltip', 'separator', 'progressbar', 'table', 'row', 'cell', 'grid', 'tablist',
+    'menu', 'menubar', 'toolbar', 'navigation', 'banner', 'contentinfo', 'complementary']);
+  const SEL = 'input, select, textarea, button, a[href], summary, canvas, iframe, ' +
+    '[role], [contenteditable], [tabindex]';
+  const elements = [];
+  const scan = (root, frameLabel) => {
+    for (const el of root.querySelectorAll(SEL)) elements.push([el, frameLabel]);
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) scan(el.shadowRoot, frameLabel);
+      else if (el.tagName === 'IFRAME') {
+        let doc = null;
+        try { doc = el.contentDocument; } catch (e) { doc = null; }
+        if (doc && doc.body) scan(doc, frameLabel || 'a frame on the page');
+      } else if (el.tagName.includes('-')) elements.push([el, frameLabel]);
+    }
+  };
+  scan(document, '');
+  const inventories = {dom: [], a11y: [], tab: []};
+  const seen = new Set();
+  let seq = 0;
+  const idOf = el => {
+    if (!el.__visalyLedgerId) el.__visalyLedgerId = 'L' + (++seq) + ':' +
+      (el.tagName || '') + ':' + (el.name || el.id || '');
+    return el.__visalyLedgerId;
+  };
+  const valuePresent = el => {
+    const t = (el.type || '').toLowerCase();
+    if (t === 'checkbox' || t === 'radio') return !!el.checked;
+    if (t === 'file') return !!(el.files && el.files.length);
+    if (el.tagName === 'SELECT') return !!el.value;
+    if ('value' in el) return !!String(el.value || '').trim();
+    if (el.isContentEditable) return !!squash(el.textContent);
+    if (el.getAttribute && el.getAttribute('aria-checked') === 'true') return true;
+    if (el.getAttribute && el.getAttribute('aria-valuenow')) return true;
+    return false;
+  };
+  const trapLike = el => {
+    if (el.getAttribute && el.getAttribute('data-visaly-trap')) return true;
+    const t = (el.type || '').toLowerCase();
+    if (!['text', 'email', 'tel', 'url', 'search', ''].includes(t) || el.tagName !== 'INPUT') return false;
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    const hidden = r.width < 3 || r.height < 3 || r.bottom < 0 || r.right < 0 ||
+      parseFloat(s.opacity) < 0.05 || s.visibility === 'hidden' || s.display === 'none' ||
+      ariaHidden(el);
+    return hidden && !labelShown(el) && !el.getAttribute('aria-label');
+  };
+  const FORMY = /input|select|field|form|picker|upload|checkbox|radio|switch|slider|date|phone|combobox|textbox|textarea|dropzone|signature/i;
+  const add = (source, entry) => inventories[source].push(entry);
+  for (const [el, frameLabel] of elements) {
+    if (seen.has(el) || closestUp(el, '#visaly-note')) continue;
+    seen.add(el);
+    const tag = el.tagName, type = (el.type || '').toLowerCase(), role = roleOf(el);
+    if (role && SKIP_ROLES.has(role) && !QUESTION_ROLES.has(role)) continue;
+    if (tag.includes('-') && (el.shadowRoot || el.querySelector(SEL))) continue;
+    const native = ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'A', 'SUMMARY'].includes(tag);
+    const custom = tag.includes('-');
+    const editable = !!el.isContentEditable;
+    const tabbable = !el.disabled && el.tabIndex >= 0 && shown(el) &&
+      !(tag === 'INPUT' && type === 'hidden');
+    const inDom = native || editable || tag === 'CANVAS' || tag === 'IFRAME' || custom;
+    const inA11y = !!role && (QUESTION_ROLES.has(role) || NAV_ROLES.has(role)) &&
+      !ariaHidden(el) && (shown(el) || labelShown(el));
+    const inTab = tabbable && (native || editable || el.hasAttribute('tabindex') ||
+      QUESTION_ROLES.has(role) || NAV_ROLES.has(role));
+    if (!inDom && !inA11y && !inTab) continue;
+    let label = accName(el) || (QUESTION_ROLES.has(role) ? groupLabel(el) : '') ||
+      (NAV_ROLES.has(role) || tag === 'BUTTON' || tag === 'A' ? textOf(el) : '');
+    if ((type === 'radio' || type === 'checkbox') && groupLabel(el)) label = groupLabel(el);
+    if (QUESTION_ROLES.has(role) && (!label || codeLike(label) ||
+        type === 'radio' || type === 'checkbox')) {
+      const words = wrapperLabel(el);
+      if (words && (!label || codeLike(label) ||
+          ((type === 'radio' || type === 'checkbox') && label.length <= 30 &&
+           words.length > label.length)))
+        label = words;
+    }
+    if (!label && !codeLike(squash(el.name || el.id || '')))
+      label = squash(el.name || el.id || '');
+    label = label.replace(/\s*\*\s*$/, '').slice(0, 200);
+    const required = !!el.required || el.getAttribute('aria-required') === 'true' ||
+      !!(closestUp(el, '[aria-required="true"]')) || /\*\s*$/.test(accName(el));
+    const entry = {id: idOf(el), label, type: type || tag.toLowerCase(), role,
+                   required, question: true, expected: []};
+    if (frameLabel) entry.note = 'inside ' + frameLabel;
+    // groups and composites count once
+    if ((type === 'radio' || type === 'checkbox') && el.name)
+      entry.group = type + ':' + el.name;
+    else if (role === 'radio' || role === 'checkbox') {
+      const box = closestUp(el, '[role=radiogroup], [role=group], fieldset');
+      if (box) entry.group = 'drawn:' + idOf(box);
+    }
+    const datePart = /\b(day|month|year|dd|mm|yyyy)\b/i.test(label + ' ' + (el.name || ''));
+    if (datePart && closestUp(el, 'fieldset, [role=group]'))
+      entry.group = 'date:' + idOf(closestUp(el, 'fieldset, [role=group]'));
+    if (/calling code|country code|dial/i.test(label) || type === 'tel') {
+      const box = el.parentElement;
+      if (box && box.querySelector('input[type=tel]') &&
+          /calling code|country code|dial/i.test(box.textContent || ''))
+        entry.group = 'phone:' + idOf(box);
+    }
+    if (el.getAttribute && el.getAttribute('aria-setsize'))
+      entry.note = 'a long list shown a part at a time';
+    // dispositions the collector can already see
+    if (tag === 'IFRAME') {
+      const src = el.src || '';
+      const r = el.getBoundingClientRect();
+      if (/captcha|recaptcha|hcaptcha|turnstile/i.test(src)) {
+        entry.question = false; entry.not_question_reason = 'a robot check, left to you';
+      } else if (r.width < 10 || r.height < 10 || !shown(el)) {
+        entry.question = false; entry.not_question_reason = 'a hidden frame, not a question';
+      } else if (!el.contentDocument &&
+                 (/form|apply|upload|sign|question|survey/i.test((el.src || '') + ' ' + label) ||
+                  (r.width > 300 && r.height > 200 &&
+                   !/chat|help|support|cookie|consent|video|map/i.test((el.src || '') + ' ' + label)))) {
+        entry.uninspectable = 'Visaly cannot look inside this part of the form ' +
+          '(it comes from another site): fill it in yourself';
+        entry.label = label || 'a frame from another site';
+      } else continue;  // same-origin: its own boxes were inventoried
+      entry.expected = ['dom'];
+    } else if (custom && !el.shadowRoot && !el.querySelector(SEL)) {
+      // a closed web component: only a problem when it looks like a question
+      if (!(FORMY.test(tag) || QUESTION_ROLES.has(role) || (label && el.tabIndex >= 0)) || !shown(el)) continue;
+      if (/signature/i.test(tag + ' ' + label)) entry.signature = true;
+      else entry.uninspectable = 'Visaly cannot look inside this part of the form ' +
+        '(a closed component): fill it in yourself';
+      entry.label = label || tag.toLowerCase();
+      entry.expected = ['dom'];
+    } else if (tag === 'CANVAS') {
+      if (/sign/i.test(label + ' ' + (el.className || ''))) entry.signature = true;
+      else if (el.tabIndex >= 0 || role || label) {
+        entry.uninspectable = 'Visaly cannot look inside this drawn box: fill it in yourself';
+        entry.label = label || 'a drawn box';
+      } else continue;  // decoration or a chart
+      entry.expected = inTab ? ['dom', 'tab'] : ['dom'];
+    } else if (type === 'hidden') {
+      entry.question = false; entry.not_question_reason = 'a hidden field, not a question';
+      entry.expected = ['dom'];
+    } else if (type === 'password') {
+      entry.question = false;
+      entry.not_question_reason = 'a sign-in box, handled by waiting for you';
+      entry.expected = ['dom'];
+    } else if (trapLike(el)) {
+      entry.honeypot = true; entry.expected = ['dom'];
+    } else if (NAV_ROLES.has(role) || tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') {
+      entry.question = false;
+      entry.not_question_reason = inNav(el) ? 'site navigation' : 'a button or link, not a question';
+      entry.expected = ['dom', 'a11y'];
+      if (!el.disabled && el.tabIndex >= 0) entry.expected.push('tab');
+    } else if (!QUESTION_ROLES.has(role) && !native && !editable) {
+      // a tab stop with no role and no native control: div-soup. Accounted,
+      // never silently skipped; a plain-looking one is parked as unread.
+      if (!inTab) continue;
+      if (!closestUp(el, 'form') && !/\?\s*$/.test(label) &&
+          el.getAttribute('aria-required') !== 'true') {
+        entry.question = false;
+        entry.not_question_reason = 'a tab stop outside the form, not a question';
+        entry.expected = ['tab'];
+      } else entry.parked_reason = 'Visaly could not read this box: fill it in yourself';
+      entry.label = label || textOf(el) || 'a box without a name';
+      entry.expected = ['tab'];
+    } else {
+      entry.question = true;
+      entry.expected = native || editable ? ['dom', 'a11y'] : ['a11y'];
+      if (type === 'file' && !shown(el)) entry.expected = ['dom'];  // its button stands for it
+      else if (!el.disabled && el.tabIndex >= 0) entry.expected.push('tab');
+      if (el.disabled) entry.disabled = true;
+      if (el.readOnly) entry.readonly = true;
+      if (required && !shown(el) && !labelShown(el) && type !== 'file' &&
+          !ariaHidden(el) && el.tabIndex !== -1) {
+        entry.parked_reason = 'Visaly could not read this required box: it is ' +
+          'hidden on the page, so check it yourself';
+        entry.expected = ['dom'];
+      }
+    }
+    if (entry.question && valuePresent(el)) entry.value_present = true;
+    if (entry.question && filledLabels.has(label.toLowerCase()) &&
+        (['file', 'listbox', 'combobox', 'radio', 'checkbox'].includes(type) ||
+         ['combobox', 'listbox', 'radio', 'checkbox'].includes(role))) entry.filled = true;
+    if (entry.question && reasons[label] && !entry.parked_reason)
+      entry.parked_reason = String(reasons[label]).slice(0, 300);
+    if (inDom) add('dom', entry);
+    if (inA11y) add('a11y', entry);
+    if (inTab) add('tab', entry);
+  }
+  // reconcile for the card; ja.ledger repeats this authoritatively
+  const merged = new Map();
+  for (const source of ['dom', 'a11y', 'tab']) {
+    for (const e of inventories[source]) {
+      const key = e.group ? 'group:' + e.group : 'id:' + e.id;
+      const held = merged.get(key) || {...e, sources: []};
+      held.sources = [...new Set([...held.sources, source])];
+      held.required = held.required || e.required;
+      held.value_present = held.value_present || e.value_present;
+      held.filled = held.filled || e.filled;
+      if (e.label && e.label.length > (held.label || '').length) held.label = e.label;
+      merged.set(key, held);
+    }
+  }
+  const counts = {filled: 0, parked: 0, honeypot: 0, 'not-a-question': 0, uninspectable: 0};
+  const parked = [];
+  for (const e of merged.values()) {
+    let disposition, reason = '', code = '';
+    if (e.honeypot) disposition = 'honeypot';
+    else if (e.uninspectable) { disposition = 'uninspectable'; reason = e.uninspectable; code = 'uninspectable'; }
+    else if (e.signature) { disposition = 'parked'; reason = 'this asks for a signature: only you can sign it'; code = 'signature'; }
+    else if (!e.question) disposition = 'not-a-question';
+    else if (e.filled || e.value_present) disposition = 'filled';
+    else if (e.parked_reason) { disposition = 'parked'; reason = e.parked_reason; code = 'left'; }
+    else if ((e.disabled || e.readonly) && !e.required) disposition = 'not-a-question';
+    else if (e.disabled || e.readonly) { disposition = 'parked'; reason = 'this box is switched off on the page: check it yourself'; code = 'disabled'; }
+    else if ((e.expected || []).some(s => !e.sources.includes(s))) {
+      disposition = 'parked'; code = 'disagreement';
+      reason = 'Visaly could see this box one way but not another, so it could ' +
+        'not be sure what it asks: fill it in yourself';
+    } else if (e.required) { disposition = 'parked'; reason = 'this required box is still empty'; code = 'required_empty'; }
+    else { disposition = 'parked'; reason = 'Visaly has no saved answer for it yet'; code = 'no_answer'; }
+    counts[disposition] += 1;
+    if ((disposition === 'parked' || disposition === 'uninspectable') &&
+        !(code === 'no_answer' && !e.required))
+      parked.push({label: e.label || 'a field without a name', reason, reason_code: code,
+                   required: !!e.required, sources: e.sources});
+  }
+  const requiredUnaccounted = parked.filter(p => p.required).map(p => p.label);
+  const summary = {counts, questions: [...merged.values()].filter(e => e.question).length,
+    disagreements: parked.filter(p => p.reason_code === 'disagreement').length,
+    required_unaccounted: requiredUnaccounted, parked: parked.slice(0, 20),
+    complete: true, filled_ok: !requiredUnaccounted.length,
+    submit_ok: !requiredUnaccounted.length &&
+      !parked.some(p => ['disagreement', 'uninspectable', 'signature'].includes(p.reason_code))};
+  return {inventories, summary, parked};
 }"""
 
 
@@ -975,6 +1297,24 @@ def guided(page, looking_for, trace):
     return label, control, kind
 
 
+def step_ledger(page, items, unfilled):
+    """Completeness accounting for one walker step (Bit 2): three inventories
+    of the page as it now stands, reconciled. Returns the ledger; a step with
+    a required question unaccounted for, or a control Visaly could not read,
+    must not advance or submit."""
+    outcomes = {item["label"]: "filled" for item in items
+                if item.get("status") in ("answer", "upload", "prefilled")
+                and item["label"] not in unfilled}
+    outcomes.update({label: "the page would not take Visaly's answer" for label in unfilled})
+    try:
+        got = page.evaluate(LEDGER_JS, {"filled": list(outcomes),
+                                        "reasons": {k: v for k, v in outcomes.items()
+                                                    if v != "filled"}})
+    except Exception:  # noqa: BLE001 - accounting must not break a fill that worked
+        return None
+    return ledger.reconcile(got.get("inventories") or {}, outcomes)
+
+
 def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=30_000,
          trace=None):
     """Fill and submit a multi-step form on an already opened page.
@@ -1041,10 +1381,21 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
         if required_unfilled:
             raise ValueError("FORM_INCOMPLETE: the page would not take "
                              + "; ".join(required_unfilled)[:200])
+        accounted = step_ledger(page, items, unfilled)
+        if accounted is not None:
+            trace.setdefault("ledger", []).append(accounted["summary"])
+            if not accounted["submit_ok"]:
+                names = "; ".join(
+                    f"{p['label']} ({p['reason']})" for p in accounted["parked"]
+                    if p["required"] or p["reason_code"] in ledger.UNACCOUNTED)
+                raise ValueError(
+                    "FORM_INCOMPLETE: Visaly could not account for every box on this "
+                    f"step, so nothing was sent: {names}"[:400])
         reviewed.append(
             {
                 "url": page.url,
                 "fields": [{k: v for k, v in item.items() if k not in ("id",)} for item in items],
+                "ledger": accounted["summary"] if accounted else {},
             }
         )
         trace["steps"].append([item.get("label", "") for item in items][:40])

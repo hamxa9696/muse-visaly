@@ -82,7 +82,7 @@ commit; report to user.
 slow-poll watcher with heartbeat, durable pending on any later page load,
 single-flight claim, same-host queue, week-long expiry. Next: Bit 2.
 
-## Bit 2 — Completeness accounting: no field missed silently
+## Bit 2 — Completeness accounting: no field missed silently — DONE
 
 **Build.** Three independent inventories of every page/step (DOM walk incl.
 open shadow DOM + iframes; accessibility tree; keyboard tab order),
@@ -95,6 +95,24 @@ become parked items for the candidate, never silent skips.
 iframes (park with reason + vision rescue later), conditionally revealed
 fields, re-rendered steps, virtualised lists, fields appearing after
 upload/parse, duplicate labels, hidden-but-required traps.
+
+**Done (2026-12-16).** `src/ja/ledger.py` reconciles three inventories
+(DOM incl. open shadow/same-origin iframes; accessibility roles+names
+computed in-page — the helper has no CDP and one collector judges both fill
+paths; keyboard tab order) collected by `LEDGER_JS` in `src/ja/forms.py`.
+Every element dispositioned filled/parked/honeypot/not-a-question/
+uninspectable; disagreements park with plain reasons; required unaccounted
+blocks the filled verdict on the card, in the fill session (recorded parked,
+never done; summary persisted, migration 0012) and in the automatic walker
+(no advance/submit over an unread control). Groups/composites count once,
+duplicate labels stay separate, signature pads park, login gates still win.
+Evidence: 11 new tests (`tests/test_ledger.py`, incl. real-Chromium fixture
+with closed component, cross-origin frame, honeypot, div-soup, signature,
+conditional reveal); full suite 675 ran / 1 pre-existing error / 112 skipped
+(baseline 664/1/111); bench 45/45; inventory overhead ~5–11 ms/step on bench
+pages, no fixed sleeps added. Limit: a plain-div click handler with no role
+or tab stop is invisible to all three inventories (Bit 8 vision rescue).
+Next: Bit 3.
 
 ## Bit 3 — The form zoo: proof, per control kit and ATS
 

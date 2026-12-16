@@ -310,3 +310,47 @@ own form answers, already kept with the application.
   robot check, never creates an account, and never presses Submit. The automatic
   sender still parks `NEEDS_ACCOUNT[<kind>]` with the same plain reason; `ja retry`
   remains as a manual fallback, not a requirement.
+
+## Completeness accounting: no field missed silently (Muse Visaly Bit 2)
+
+One inventory of a form can lie by omission, so every step is inventoried
+three independent ways and the inventories are reconciled into one ledger
+(`src/ja/ledger.py`, collector `LEDGER_JS` in `src/ja/forms.py`):
+
+- **DOM**: native controls, contenteditable editors, frames and web
+  components, including open shadow roots and same-origin iframes.
+- **Accessibility**: interactive roles with accessible names, computed in the
+  page. The candidate's browser helper has no Playwright/CDP, and one
+  collector judging both the helper and the automatic walker beats two
+  readings that can drift; no new dependency, same on Mac and Windows.
+- **Keyboard**: what sequential Tab focus actually reaches.
+
+Every interactive element ends with a disposition — filled, parked with a
+plain reason, honeypot (never filled), not-a-question (buttons, links,
+navigation, hidden fields, sign-in boxes), or uninspectable with a reason
+(a closed web component, a form-sized frame from another site, a drawn
+canvas box). Radio/checkbox groups, date segments, phone country+number and
+multi-selects count once; duplicate labels stay separate questions; a
+signature pad parks for the candidate. A control one inventory sees and
+another misses — a div-soup tab stop, an aria-hidden focusable, a
+hidden-but-required box — becomes a parked item, never a silent skip. An
+optional known question with no answer is dispositioned but is not presented
+as work; a required question parked, uninspectable or unaccounted for blocks
+the "filled" verdict everywhere: the card does not say the form is filled,
+the fill session is recorded parked (never done), and the automatic walker
+does not advance or submit over a control it could not read. The ledger
+summary (counts, parked items with reasons, verdicts — labels and reasons
+only, never answers) is kept with the Bit 1 fill session
+(`ledger_json`, migration 0012) and shown on the card as one plain line:
+"Checked every box on the form: N filled, M left for you, …".
+
+Re-inventory happens at every step's final check and on every later round, so
+conditionally revealed fields, re-rendered steps and fields appearing after
+an upload/CV parse are accounted when they appear. Login walls still win:
+the Bit 1 gate parks before any ledger runs, and sign-in boxes are never
+counted as application questions. Measured overhead on the bench pages is
+about 5–11 ms per step including the browser round-trip; no fixed sleeps
+were added. Honest limits: a control with no role, no tab stop and no native
+element (a click handler on a plain div) is invisible to all three
+inventories — that is Bit 8's vision rescue; a closed component or
+cross-origin frame can be accounted and parked, not read.
