@@ -33,6 +33,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -145,7 +146,7 @@ def _load_session(folder=None):
     re-entering the guide can never look like a fresh start that
     reopens Chrome. Profile names/directories and launch arguments
     only — never emails, cookies or history."""
-    merged = {"launches": [], "launch_failures": []}
+    merged = {"launches": [], "launch_failures": [], "suppressed": [], "last_open": {}}
     seen = set()
     for path in [_session_path(folder)] + _legacy_session_paths(folder):
         try:
@@ -168,6 +169,14 @@ def _load_session(folder=None):
         for failure in data.get("launch_failures") or []:
             if isinstance(failure, dict):
                 merged["launch_failures"].append(failure)
+        for item in data.get("suppressed") or []:
+            if isinstance(item, dict):
+                merged["suppressed"].append(item)
+        if isinstance(data.get("last_open"), dict):
+            for key, value in data["last_open"].items():
+                if isinstance(value, (int, float)) and value > \
+                        merged["last_open"].get(key, 0):
+                    merged["last_open"][key] = value
     merged["launches"].sort(key=lambda item: item.get("at") or "")
     merged["launch_failures"].sort(key=lambda item: item.get("at") or "")
     return merged
@@ -270,6 +279,12 @@ def diagnostics(folder=None, profiles=None, chosen=None, helper=None):
         lines.append(
             f"  {failure.get('at')} caller={failure.get('caller') or 'unknown'} "
             f"detail={failure.get('detail')} report={failure.get('log_name')}")
+    suppressed = session.get("suppressed") or []
+    lines.append(f"Repeat opens Visaly stopped: {len(suppressed)}")
+    for item in suppressed[-10:]:
+        lines.append(
+            f"  {item.get('at')} caller={item.get('caller') or 'unknown'} "
+            f"stopped={item.get('key')} why={item.get('why')}")
     lines.append("No email addresses, cookies or history are in this text.")
     return "\n".join(lines)
 
@@ -341,6 +356,79 @@ def record_launch_failure(folder, caller, detail, log_name=None):
         return None
 
 
+OPEN_COOLDOWN_SECONDS = 20
+
+
+class _FileLock:
+    """Cross-process lock (portal server, launcher, script, walker
+    are separate processes; a threading lock cannot stop them
+    opening Chrome at the same moment). Stale after 10 seconds."""
+
+    def __init__(self, folder):
+        self.path = _record_root(folder) / ".browser-open.lock"
+        self.fd = None
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.time() + 3
+        while True:
+            try:
+                self.fd = os.open(self.path,
+                                  os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(self.fd, str(os.getpid()).encode())
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.path.stat().st_mtime > 10:
+                        self.path.unlink()
+                        continue
+                except OSError:
+                    pass
+                if time.time() >= deadline:
+                    return self  # never block the person's click forever
+                time.sleep(0.02)
+
+    def __exit__(self, *exc):
+        try:
+            if self.fd is not None:
+                os.close(self.fd)
+                self.path.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def claim_browser_open(folder, caller, key,
+                       cooldown=OPEN_COOLDOWN_SECONDS, now=None):
+    """Single-flight for EVERY Visaly browser/window open.
+
+    One explicit click opens once. A duplicate, concurrent or
+    repeat call for the same key inside the cooldown is a no-op,
+    recorded in diagnostics as stopped, with its caller — so a
+    polling storm or double-click can never open Chrome (or a
+    folder window) again and again. Returns (allowed, why)."""
+    now = time.time() if now is None else now
+    try:
+        with _OPEN_LOCK, _FileLock(folder):
+            session, _existed = ensure_session(folder)
+            last = (session.get("last_open") or {}).get(key)
+            if last is not None and now - float(last) < cooldown:
+                session.setdefault("suppressed", []).append({
+                    "at": datetime.now(timezone.utc).isoformat(
+                        timespec="seconds"),
+                    "caller": caller, "key": key,
+                    "why": f"already opened {int(now - float(last))}s ago",
+                })
+                session["suppressed"] = session["suppressed"][-50:]
+                _save_session(folder, session)
+                return False, "already-opening"
+            session.setdefault("last_open", {})[key] = now
+            _save_session(folder, session)
+            return True, "claimed"
+    except Exception:
+        return True, "claim-check-failed-open"  # never block a click
+
+
 def choose_profile(folder, profiles, requested=None):
     """Resolve which profile to open, or None when the person must pick.
 
@@ -368,9 +456,25 @@ def _seen(folder):
         return {}
 
 
+def _staged(helper):
+    if hasattr(helper, "staged_destination"):
+        found = helper.staged_destination()
+        if isinstance(found, (str, Path)):
+            return Path(found)
+    return Path.home() / "Downloads" / "Visaly-extension"
+
+
+def _where(helper, staged):
+    if hasattr(helper, "folder_where"):
+        found = helper.folder_where(staged)
+        if isinstance(found, str):
+            return found
+    return "in your Downloads"
+
+
 def status(folder=None):
     helper = _helper()
-    staged = Path.home() / "Visaly-extension"
+    staged = _staged(helper)
     profiles = helper.chrome_profiles()
     chosen = choose_profile(folder, profiles)
     hits = helper.installed_in_chrome(staged)
@@ -395,7 +499,7 @@ def status(folder=None):
         "folder_ready": bool(helper.folder_ready(staged))
                         if hasattr(helper, "folder_ready") else False,
         "folder_name": staged.name,
-        "folder_where": "on your computer",
+        "folder_where": _where(helper, staged),
         "chrome_found": bool(helper.find_chrome()),
         "honest_limit": "Chrome makes you click these yourself. "
                         "Visaly does everything else.",
@@ -481,14 +585,14 @@ def _steps(system, staged, copied):
                      "Can't see it? Type this in the bottom box, "
                      f"then Enter: {staged}")
     return [
-        "Click “Get the folder ready”. Visaly makes a folder on your "
-        "computer. It is named Visaly-extension. "
+        "Click “Get the folder ready”. Visaly makes a folder in your "
+        "Downloads. It is named Visaly-extension. "
         "✓ Your folder is ready.",
         "Click “Open Manage extensions in my Chrome”.",
         "Turn ON “Developer mode”. Top right corner.",
         "Click “Load unpacked”. Top left. A window opens.",
-        "Pick the folder named Visaly-extension. "
-        f"Click “{select}” one time. {help_line}",
+        "Click Downloads on the left. Pick the folder named "
+        f"Visaly-extension. Click “{select}” one time. {help_line}",
         "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.",
         "Click “Allow Visaly on employer sites”. Then click Allow.",
     ]
@@ -543,7 +647,7 @@ def prepare(folder, profile_directory=None):
         "folder_ready": bool(helper.folder_ready(staged))
                         if hasattr(helper, "folder_ready") else False,
         "folder_name": staged.name,
-        "folder_where": "on your computer", "path_copied": copied,
+        "folder_where": _where(helper, staged), "path_copied": copied,
         "pairing": _pairing(folder),
         "steps": _steps(system, staged, copied),
         "honest_limit": "Chrome makes you click these yourself. "
@@ -576,25 +680,44 @@ def open_manage_extensions(folder, opener=None, explicit=False,
     helper = _helper()
     profiles = helper.chrome_profiles()
     chosen = choose_profile(folder, profiles)
-    if chosen is None and len(profiles) > 1:
-        return {"mode": "choose-profile", "opened": False,
-                "needs_profile_choice": True,
-                "chrome_profiles": profiles}
+    if chosen is None:
+        # Fail closed: NEVER launch Chrome without a validated
+        # chosen profile. Launching bare is what showed the
+        # profile picker / sign-up window beside the real Chrome.
+        if len(profiles) > 1:
+            return {"mode": "choose-profile", "opened": False,
+                    "needs_profile_choice": True,
+                    "chrome_profiles": profiles,
+                    "error": "Pick your Chrome profile first. "
+                             "Visaly opened nothing."}
+        return {"opened": False, "needs_profile_choice": False,
+                "chrome_profiles": profiles,
+                "error": "Visaly cannot see your Chrome profile yet. "
+                         "Open Chrome yourself once and sign in, "
+                         "then come back here. Visaly opened nothing."}
     chrome = helper.find_chrome()
     if not chrome:
         return {"opened": False, "chrome_found": False,
                 "error": "Chrome is not on this computer yet. "
                          "Install Chrome first."}
+    allowed, _why = claim_browser_open(
+        folder, caller, f"manage-extensions:{chosen['directory']}")
+    if not allowed:
+        return {"opened": False, "already_open": True,
+                "chosen_profile": chosen,
+                "error": "Chrome is already opening in your "
+                         f"“{chosen['name']}” profile. Look at your "
+                         "Chrome window — Visaly will not open it again."}
     url = store_url(folder) or "chrome://extensions"
     if not store_url(folder):
         staged = helper.stage()
         helper.copy_to_clipboard(str(staged))
-    directory = (chosen or {}).get("directory")
+    directory = chosen["directory"]
     args = helper.launch_command(chrome, directory, url)
     helper.open_extensions_page(chrome, directory, runner=opener, url=url)
     launch = record_launch(folder, caller, args[1:], url=url,
                            profile_directory=directory,
-                           profile_name=(chosen or {}).get("name"),
+                           profile_name=chosen.get("name"),
                            system=helper.system_name())
     session = _load_session(folder)
     session["chosen_directory"] = directory
@@ -637,7 +760,7 @@ def prepare_folder(folder=None, helper=None):
     copied = helper.copy_to_clipboard(str(staged))
     return {"folder_ready": True, "opened": False,
             "staged_folder": str(staged), "folder_name": staged.name,
-            "folder_where": "on your computer",
+            "folder_where": _where(helper, staged),
             "path_copied": copied, "pairing": _pairing(folder)}
 
 
@@ -653,12 +776,20 @@ def show_folder(folder=None, explicit=False, runner=None, helper=None):
                 "error": "The folder window opens only from the "
                          "“Show me the folder” button."}
     helper = helper or _helper()
-    staged = Path.home() / "Visaly-extension"
+    staged = _staged(helper)
     ready = (bool(helper.folder_ready(staged))
              if hasattr(helper, "folder_ready") else staged.is_dir())
     if not ready:
         return {"opened": False, "folder_ready": False,
                 "error": "Get the folder ready first."}
+    allowed, _why = claim_browser_open(
+        folder, "portal button: Show me the folder",
+        "show-folder:Visaly-extension", cooldown=5)
+    if not allowed:
+        return {"opened": False, "already_open": True,
+                "folder_ready": True, "staged_folder": str(staged),
+                "error": "The folder window is already open. "
+                         "Look for Downloads."}
     system = helper.system_name()
     command = helper.show_folder_command(system, staged)
     (runner or subprocess.Popen)(command)

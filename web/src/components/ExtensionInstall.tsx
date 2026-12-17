@@ -125,12 +125,12 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
     if (busy) return;
     setBusy(true);
     try {
-      const result = await api<{ opened: boolean; error?: string }>(
+      const result = await api<{ opened: boolean; already_open?: boolean; error?: string }>(
         "/setup/extension/open", { explicit_open: true });
       toast(result.opened
         ? "Chrome is open. Do the next step."
         : result.error ?? "Chrome did not open. Try again.",
-        result.opened ? "ok" : "error");
+        result.opened || result.already_open ? "ok" : "error");
       onChange?.(); await reload();
     } catch (e) { toast((e as Error).message, "error"); }
     finally { setBusy(false); }
@@ -212,7 +212,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
     push({ key: "prepare", title: "Click “Get the folder ready”",
       line: folderReady
         ? "✓ Your folder is ready."
-        : "Visaly makes a folder on your computer. It is named Visaly-extension.",
+        : "Visaly makes a folder in your Downloads. It is named Visaly-extension.",
       done: folderReady,
       action: (
         <span className="flex flex-wrap items-center gap-2">
@@ -285,9 +285,9 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         <button className="btn btn-ghost h-11 px-5 text-base"
           onClick={() => { setLoadConfirmed(true); }}>
           A folder window opened</button>) : undefined });
-    push({ key: "folder", title: "Pick the folder named Visaly-extension",
+    push({ key: "folder", title: "Click Downloads on the left. Pick Visaly-extension",
       line: installed ? "✓ Done. Chrome added Visaly."
-        : `Click “${selectLabel}” one time.`,
+        : `Pick the folder named Visaly-extension. Click “${selectLabel}” one time.`,
       help: installed ? undefined : mac
         ? "Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return."
         : "Can't see it? Press Ctrl+V in the bottom box, then Enter.",
@@ -387,7 +387,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
           className="mt-3 overflow-hidden rounded-2xl ring-2 ring-teal-600/40">
           <figcaption className="bg-teal-700 px-4 py-2 text-base font-bold text-white">
             {shown === "folder-ready"
-              ? "PICTURE — this folder is on your computer"
+              ? "PICTURE — this folder is in your Downloads"
               : shown === "pair"
               ? "PICTURE — code in the Visaly app → box in the extension page"
               : "PICTURE — do this in your Chrome window"}</figcaption>
@@ -442,7 +442,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
           Chrome makes you click these yourself. No program can add
           itself to Chrome. Developer mode is only a switch. You are
           not becoming a developer. Visaly made the Visaly-extension
-          folder on your computer. You pick that folder, and Chrome
+          folder in your Downloads. You pick that folder, and Chrome
           adds Visaly. Allow lets Visaly fill forms for you. You can
           turn Allow off any time. You always press Submit yourself.</p>
       </details>
@@ -514,19 +514,19 @@ function FolderReadyPicture({ mac }: { mac: boolean }) {
       </div>
       <div className="bg-[#f8f9fa] p-4 sm:p-5">
         <div className="rounded-xl bg-white p-3 ring-1 ring-[#e8eaed]">
-          <p className="px-3 py-2 text-base text-[#80868b]">Documents</p>
+          <p className="px-3 py-2 text-base text-[#80868b]">Downloads</p>
           <Highlight className="w-full">
             <span className="flex w-full items-center gap-2 rounded-lg bg-[#e8f0fe] px-3 py-3 text-base font-semibold text-[#202124]">
               <FolderOpen className="size-6 text-[#1a73e8]" />
               Visaly-extension
               <span className="ml-auto text-sm font-normal text-[#5f6368]">
-                made by Visaly, on your computer</span>
+                in your Downloads</span>
             </span>
           </Highlight>
-          <p className="px-3 py-2 text-base text-[#80868b]">Downloads</p>
+          <p className="px-3 py-2 text-base text-[#80868b]">Documents</p>
         </div>
         <p className="mt-3 text-base text-[#3c4043]">
-          Visaly made this folder on your computer.</p>
+          Visaly made this folder in your Downloads.</p>
       </div>
     </div>
   );
@@ -616,6 +616,7 @@ function SelectPicture({ mac }: { mac: boolean }) {
   return (
     <FolderChrome mac={mac}>
       <div className="rounded-xl bg-white p-3 ring-1 ring-[#e8eaed]">
+        <p className="px-3 py-2 text-base font-semibold text-[#1a73e8]">Downloads</p>
         <span className="flex items-center gap-2 rounded-lg bg-[#e8f0fe] px-3 py-3 text-base font-semibold text-[#202124]">
           <FolderOpen className="size-6 text-[#1a73e8]" />
           Visaly-extension

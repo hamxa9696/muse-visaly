@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a helper started on Windows opens no console
 
@@ -65,6 +66,19 @@ def replace(temporary, path, tries=40, wait=0.05):
     return None
 
 
+def hidden_startupinfo():
+    """STARTUPINFO with SW_HIDE, so a console child shows no window
+    even when its parent (pythonw) has no console of its own."""
+    try:
+        info = subprocess.STARTUPINFO()
+    except AttributeError:  # not Windows; shape kept for tests
+        import types
+        info = types.SimpleNamespace(dwFlags=0, wShowWindow=0)
+    info.dwFlags |= 0x00000001  # STARTF_USESHOWWINDOW
+    info.wShowWindow = 0  # SW_HIDE
+    return info
+
+
 def utf8_rerun(module, argv, runner=subprocess.call):
     """On Windows, run this command again in Python's UTF-8 mode and return its exit code.
     Windows Python otherwise reads and writes text, and talks to its child processes, in the
@@ -74,7 +88,12 @@ def utf8_rerun(module, argv, runner=subprocess.call):
         return None
     env = {**os.environ, "PYTHONUTF8": "1", "JA_UTF8_RERUN": "1"}
     try:
-        return runner([sys.executable, "-X", "utf8", "-m", module, *argv], env=env)
+        exe = sys.executable
+        quiet = Path(exe).with_name("pythonw.exe")
+        if quiet.is_file():
+            exe = str(quiet)
+        return runner([exe, "-X", "utf8", "-m", module, *argv], env=env,
+                      **quiet_flags())
     except KeyboardInterrupt:
         return 130
 
@@ -91,8 +110,19 @@ def powershell():
 
 
 def quiet_flags():
-    """subprocess keyword arguments that keep a console window from flashing up on Windows."""
-    return {"creationflags": NO_WINDOW} if windows() else {}
+    """subprocess kwargs that keep a console/PowerShell window from
+    ever appearing on Windows: CREATE_NO_WINDOW plus STARTUPINFO
+    SW_HIDE. Both together — either alone can still flash a window
+    when the parent has no console (pythonw server)."""
+    if not windows():
+        return {}
+    return {"creationflags": NO_WINDOW, "startupinfo": hidden_startupinfo()}
+
+
+def powershell_args(shell, script):
+    """PowerShell that can never show its window."""
+    return [shell, "-NoProfile", "-NonInteractive", "-WindowStyle",
+            "Hidden", "-Command", script]
 
 
 TOAST = """
@@ -120,7 +150,7 @@ def notify(title, text, runner=subprocess.run):
             shell = powershell()
             if not shell:
                 return False
-            done = runner([shell, "-NoProfile", "-NonInteractive", "-Command", TOAST],
+            done = runner(powershell_args(shell, TOAST),
                           capture_output=True, timeout=20, check=False,
                           env={**os.environ, "VISALY_TITLE": title, "VISALY_TEXT": text},
                           **quiet_flags())

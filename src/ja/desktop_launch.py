@@ -94,9 +94,12 @@ def _start_server(runner=None, root=None, log_file=None):
         "\n--- Visaly start "
         f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} ---\n")
     handle.flush()
-    detached = ({"creationflags": 0x00000008 | 0x00000200}
-                if sys.platform == "win32"
-                else {"start_new_session": True})
+    if sys.platform == "win32":
+        from . import desktop
+        detached = {"creationflags": 0x00000200 | desktop.NO_WINDOW,
+                    "startupinfo": desktop.hidden_startupinfo()}
+    else:
+        detached = {"start_new_session": True}
     try:
         return (runner or subprocess.Popen)(
             [sys.executable, "-m", "ja.web.app", "--no-browser"],
@@ -144,7 +147,20 @@ def open_dashboard(opener=None, helper=None):
     profiles = helper.chrome_profiles()
     chosen = extension_place.choose_profile(None, profiles)
     chrome = helper.find_chrome()
-    if chrome and chosen:
+    if not (chrome and chosen):
+        # Fail closed: no validated profile, no browser launch at
+        # all. A bare launch is what showed the sign-up window.
+        return {"opened": False, "profile": None, "url": URL,
+                "error": "Visaly is running, but it did not open "
+                         "Chrome: pick your Chrome profile first. "
+                         f"Open {URL} in your own Chrome."}
+    allowed, _why = extension_place.claim_browser_open(
+        None, CALLER, f"dashboard:{chosen['directory']}")
+    if not allowed:
+        return {"opened": False, "already_open": True,
+                "profile": chosen, "url": URL,
+                "error": "Visaly is already opening in Chrome."}
+    if True:
         command = helper.launch_command(
             chrome, chosen["directory"], URL)
         (opener or subprocess.Popen)(command)
@@ -154,10 +170,6 @@ def open_dashboard(opener=None, helper=None):
             profile_name=chosen.get("name"),
             system=helper.system_name())
         return {"opened": True, "profile": chosen, "url": URL}
-    (opener or webbrowser.open)(URL)
-    extension_place.record_launch(
-        None, CALLER, [URL], url=URL, system=helper.system_name())
-    return {"opened": True, "profile": None, "url": URL}
 
 
 def main(answering=None, starter=None, opener=None, helper=None,
@@ -204,6 +216,9 @@ def main(answering=None, starter=None, opener=None, helper=None,
                     "message": message, "log": str(log_file),
                     "url": URL}
     result = open_dashboard(opener=opener, helper=helper)
+    if not result.get("opened") and not result.get("already_open"):
+        result["message"] = result.get("error")
+        print(result["message"], file=sys.stderr)
     result["started_server"] = started
     result["log"] = str(log_file)
     return result

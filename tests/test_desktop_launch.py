@@ -105,7 +105,8 @@ class ChildContract(LauncherCase):
             desktop_launch._start_server(runner=runner,
                                          log_file=self.log)
         self.assertEqual(captured["creationflags"],
-                         0x00000008 | 0x00000200)
+                         0x00000200 | 0x08000000)  # group + NO_WINDOW
+        self.assertEqual(captured["startupinfo"].wShowWindow, 0)
         self.assertNotIn("start_new_session", captured)
 
     def test_module_resolvable_from_a_desktop_like_cwd(self):

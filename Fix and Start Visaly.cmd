@@ -22,6 +22,14 @@
 # and never changes your Chrome profiles.
 
 $ErrorActionPreference = 'Continue'
+# One run at a time: a second double-click must not start a second
+# PowerShell that opens Chrome again.
+$script:Mutex = New-Object System.Threading.Mutex($false, 'VisalyFixAndStart')
+if (-not $script:Mutex.WaitOne(0)) {
+    Write-Host 'Fix and Start Visaly is already running. Look at that window.'
+    Start-Sleep -Seconds 3
+    exit 0
+}
 $script:Failed = $false
 $script:LogLines = New-Object System.Collections.Generic.List[string]
 
@@ -230,7 +238,7 @@ if ($wasRunning) {
     Say 'Visaly was already running.'
 }
 try {
-    Start-Process -FilePath $starter -ArgumentList ('"' + $launcher + '"') -WorkingDirectory $root
+    Start-Process -FilePath $starter -ArgumentList ('"' + $launcher + '"') -WorkingDirectory $root -WindowStyle Hidden
 } catch {
     Fail 'Visaly could not be started.'
 }

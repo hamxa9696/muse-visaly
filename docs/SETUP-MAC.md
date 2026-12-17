@@ -34,16 +34,16 @@ Visaly shows these steps on one screen, with pictures. Click a
 picture name to see that picture. The picture never changes by
 itself.
 
-1. Click “Get the folder ready”. Visaly makes a folder on your
-   computer. It is named Visaly-extension. You will see
+1. Click “Get the folder ready”. Visaly makes a folder in your
+   Downloads. It is named Visaly-extension. You will see
    “✓ Your folder is ready.” Want to see it? Click “Show me the
    folder”.
 2. If Visaly asks which Chrome profile you use for job sites,
    pick it. Then click “Open Manage extensions in my Chrome”.
 3. Turn ON “Developer mode”. Top right corner.
 4. Click “Load unpacked”. Top left. A window opens.
-5. Pick the folder named Visaly-extension. Click “Select” one
-   time. Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return.
+5. Click Downloads on the left. Pick the folder named
+   Visaly-extension. Click “Select” one time. Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return.
 6. The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.
 7. Click “Allow Visaly on employer sites”. Then click Allow.
 

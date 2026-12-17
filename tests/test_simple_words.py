@@ -69,13 +69,13 @@ class SimpleWords(unittest.TestCase):
             ext = next(s for s in guide["steps"] if s["key"] == "extension")
             manual = " ".join(ext["manual"])
             for line in ("Click “Get the folder ready”. Visaly makes a "
-                         "folder on your computer. It is named "
+                         "folder in your Downloads. It is named "
                          "Visaly-extension.",
                          "✓ Your folder is ready.",
                          "Click “Open Manage extensions in my Chrome”.",
                          "Turn ON “Developer mode”. Top right corner.",
                          "Click “Load unpacked”. Top left. A window opens.",
-                         "Pick the folder named Visaly-extension.",
+                         "Click Downloads on the left. Pick the folder named Visaly-extension.",
                          FLOW,
                          "Click “Allow Visaly on employer sites”. "
                          "Then click Allow."):
@@ -145,7 +145,7 @@ class SimpleWords(unittest.TestCase):
                          "2. Click “Open Manage extensions in my Chrome”.",
                          "3. Turn ON “Developer mode”. Top right corner.",
                          "4. Click “Load unpacked”. Top left. A window opens.",
-                         "5. Pick the folder named Visaly-extension.",
+                         "5. Click Downloads on the left. Pick the folder named Visaly-extension.",
                          f"Click “{select}” one time.", help_line,
                          "6. Copy the code from the Visaly app. Paste it in",
                          "the extension.", *LINES,
@@ -172,7 +172,7 @@ class SimpleWords(unittest.TestCase):
     def test_portal_guide_words(self):
         ui = (ROOT / "web/src/components/ExtensionInstall.tsx").read_text("utf-8")
         for line in ("Click “Get the folder ready”",
-                     "Visaly makes a folder on your computer. It is named Visaly-extension.",
+                     "Visaly makes a folder in your Downloads. It is named Visaly-extension.",
                      "✓ Your folder is ready.",
                      "Show me the folder",
                      "Pick your Chrome profile",
@@ -272,7 +272,7 @@ console.log(JSON.stringify(out));
                          "✓ Your folder is ready.",
                          "3. Turn ON “Developer mode”. Top right corner.",
                          "4. Click “Load unpacked”. Top left. A window opens.",
-                         "5. Pick the folder named Visaly-extension.",
+                         "5. Click Downloads on the left. Pick the folder named Visaly-extension.",
                          f"Click “{select}” one", FLOW,
                          "7. Click “Allow Visaly on employer sites”. "
                          "Then click Allow."):

@@ -18,7 +18,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import setupguide
+from . import desktop, setupguide
 
 _CACHE = {"at": 0.0, "value": None}
 _LOCK = threading.Lock()
@@ -39,7 +39,7 @@ def probe_version(command, runner=None, timeout=2.5):
     runner = runner or subprocess.run
     try:
         done = runner([*command, "--version"], capture_output=True, text=True,
-                      timeout=timeout, check=False)
+                      timeout=timeout, check=False, **desktop.quiet_flags())
     except Exception:
         return False, ""
     line = _clean((done.stdout or done.stderr or "").splitlines()[0]
@@ -120,7 +120,10 @@ def collect(folder=None, profile=None, runner=None, force=False):
             return _CACHE["value"]
     system = setupguide.system_name()
     chrome = chrome_path(system)
-    chrome_answered, chrome_version = probe_version([chrome], runner=runner) if chrome else (False, "")
+    # NEVER run chrome.exe to probe it: on Windows `chrome --version`
+    # opens a browser window instead of printing, and this check is
+    # polled — that opened Chrome again and again. Found = answered.
+    chrome_answered, chrome_version = (bool(chrome), "")
     writers = _writer_probes(runner=runner)
     local = _local_writer()
     value = {

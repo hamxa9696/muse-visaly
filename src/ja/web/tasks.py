@@ -175,6 +175,7 @@ def _child(task_id, args, progress, every=False, model=True, stage=None):
     child = subprocess.Popen(
         [sys.executable, "-m", *args], cwd=ROOT, env=env,
         stdout=output, stderr=errors, text=True,
+        stdin=subprocess.DEVNULL, **desktop.quiet_flags(),
     )
     for one in ids:
         _children[one] = child

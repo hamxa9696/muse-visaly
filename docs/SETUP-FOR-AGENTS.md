@@ -47,7 +47,7 @@ person can copy to you if anything stops.
    screen with short lines and still pictures that never change
    by themselves (manual picture tabs only). Step 1 on that screen is
    "Get the folder ready": Visaly makes a folder on the person's
-   computer, named Visaly-extension, shows "✓ Your folder is ready."
+   Downloads, named Visaly-extension, shows "✓ Your folder is ready."
    proof, copies the path for the small paste help line, and
    "Show me the folder" reveals it in Finder/File Explorer
    only on their click. Chrome opens
@@ -58,7 +58,8 @@ person can copy to you if anything stops.
    mode switch in the top right corner of that page (explain it is just
    a switch Chrome requires until Visaly is in the Chrome Web Store, and
    reversible), Load unpacked at the top left, then the folder window:
-   pick the folder named Visaly-extension and click Select /
+   click Downloads on the left, pick the folder named
+   Visaly-extension and click Select /
    Select Folder one time (small help line only: Mac Cmd+Shift+G,
    Cmd+V, Return; Windows Ctrl+V in the bottom box, Enter — the
    path is already copied and re-copied by the "Copy for Ctrl+V"

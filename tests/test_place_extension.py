@@ -258,15 +258,16 @@ class ChromeProfiles(unittest.TestCase):
             self.assertEqual([h["profile"] for h in hits], ["Profile 1"])
 
     def test_steps_one_truthful_sequence_per_system(self):
-        mac = "\n".join(place.steps(Path("/Users/t/Visaly-extension"),
+        mac = "\n".join(place.steps(Path("/Users/t/Downloads/Visaly-extension"),
                                     True, "mac", "Work"))
         self.assertIn("Your “Work” profile opens.", mac)
         self.assertIn("Cmd+Shift+G, then Cmd+V, then Return", mac)
         self.assertIn("Turn ON “Developer mode”. Top right corner.", mac)
         self.assertIn("Click “Load unpacked”. Top left. A window opens.", mac)
-        self.assertIn("Pick the folder named Visaly-extension.", mac)
+        self.assertIn("5. Click Downloads on the left. Pick the folder named", mac)
         self.assertIn("Click “Select” one time.", mac)
-        self.assertIn("1. Click “Get the folder ready”. Visaly makes a folder on", mac)
+        self.assertIn("1. Click “Get the folder ready”. Visaly makes a folder", mac)
+        self.assertIn("in your Downloads.", mac)
         self.assertIn("It is named Visaly-extension.", mac)
         self.assertIn("✓ Your folder is ready.", mac)
         self.assertIn("6. Copy the code from the Visaly app. Paste it in", mac)
@@ -275,7 +276,7 @@ class ChromeProfiles(unittest.TestCase):
         self.assertIn("Click “Copy the code”.", mac)
         self.assertIn("Go to the extension page. Chrome opened it for you.", mac)
         self.assertIn("Paste the code in the box there. Click Save.", mac)
-        win = "\n".join(place.steps(Path(r"C:\Users\t\Visaly-extension"),
+        win = "\n".join(place.steps(Path(r"C:\Users\t\Downloads\Visaly-extension"),
                                     True, "windows", "Work"))
         # Windows key wording: Enter, never Return.
         self.assertIn("then Enter", win)
@@ -399,7 +400,21 @@ class GuidedPlace(unittest.TestCase):
             self.assertIn("--profile-directory=Profile 1",
                           status["diagnostics"])
             self.assertNotIn("@", status["diagnostics"])
-            # A second explicit click opens exactly once more.
+            # A second click straight away opens NOTHING (cooldown):
+            # double-clicks/polling storms cannot reopen Chrome.
+            again = extension_place.open_manage_extensions(
+                folder, opener=lambda c: None, explicit=True)
+            self.assertFalse(again["opened"])
+            self.assertTrue(again["already_open"])
+            self.assertEqual(helper.open_extensions_page.call_count, 1)
+            session = json.loads(
+                (folder / "chrome-extension-install-session.json")
+                .read_text("utf-8"))
+            self.assertEqual(len(session["suppressed"]), 1)
+            # After the cooldown, a fresh click opens once more.
+            session["last_open"] = {k: 0 for k in session["last_open"]}
+            (folder / "chrome-extension-install-session.json").write_text(
+                json.dumps(session), "utf-8")
             extension_place.open_manage_extensions(
                 folder, opener=lambda c: None, explicit=True)
             self.assertEqual(helper.open_extensions_page.call_count, 2)
@@ -476,7 +491,7 @@ class GuidedPlace(unittest.TestCase):
         self.assertEqual(ui.count("data-picture="), 1)
         # Short plain lines naming every place to click.
         for words in ("Click “Get the folder ready”",
-                      "Visaly makes a folder on your computer. It is named Visaly-extension.",
+                      "Visaly makes a folder in your Downloads. It is named Visaly-extension.",
                       "✓ Your folder is ready.",
                       "Make the folder again", "Show me the folder",
                       "prepare-folder", "show-folder", "explicit_show",
@@ -609,7 +624,7 @@ class GuidedPlace(unittest.TestCase):
         for rel, caller in (
                 ("src/ja/web/handoff.py", "walker: open filled form"),
                 ("src/ja/web/handoff.py", "walker: resume after sign-in"),
-                ("src/ja/web/app.py", "app start: open Visaly dashboard"),
+                ("src/ja/web/app.py", "desktop_launch.open_dashboard"),
                 ("scripts/place_extension.py", "script: place_extension.py")):
             self.assertIn(caller, (ROOT / rel).read_text("utf-8"), rel)
 

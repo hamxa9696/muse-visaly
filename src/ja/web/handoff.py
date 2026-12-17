@@ -1610,7 +1610,7 @@ def _processes():
             return []
         try:
             listing = subprocess.run(
-                [shell, "-NoProfile", "-NonInteractive", "-Command", script],  # noqa: S603
+                desktop.powershell_args(shell, script),  # noqa: S603
                 check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=30, **desktop.quiet_flags()).stdout
         except (OSError, subprocess.SubprocessError):
@@ -1651,8 +1651,9 @@ def _front(binary, profile):
         if not shell:
             return
         subprocess.run(  # noqa: S603
-            [shell, "-NoProfile", "-NonInteractive", "-Command",
-             f"(New-Object -ComObject WScript.Shell).AppActivate({int(pid)}) | Out-Null"],
+            desktop.powershell_args(
+                shell,
+                f"(New-Object -ComObject WScript.Shell).AppActivate({int(pid)}) | Out-Null"),
             check=False, timeout=15, **QUIET, **desktop.quiet_flags())
     elif sys.platform == "darwin":
         subprocess.run(  # noqa: S603
@@ -1674,7 +1675,21 @@ def browser_args(own, folder, url):
 
 
 def launch(home, url, folder, caller="walker: open filled form"):
-    """Open the posting in Visaly's browser."""
+    """Open the posting in Visaly's browser. Only ever from an
+    explicit form-fill action (open_filled) — never setup, polling
+    or the extension guide. Single-flight: a repeat for the same
+    form inside the cooldown opens nothing."""
+    import hashlib
+    from .. import extension_place as _ep
+    key = "walker:" + hashlib.sha256(str(url).encode()).hexdigest()[:16]
+    try:
+        _folder = state.folder()
+    except Exception:
+        _folder = None
+    allowed, _why = _ep.claim_browser_open(
+        _folder, caller, key, cooldown=15)
+    if not allowed:
+        return False
     binary, own = browser_binary(), profile()
     own.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:  # evidence: every browser launch, with who asked for it
@@ -1707,6 +1722,7 @@ def launch(home, url, folder, caller="walker: open filled form"):
             break
         time.sleep(0.05)
     _front(binary, own)
+    return True
 
 
 def close_hint():

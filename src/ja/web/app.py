@@ -1873,17 +1873,19 @@ def _running():
 
 
 def _open_later(url, seconds=4):
-    import webbrowser  # noqa: PLC0415
-
+    """Open the dashboard once, in the chosen Chrome profile only.
+    No validated profile = no launch (a bare launch shows Chrome's
+    picker/sign-up window); single-flight stops repeats."""
     def show():
-        try:  # evidence: every browser launch, with who asked for it
-            from .. import extension_place  # noqa: PLC0415
+        try:
+            from .. import desktop_launch  # noqa: PLC0415
 
-            extension_place.record_launch(
-                None, "app start: open Visaly dashboard", [url], url=url)
-        except Exception:  # noqa: BLE001 - never block the dashboard
-            pass
-        webbrowser.open(url)
+            result = desktop_launch.open_dashboard()
+            if not result.get("opened") and not result.get("already_open"):
+                print(result.get("error") or
+                      f"Visaly is running at {url}. Open it in your Chrome.")
+        except Exception:  # noqa: BLE001
+            print(f"Visaly is running at {url}. Open it in your Chrome.")
 
     threading.Timer(seconds, show).start()
 

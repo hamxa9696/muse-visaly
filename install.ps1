@@ -295,6 +295,6 @@ if ($NoStart -or $env:CI) {
 } elseif ($running) {
     Write-Host "Rolecraft is installed. Visaly is already running at http://127.0.0.1:$port (close its window and double-click Visaly to use this update)." -ForegroundColor Green
 } else {
-    Start-Process -FilePath $starter -WorkingDirectory $root
+    Start-Process -FilePath $starter -WorkingDirectory $root -WindowStyle Hidden
     Write-Host "Rolecraft is installed. Visaly is starting and opens at http://127.0.0.1:$port ; next time double-click Visaly on your desktop." -ForegroundColor Green
 }

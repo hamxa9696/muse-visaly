@@ -21,6 +21,8 @@ from pathlib import Path
 
 import yaml
 
+from . import desktop
+
 from .market import skill_root
 
 HOSTS = ("claude", "codex")
@@ -584,7 +586,7 @@ def _invoke(host, tier, prompt, config=None):
                 timeout=config["limits"]["timeout_seconds"],
                 cwd=scratch,
                 check=False,
-                env=plan_environment(config),
+                env=plan_environment(config), **desktop.quiet_flags(),
             )
         except subprocess.TimeoutExpired as error:
             raise HostTimeout(f"{host} timed out.") from error
@@ -657,7 +659,7 @@ def _invoke_structured(host, tier, system, prompt, schema, config=None, timeout=
             done = subprocess.run(args, capture_output=True, **_stdin(given), text=True,
                                   cwd=scratch, check=False,
                                   timeout=timeout or config["limits"]["timeout_seconds"],
-                                  env=plan_environment(config))
+                                  env=plan_environment(config), **desktop.quiet_flags())
         except subprocess.TimeoutExpired as error:
             raise HostTimeout(f"{host} timed out.") from error
         combined = f"{done.stdout}\n{done.stderr}"
@@ -749,7 +751,7 @@ def invoke_vision(host, prompt, image_png, timeout=90):
         try:
             done = subprocess.run(args, capture_output=True, **_stdin(given),
                                   text=True, cwd=scratch, check=False,
-                                  timeout=timeout, env=plan_environment())
+                                  timeout=timeout, env=plan_environment(), **desktop.quiet_flags())
         except subprocess.TimeoutExpired as error:
             raise HostTimeout(f"{host} vision timed out.") from error
         if host == "claude":

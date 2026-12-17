@@ -4,7 +4,7 @@ allows a script to go, and no further.
 
 What this does automatically:
   1. rebuilds the extension bundle (extension/build.py) so it is fresh;
-  2. stages it in a stable folder (~/Visaly-extension) that will not move
+  2. stages it in Downloads (~/Downloads/Visaly-extension; Desktop, then home, only if Downloads cannot be written) that will not move
      when the repo is updated, and verifies the manifest + file list;
   3. copies that folder's path to the clipboard (Mac/Windows/Linux);
   4. opens the person's own Chrome profile (the one they already use,
@@ -65,6 +65,105 @@ def system_name(platform=None):
     return "other"
 
 
+KNOWN_FOLDERS = {
+    "downloads": "{374DE290-123F-5829-9164-39C4925E467B}",
+    "desktop": "{B4BFCC3A-DB2C-424C-B0D0-7FE99A87C641}",
+}
+
+
+def _registry_folder(guid, environ):
+    """Windows known folder (OneDrive-redirected Downloads/Desktop),
+    read from User Shell Folders. None when unreadable."""
+    try:
+        import winreg
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer"
+            r"\User Shell Folders")
+        value, _kind = winreg.QueryValueEx(key, guid)
+    except Exception:
+        return None
+    value = os.path.expandvars(str(value))
+    for name, base in environ.items():
+        value = value.replace(f"%{name}%", str(base))
+    return Path(value) if value else None
+
+
+def known_folder(kind, system=None, home=None, environ=None,
+                 registry=None):
+    system = system or system_name()
+    home = Path(home or Path.home())
+    environ = os.environ if environ is None else environ
+    if system == "windows":
+        found = (registry or _registry_folder)(
+            KNOWN_FOLDERS[kind], environ)
+        if found:
+            return Path(found)
+        base = environ.get("USERPROFILE")
+        home = Path(base) if base else home
+    return home / ("Downloads" if kind == "downloads" else "Desktop")
+
+
+def _writable(folder):
+    try:
+        folder = Path(folder)
+        if folder.is_dir():
+            return os.access(folder, os.W_OK)
+        parent = folder.parent
+        return parent.is_dir() and os.access(parent, os.W_OK)
+    except Exception:
+        return False
+
+
+def stage_candidates(system=None, home=None, environ=None, registry=None):
+    environ = os.environ if environ is None else environ
+    override = environ.get("VISALY_EXTENSION_DIR")
+    if override:
+        return [Path(override).expanduser()]
+    home = Path(home or Path.home())
+    return [known_folder("downloads", system, home, environ, registry)
+            / "Visaly-extension",
+            known_folder("desktop", system, home, environ, registry)
+            / "Visaly-extension",
+            home / "Visaly-extension"]
+
+
+def staged_destination(system=None, home=None, environ=None,
+                       registry=None, writable=None):
+    """Downloads first (most accessible), Desktop next, home last —
+    only when the earlier folder cannot be written."""
+    writable = writable or _writable
+    candidates = stage_candidates(system, home, environ, registry)
+    for candidate in candidates:
+        if writable(candidate.parent):
+            return candidate
+    return candidates[-1]
+
+
+def folder_where(staged):
+    parent = Path(staged).parent.name
+    if parent == "Downloads":
+        return "in your Downloads"
+    if parent == "Desktop":
+        return "on your Desktop"
+    return "on your computer"
+
+
+def quiet_kwargs(system=None):
+    """No console window ever, on Windows (build/clipboard helpers
+    run from a windowless server and used to flash consoles)."""
+    if (system or system_name()) != "windows":
+        return {}
+    try:
+        info = subprocess.STARTUPINFO()
+    except AttributeError:
+        import types
+        info = types.SimpleNamespace(dwFlags=0, wShowWindow=0)
+    info.dwFlags |= 0x00000001
+    info.wShowWindow = 0
+    return {"creationflags": 0x08000000, "startupinfo": info}
+
+
 def chrome_candidates(system, home=None, environ=None, which=None):
     home = Path(home or Path.home())
     environ = os.environ if environ is None else environ
@@ -101,13 +200,24 @@ def stage(destination=None, build=True, runner=None):
     if build:
         (runner or subprocess.run)(
             [sys.executable, str(EXTENSION / "build.py")], check=True,
-            capture_output=True, text=True)
-    destination = Path(destination or (Path.home() / "Visaly-extension"))
-    destination.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
-        target = destination / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(EXTENSION / name, target)
+            capture_output=True, text=True, **quiet_kwargs())
+    choices = ([Path(destination)] if destination
+               else stage_candidates())
+    last_error = None
+    for choice in choices:
+        try:
+            choice.mkdir(parents=True, exist_ok=True)
+            for name in FILES:
+                target = choice / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(EXTENSION / name, target)
+            destination = choice
+            break
+        except OSError as error:  # Downloads unwritable: try Desktop
+            last_error = error
+    else:
+        raise SystemExit("Visaly could not make the folder. Stopped.") \
+            from last_error
     manifest = json.loads((destination / "manifest.json").read_text("utf-8"))
     if manifest.get("name") != NAME or manifest.get("manifest_version") != 3:
         raise SystemExit("Visaly could not make the folder. Stopped.")
@@ -124,7 +234,7 @@ def folder_ready(destination=None):
     is there, and the manifest is Visaly's. Nothing is built, copied
     or downloaded by this check.
     """
-    destination = Path(destination or (Path.home() / "Visaly-extension"))
+    destination = Path(destination or staged_destination())
     try:
         if not destination.is_dir():
             return False
@@ -162,7 +272,7 @@ def copy_to_clipboard(text, system=None, runner=None, which=None):
         if which(command[0]):
             try:
                 runner(command, input=text, text=True, check=True,
-                       capture_output=True)
+                       capture_output=True, **quiet_kwargs(system))
                 return True
             except Exception:
                 continue
@@ -394,7 +504,7 @@ def installed_in_chrome(staged=None, roots=None, profile_directory=None):
     extensions.settings for an entry whose path is the staged folder or
     whose manifest name is ours. Read-only; nothing is changed.
     """
-    staged = str(Path(staged or (Path.home() / "Visaly-extension")))
+    staged = str(Path(staged or staged_destination()))
     hits = []
     for root in (roots if roots is not None else chrome_profile_roots()):
         root = Path(root)
@@ -459,14 +569,15 @@ def steps(staged, copied, system=None, profile_name=None):
         "",
         "🧩  Add Visaly to Chrome — one click at a time",
         "",
-        "  1. Click “Get the folder ready”. Visaly makes a folder on",
-        "     your computer. It is named Visaly-extension.",
+        "  1. Click “Get the folder ready”. Visaly makes a folder",
+        f"     {folder_where(staged)}. It is named Visaly-extension.",
         "     ✓ Your folder is ready.",
         "  2. Click “Open Manage extensions in my Chrome”.",
         *profile_line,
         "  3. Turn ON “Developer mode”. Top right corner.",
         "  4. Click “Load unpacked”. Top left. A window opens.",
-        "  5. Pick the folder named Visaly-extension.",
+        "  5. Click Downloads on the left. Pick the folder named",
+        "     Visaly-extension.",
         f"     Click “{select}” one time.",
         f"     {help_line}",
         "  6. Copy the code from the Visaly app. Paste it in",
@@ -552,16 +663,34 @@ def main(argv=None):
         profile = launch_test_profile(chrome, staged)
         print("🧪 Test Chrome opened. Your own Chrome was not touched.")
         return 0
-    if chosen is None and len(profiles) > 1 and not args.no_open:
-        print("👆 You have more than one Chrome profile. Which one do "
-              "you use for job sites? Run again with one of these — "
-              "nothing was opened, so Chrome will not ask you to pick:")
-        for profile in profiles:
-            print(f"     --profile \"{profile['directory']}\"   "
-                  f"({profile['name']})")
+    if chosen is None and not args.no_open:
+        # Fail closed: never launch Chrome without a validated
+        # profile — that is what shows the picker / sign-up window.
+        if len(profiles) > 1:
+            print("👆 You have more than one Chrome profile. Which one do "
+                  "you use for job sites? Run again with one of these — "
+                  "nothing was opened, so Chrome will not ask you to pick:")
+            for profile in profiles:
+                print(f"     --profile \"{profile['directory']}\"   "
+                      f"({profile['name']})")
+        else:
+            print("Visaly cannot see your Chrome profile yet. Open "
+                  "Chrome yourself once and sign in, then run this "
+                  "again. Nothing was opened.")
         return 2
     copied = copy_to_clipboard(str(staged), system)
     if not args.no_open:
+        sys.path.insert(0, str(ROOT / "src"))
+        from ja import extension_place as _ep
+        allowed, _why = _ep.claim_browser_open(
+            None, "script: place_extension.py run by hand",
+            f"manage-extensions:{chosen['directory']}")
+        if not allowed:
+            print("Chrome is already opening. Wait a few seconds, "
+                  "then look at your Chrome window.")
+            print("\n".join(steps(staged, copied, system,
+                                  chosen["name"])))
+            return 0
         record_launch("script: place_extension.py run by hand",
                       launch_command(
                           chrome, chosen["directory"] if chosen else None)[1:],
