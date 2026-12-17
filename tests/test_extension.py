@@ -304,7 +304,9 @@ class ExtensionBrowserTests(unittest.TestCase):
                 page.wait_for_function(
                     "document.getElementById('status').textContent.includes('Your code is not in yet')",
                     timeout=10000)
-                self.assertIn("bit49-1", page.inner_text("#build"))
+                # Script-alive proof: build + buttons ready, prominent.
+                self.assertIn("Build bit50-1 · buttons ready ✓",
+                              page.inner_text("#build"))
                 # permission state is visible in the popup, grant offered
                 page.wait_for_function(
                     "document.getElementById('perm').textContent"
@@ -317,5 +319,30 @@ class ExtensionBrowserTests(unittest.TestCase):
                 page.wait_for_function(
                     "document.getElementById('perm-state').textContent"
                     ".includes('Allow is not on yet')", timeout=10000)
+                self.assertIn("Build bit50-1 · buttons ready ✓",
+                              page.inner_text("#build"))
+                # Buttons actually work (the live dead-button bug):
+                # Not now -> Continue appears; Check Allow again resolves.
+                page.click("#decline")
+                page.wait_for_selector("#continue", state="visible",
+                                       timeout=10000)
+                # Unpaired: Continue sends the person to the code box.
+                page.click("#continue")
+                page.wait_for_selector("#token", state="visible",
+                                       timeout=10000)
+                # Save with no code: a clear failure banner, not silence.
+                page.click("#save")
+                page.wait_for_selector("#result", state="visible",
+                                       timeout=10000)
+                page.click("#show-log")
+                page.wait_for_selector("#log", state="visible",
+                                       timeout=10000)
+                page.goto(f"chrome-extension://{ext_id}/panel.html")
+                # Panel CSP refuses Playwright eval; poll the text.
+                for _ in range(50):
+                    if "buttons ready" in page.inner_text("#link"):
+                        break
+                    page.wait_for_timeout(200)
+                self.assertIn("buttons ready", page.inner_text("#link"))
             finally:
                 context.close()

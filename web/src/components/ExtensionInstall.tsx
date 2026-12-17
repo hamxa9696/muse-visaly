@@ -14,6 +14,10 @@ type Status = {
   staged_folder: string; chrome_found: boolean; honest_limit: string;
   folder_ready?: boolean; folder_name?: string; folder_where?: string;
   launch_count?: number; diagnostics?: string;
+  expected_build?: string; seen_build?: string | null;
+  build_mismatch?: boolean; repair_needed?: boolean;
+  staged_builds?: { where: string; exists: boolean;
+    build: string; current: boolean }[];
   guide: { current: string | null; complete: boolean;
     steps: { key: string; state: string }[] };
 };
@@ -21,7 +25,7 @@ type Placed = { mode: "store" | "unpacked" | "choose-profile";
   opened: boolean; already_open?: boolean; steps?: string[];
   staged_folder?: string; path_copied?: boolean; honest_limit?: string;
   folder_ready?: boolean; folder_name?: string; folder_where?: string;
-  error?: string;
+  error?: string; expected_build?: string;
   chosen_profile?: Profile | null; chrome_profiles?: Profile[];
   pairing?: { port: number; code: string } };
 
@@ -56,6 +60,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   const [picture, setPicture] = useState<PictureKey | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
   const [prepareError, setPrepareError] = useState<string | null>(null);
+  const [repairSteps, setRepairSteps] = useState<string[] | null>(null);
 
   const store = Boolean(data?.store_url);
   const installed = Boolean(data?.installed);
@@ -88,7 +93,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
     </section>
   );
 
-  if (installed && paired && granted) return (
+  if (installed && paired && granted && !data.repair_needed) return (
     <section aria-label="Add Visaly to Chrome" className="card mb-4 p-6">
       <h2 className="flex items-center gap-2 text-2xl font-bold">
         <Check className="size-6 text-emerald-600" />Done</h2>
@@ -184,6 +189,25 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         result.opened ? "ok" : "error");
       await reload();
     } catch (e) { toast((e as Error).message, "error"); }
+  };
+
+  // One-click repair: restage EVERY Visaly-extension folder, open
+  // Manage extensions, show the exact remove + Load unpacked clicks.
+  const repair = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await api<Placed>("/setup/extension/repair",
+        { explicit_repair: true });
+      setPlaced(result);
+      setRepairSteps(result.steps ?? null);
+      toast(result.opened
+        ? "Chrome is open. Do the repair clicks below."
+        : result.error ?? "Do the repair clicks below.",
+        result.opened || result.already_open ? "ok" : "error");
+      onChange?.(); await reload();
+    } catch (e) { toast((e as Error).message, "error"); }
+    finally { setBusy(false); }
   };
 
   const copyHelpReport = async () => {
@@ -342,6 +366,29 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         <Puzzle className="size-6 text-teal" />Add Visaly to Chrome</h2>
       <p className="mt-1 text-lg">Do these in order.
         Visaly ticks each one when it is done.</p>
+
+      {(data.repair_needed || repairSteps) && (
+        <div role="alert" className="mt-4 rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-300">
+          <p className="text-lg font-semibold">
+            Chrome is running an old copy of Visaly.</p>
+          <p className="mt-1 text-base">
+            That is why buttons can do nothing or stay on “Checking…”.
+            This app expects build {data.expected_build ?? "the new one"}
+            {data.seen_build ? `; Chrome last answered as ${data.seen_build}` : ""}.
+            Repair fixes every Visaly-extension folder on this computer,
+            then opens Chrome for the clicks only you can make.</p>
+          <button className="btn btn-primary mt-3 h-12 px-6 text-base"
+            disabled={busy} onClick={repair}>
+            {busy ? <Spinner className="size-5" /> : <Puzzle className="size-5" />}
+            Repair Visaly in Chrome</button>
+          {repairSteps && (
+            <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-base">
+              {repairSteps.map((step) => <li key={step}>{step}</li>)}
+            </ol>)}
+          <p className="mt-2 text-sm text-muted">
+            Fixed when the extension page top says
+            “Build {data.expected_build ?? ""} · buttons ready ✓”.</p>
+        </div>)}
 
       <ol className="mt-5 space-y-3">
         {rows.map((row, i) => (

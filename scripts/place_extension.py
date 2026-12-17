@@ -37,6 +37,7 @@ Usage:
   python3 scripts/place_extension.py --no-open  # stage + steps only
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -140,6 +141,100 @@ def staged_destination(system=None, home=None, environ=None,
     return candidates[-1]
 
 
+def app_data_candidates(home=None, environ=None):
+    """Visaly-extension folders inside Visaly's own data folders —
+    older builds staged there, and Chrome may still load from one."""
+    environ = os.environ if environ is None else environ
+    home = Path(home or Path.home())
+    roots = []
+    if environ.get("JA_DATA_HOME"):
+        roots.append(Path(environ["JA_DATA_HOME"]).expanduser())
+    roots.append(home / "job-apply-data")
+    found = []
+    for root in roots:
+        candidate = root / "Visaly-extension"
+        if candidate not in found:
+            found.append(candidate)
+    return found
+
+
+def known_stage_locations(system=None, home=None, environ=None,
+                          registry=None):
+    """Every place a Visaly-extension folder may already live, with a
+    plain label. Chrome loads an unpacked extension from the exact
+    folder it was pointed at, so updating only Downloads leaves a
+    home/Desktop/app-data copy — and its broken old script — live
+    behind the reload arrow. Staging therefore updates them all."""
+    environ = os.environ if environ is None else environ
+    if environ.get("VISALY_EXTENSION_DIR"):
+        return [("your chosen folder",
+                 Path(environ["VISALY_EXTENSION_DIR"]).expanduser())]
+    labels = ["Downloads", "Desktop", "your home folder"]
+    places = list(zip(labels, stage_candidates(
+        system, home, environ, registry)))
+    places += [("Visaly's data folder", candidate)
+               for candidate in app_data_candidates(home, environ)]
+    seen, unique = set(), []
+    for label, path in places:
+        key = os.path.normcase(str(path))
+        if key not in seen:
+            seen.add(key)
+            unique.append((label, path))
+    return unique
+
+
+def expected_build():
+    try:
+        return str(json.loads((EXTENSION / "build.json")
+                              .read_text("utf-8")).get("build") or "")
+    except Exception:
+        return ""
+
+
+def _digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def folder_build(destination):
+    """Build stamp of a staged folder, or '' when unreadable."""
+    try:
+        return str(json.loads((Path(destination) / "build.json")
+                              .read_text("utf-8")).get("build") or "")
+    except Exception:
+        return ""
+
+
+def folder_hashes_ok(destination):
+    """Every staged file byte-identical to the bundled extension."""
+    destination = Path(destination)
+    try:
+        return all((destination / name).is_file()
+                   and _digest(destination / name) == _digest(EXTENSION / name)
+                   for name in FILES)
+    except Exception:
+        return False
+
+
+def staged_builds(locations=None):
+    """Proof per known location: exists, build stamp, files current.
+    Read-only; labels only in the report, never a home path."""
+    places = locations if locations is not None \
+        else known_stage_locations()
+    expected = expected_build()
+    report = []
+    for label, path in places:
+        path = Path(path)
+        exists = path.is_dir()
+        build = folder_build(path) if exists else ""
+        report.append({
+            "where": label, "folder": str(path), "exists": exists,
+            "build": build, "expected_build": expected,
+            "current": bool(exists and build == expected
+                            and folder_hashes_ok(path)),
+        })
+    return report
+
+
 def folder_where(staged):
     parent = Path(staged).parent.name
     if parent == "Downloads":
@@ -195,36 +290,112 @@ def find_chrome(system=None, exists=None, **kw):
     return None
 
 
+def _write_atomic(source, target):
+    """One file, replaced whole: Chrome never reads a half-written
+    script, and a crash mid-copy leaves the old file intact."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(target.name + ".visaly-new")
+    shutil.copyfile(source, temporary)
+    os.replace(temporary, target)
+
+
+def _stage_one(destination):
+    """Update one Visaly-extension folder in place. Only Visaly's own
+    extension files are replaced; anything else the person keeps in
+    the folder is left exactly as it is — nothing is deleted."""
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in FILES:
+        _write_atomic(EXTENSION / name, destination / name)
+    manifest = json.loads((destination / "manifest.json").read_text("utf-8"))
+    if manifest.get("name") != NAME or manifest.get("manifest_version") != 3:
+        raise OSError("staged manifest is not Visaly's")
+    if not folder_hashes_ok(destination):
+        raise OSError("staged files do not match the bundled extension")
+    return destination
+
+
+def repair_locations(locations=None, roots=None):
+    """Known locations PLUS the exact folder Chrome records loading
+    Visaly from — that folder, wherever it is, is the one behind the
+    reload arrow. Store-managed copies inside a Chrome profile are
+    Chrome's to update and are never written; the repo's own
+    extension/ source is never a staging target."""
+    places = list(locations if locations is not None
+                  else known_stage_locations())
+    seen = {os.path.normcase(str(path)) for _label, path in places}
+    for hit in installed_in_chrome(roots=roots):
+        path = Path(hit.get("path") or "")
+        if not str(path) or not path.is_dir():
+            continue
+        if "Extensions" in path.parts:  # Web Store copy: Chrome's own
+            continue
+        try:
+            if path.resolve() == EXTENSION.resolve():
+                continue
+        except OSError:
+            pass
+        key = os.path.normcase(str(path))
+        if key not in seen:
+            seen.add(key)
+            places.append(("the folder Chrome loads Visaly from", path))
+    return places
+
+
+def stage_all(locations=None, roots=None):
+    """Update EVERY existing Visaly-extension folder, and make the
+    Downloads one when none exists yet. Returns (primary, report):
+    primary is the folder the guide points at (Downloads first);
+    report proves each location's build and file hashes after."""
+    places = repair_locations(locations, roots=roots)
+    existing = [(label, path) for label, path in places if Path(path).is_dir()]
+    targets = existing or places[:1]
+    updated, failures = [], []
+    for label, path in targets:
+        try:
+            _stage_one(path)
+            updated.append((label, Path(path)))
+        except OSError as error:
+            failures.append((label, Path(path), error))
+    if not updated:
+        raise SystemExit("Visaly could not make the folder. Stopped.") \
+            from (failures[0][2] if failures else None)
+    # The guide always points at the first writable known folder
+    # (Downloads), even when an older copy elsewhere was the live one.
+    primary = next((path for _label, path in updated
+                    if path == places[0][1]), updated[0][1])
+    if not any(path == places[0][1] for _label, path in updated):
+        try:
+            _stage_one(places[0][1])
+            primary = places[0][1]
+            updated.insert(0, (places[0][0], primary))
+        except OSError:
+            pass  # an updated copy exists; the guide names where it is
+    report = staged_builds(places)
+    for entry in report:
+        entry["updated"] = any(str(path) == entry["folder"]
+                               for _label, path in updated)
+    return primary, report
+
+
 def stage(destination=None, build=True, runner=None):
-    """Rebuild, then copy the extension to a stable folder and verify it."""
+    """Rebuild, then update every Visaly-extension folder on this
+    computer — Downloads, Desktop, home, Visaly's data folder and
+    the exact folder Chrome loads from — each file replaced whole
+    and hash-verified, so no stale copy survives behind a reload.
+    An explicit destination (tests) updates only that folder."""
     if build:
         (runner or subprocess.run)(
             [sys.executable, str(EXTENSION / "build.py")], check=True,
             capture_output=True, text=True, **quiet_kwargs())
-    choices = ([Path(destination)] if destination
-               else stage_candidates())
-    last_error = None
-    for choice in choices:
+    if destination:
         try:
-            choice.mkdir(parents=True, exist_ok=True)
-            for name in FILES:
-                target = choice / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(EXTENSION / name, target)
-            destination = choice
-            break
-        except OSError as error:  # Downloads unwritable: try Desktop
-            last_error = error
-    else:
-        raise SystemExit("Visaly could not make the folder. Stopped.") \
-            from last_error
-    manifest = json.loads((destination / "manifest.json").read_text("utf-8"))
-    if manifest.get("name") != NAME or manifest.get("manifest_version") != 3:
-        raise SystemExit("Visaly could not make the folder. Stopped.")
-    missing = [n for n in FILES if not (destination / n).is_file()]
-    if missing:
-        raise SystemExit("Visaly could not make the folder. Stopped.")
-    return destination
+            return _stage_one(Path(destination))
+        except OSError as error:
+            raise SystemExit("Visaly could not make the folder. Stopped.") \
+                from error
+    primary, _report = stage_all()
+    return primary
 
 
 def folder_ready(destination=None):
@@ -244,8 +415,13 @@ def folder_ready(destination=None):
             (destination / "manifest.json").read_text("utf-8"))
     except Exception:
         return False
+    # A complete but OLD folder is not ready: its script may be the
+    # broken one Chrome keeps loading. Build stamp + file hashes
+    # must match the bundled extension exactly.
     return (manifest.get("name") == NAME
-            and manifest.get("manifest_version") == 3)
+            and manifest.get("manifest_version") == 3
+            and folder_build(destination) == expected_build()
+            and folder_hashes_ok(destination))
 
 
 def show_folder_command(system, destination):
@@ -635,6 +811,13 @@ def main(argv=None):
     print("✓ Your folder is ready.")
     chrome = find_chrome(system)
     if args.check:
+        for entry in staged_builds():
+            if entry["exists"]:
+                print(f"Folder in {entry['where']}: build "
+                      f"{entry['build'] or 'unknown'}"
+                      + (" ✓ current" if entry["current"]
+                         else f" — old, this app expects "
+                              f"{entry['expected_build']}"))
         hits = installed_in_chrome(
             staged,
             profile_directory=chosen['directory'] if chosen else None)

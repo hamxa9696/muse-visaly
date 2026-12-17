@@ -10,6 +10,11 @@
 // comes from core.js so popup, options and the worker never disagree.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
+const BUILD = "bit50-1";
+// Script-alive proof, set before anything else can fail: if this line
+// never replaces "starting…", Chrome is running an old/broken copy and
+// the app's Repair button is the next click.
+$("build").textContent = "Build " + BUILD + " · buttons ready ✓";
 // The worker may be waking, wedged or gone: every message races a bound.
 // A timeout resolves null and the page renders a truthful failure with a
 // next click — it never waits on a spinner forever.
@@ -63,7 +68,7 @@ const directPermission = async () => {
     declined: kept.permDeclined, everGranted: kept.permEverGranted});
   if (unknown) {
     permission.diagnostic = core.checkDiagnostic("permission",
-      {build: $("build").textContent || "bit49-1"});
+      {build: BUILD});
   }
   return permission;
 };
@@ -165,7 +170,7 @@ const refresh = async (autoAdvance) => {
     $("server-state").textContent =
       "Visaly in Chrome did not answer the check in time. " +
       "Diagnostic code (safe to send to support): " +
-      core.checkDiagnostic("status", {build: "bit49-1"}) +
+      core.checkDiagnostic("status", {build: BUILD}) +
       ". Next click: “Check Allow again” above, or close this " +
       "page and open it again. The Allow buttons still work.";
     return null;
@@ -175,7 +180,8 @@ const refresh = async (autoAdvance) => {
     status.permission = direct;  // Chrome answered here; do not regress
   }
   lastStatus = status;
-  $("build").textContent = status.build || "";
+  $("build").textContent = "Build " + (status.build || BUILD) +
+    " · buttons ready ✓";
   const ux = showPermission(status.permission, status);
   if (autoAdvance && ux && ux.autoAdvance) {
     // Allow just landed during the flow: move on by itself — to the
@@ -290,7 +296,7 @@ const request = async (want) => {
       "if there is none, close this page, open it again, and " +
       "click Allow once more.",
       "Diagnostic code (safe to send to support): " +
-      core.checkDiagnostic("allow-request", {build: "bit49-1"}));
+      core.checkDiagnostic("allow-request", {build: BUILD}));
   }, 10000);
   const granted = await requestPromise;
   clearTimeout(slow);

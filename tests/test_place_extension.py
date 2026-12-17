@@ -681,7 +681,7 @@ class GuidedPlace(unittest.TestCase):
             opened = []
             result = extension_place.show_folder(
                 folder, explicit=True, runner=opened.append, helper=helper)
-            self.assertTrue(result["opened"])
+            self.assertTrue(result["opened"], result)
             self.assertEqual(len(opened), 1)
             self.assertEqual(opened[0][0], "open")
             self.assertEqual(opened[0][1], "-R")
@@ -756,3 +756,143 @@ class PreProfilePairing(unittest.TestCase):
             self.assertTrue(handoff.extension_seen(None).get("at"))
             handoff.rotate_token(Path(tmp) / "candidate")
             self.assertFalse(handoff.known(code))
+
+
+class StaleCopyRepair(unittest.TestCase):
+    """Bit 50 live bug: user reloaded/reinstalled, still dead buttons.
+    Chrome was loading an old Visaly-extension folder (home/Desktop)
+    while staging updated only Downloads, so the reload arrow kept
+    the broken script. Staging must update every known location and
+    the exact folder Chrome records, hash-verified."""
+
+    def _old_copy(self, folder):
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_text(json.dumps(
+            {"name": "Visaly form filler", "manifest_version": 3,
+             "version": "0.48.1"}), "utf-8")
+        (folder / "build.json").write_text(
+            json.dumps({"build": "bit48-1"}), "utf-8")
+        (folder / "options.js").write_text(
+            "const banner = 1; const banner = 2; // broken old script\n",
+            "utf-8")
+        (folder / "my-notes.txt").write_text("keep me", "utf-8")
+        return folder
+
+    def test_stage_all_updates_every_location_and_keeps_user_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            downloads = self._old_copy(root / "Downloads" / "Visaly-extension")
+            desktop = self._old_copy(root / "Desktop" / "Visaly-extension")
+            home = self._old_copy(root / "Visaly-extension")
+            appdata = self._old_copy(
+                root / "job-apply-data" / "Visaly-extension")
+            locations = [("Downloads", downloads), ("Desktop", desktop),
+                         ("your home folder", home),
+                         ("Visaly's data folder", appdata)]
+            # Old copies are complete-looking but NOT ready.
+            self.assertFalse(place.folder_ready(home))
+            primary, report = place.stage_all(locations, roots=[])
+            self.assertEqual(primary, downloads)
+            for folder in (downloads, desktop, home, appdata):
+                self.assertEqual(place.folder_build(folder),
+                                 place.expected_build())
+                self.assertTrue(place.folder_hashes_ok(folder))
+                self.assertTrue(place.folder_ready(folder))
+                # Nothing of the person's was deleted.
+                self.assertEqual((folder / "my-notes.txt")
+                                 .read_text("utf-8"), "keep me")
+                self.assertNotIn("broken old script",
+                                 (folder / "options.js").read_text("utf-8"))
+            self.assertTrue(all(e["current"] and e["updated"]
+                                for e in report))
+
+    def test_stage_all_creates_downloads_when_none_exists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            locations = [("Downloads", root / "Downloads" / "Visaly-extension"),
+                         ("Desktop", root / "Desktop" / "Visaly-extension")]
+            primary, report = place.stage_all(locations, roots=[])
+            self.assertEqual(primary, locations[0][1])
+            self.assertTrue(place.folder_ready(primary))
+            self.assertFalse(locations[1][1].exists())
+
+    def test_repair_locations_include_chrome_recorded_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            chrome = root / "Chrome"
+            profile = chrome / "Default"
+            profile.mkdir(parents=True)
+            loaded = self._old_copy(root / "somewhere" / "Visaly-extension")
+            store = root / "Chrome" / "Default" / "Extensions" / "abc" / "1.0"
+            store.mkdir(parents=True)
+            (profile / "Secure Preferences").write_text(json.dumps({
+                "extensions": {"settings": {
+                    "aaa": {"path": str(loaded), "state": 1,
+                            "manifest": {"name": "Visaly form filler"}},
+                    "bbb": {"path": str(store), "state": 1,
+                            "manifest": {"name": "Visaly form filler"}}}}}),
+                "utf-8")
+            locations = [("Downloads",
+                          root / "Downloads" / "Visaly-extension")]
+            places = place.repair_locations(locations, roots=[chrome])
+            paths = [str(p) for _label, p in places]
+            self.assertIn(str(loaded), paths)       # the live old copy
+            self.assertNotIn(str(store), paths)     # store copy untouched
+            primary, _report = place.stage_all(locations, roots=[chrome])
+            self.assertTrue(place.folder_ready(loaded))
+            self.assertTrue(place.folder_ready(primary))
+
+    def test_status_names_mismatch_and_repair_needs_explicit_click(self):
+        from unittest import mock
+        from ja import extension_place
+        helper = mock.Mock()
+        helper.chrome_profiles.return_value = [
+            {"directory": "Default", "name": "Personal"}]
+        helper.validate_profile.side_effect = place.validate_profile
+        helper.find_chrome.return_value = "/chrome"
+        helper.stage.return_value = Path("/tmp/Visaly-extension")
+        helper.copy_to_clipboard.return_value = True
+        helper.system_name.return_value = "mac"
+        helper.launch_command.side_effect = place.launch_command
+        helper.developer_mode.return_value = True
+        helper.installed_in_chrome.return_value = [
+            {"profile": "Default", "id": "aaa",
+             "path": "/Users/x/Visaly-extension", "state": 1}]
+        helper.folder_ready.return_value = True
+        helper.expected_build.return_value = "bit50-1"
+        helper.folder_build.return_value = "bit48-1"
+        helper.staged_builds.return_value = [
+            {"where": "Downloads", "exists": True,
+             "build": "bit50-1", "current": True},
+            {"where": "your home folder", "exists": True,
+             "build": "bit48-1", "current": False}]
+        import os
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"JA_DATA_HOME": tmp}), \
+                mock.patch.object(extension_place, "_helper",
+                                  return_value=helper), \
+                mock.patch.object(extension_place, "_seen",
+                                  return_value={"at": "t",
+                                                "build": "bit48-1",
+                                                "permission": {}}):
+            value = extension_place.status(Path(tmp))
+            self.assertTrue(value["build_mismatch"])
+            self.assertTrue(value["repair_needed"])
+            self.assertEqual(value["expected_build"], "bit50-1")
+            self.assertIn("OLD — needs repair", value["diagnostics"])
+            # No explicit click: nothing staged, nothing opened.
+            refused = extension_place.repair(Path(tmp))
+            self.assertFalse(refused["opened"])
+            helper.stage.assert_not_called()
+            opened = []
+            helper.open_extensions_page.side_effect = \
+                lambda *a, **kw: opened.append((a, kw))
+            result = extension_place.repair(Path(tmp), explicit=True)
+            helper.stage.assert_called_once_with()
+            self.assertTrue(result["opened"], result)
+            self.assertEqual(len(opened), 1)
+            words = "\n".join(result["steps"])
+            self.assertIn("Remove", words)
+            self.assertIn("Load unpacked", words)
+            self.assertIn("buttons ready", words)
+            self.assertIn("bit50-1", words)

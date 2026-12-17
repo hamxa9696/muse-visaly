@@ -5,6 +5,8 @@
 // tab” fallback that always works without a grant.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
+const BUILD = "bit50-1";
+$("build").textContent = "Build " + BUILD + " · buttons ready ✓";
 const ask = (message, timeoutMs) => new Promise((resolve) => {
   let done = false;
   const finish = (value) => {
@@ -38,13 +40,14 @@ const showBanner = (tone, title, next) => {
 let lastStatus = null;
 const show = (status) => {
   lastStatus = status;
-  $("build").textContent = status ? status.build : "";
+  $("build").textContent = "Build " +
+    (status && status.build ? status.build : BUILD) + " · buttons ready ✓";
   if (!status) {
     showBanner("failure",
       "Visaly in Chrome did not answer the check in time.",
       "Next click: “Code and Allow…” below. Diagnostic code " +
       "(safe to send to support): " +
-      core.checkDiagnostic("status", {build: "bit49-1"}));
+      core.checkDiagnostic("status", {build: BUILD}));
   } else if (status.reachable && status.permission &&
              status.permission.state !== "granted") {
     showBanner("success", status.serverLabel,

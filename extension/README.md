@@ -272,3 +272,21 @@ accounts without the owner's explicit go-ahead.
   status and the panel opens as a tab. Pairing and localhost relay are
   the same. Both ports are packaging work, not redesign — the helper
   code is shared.
+
+## Old copy still running? Repair (Bit 50)
+
+Chrome loads an unpacked extension from the exact folder it was pointed
+at. If that folder is an old copy (home folder, Desktop, data folder)
+while staging updated Downloads, the reload arrow keeps the old —
+possibly broken — script: dead buttons, endless "Checking…".
+
+Staging now updates **every** known Visaly-extension folder (Downloads,
+Desktop, home, Visaly's data folder, and the exact folder Chrome
+records loading from), each file replaced whole and hash-verified;
+nothing else in those folders is deleted. The app detects a stale build
+in any of them (or an old hello) and shows **Repair Visaly in Chrome**:
+one click restages everything and opens Manage extensions; the person
+then clicks Remove → Load unpacked → Downloads/Visaly-extension.
+Success is proven by the extension page header reading
+"Build bit50-1 · buttons ready ✓" (a dead script leaves "starting…")
+and by the new build's hello — never assumed.

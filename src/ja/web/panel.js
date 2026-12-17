@@ -5,6 +5,7 @@
 // the form itself, and nothing in it presses Submit.
 (() => {
   const $ = (id) => document.getElementById(id);
+  $('link').textContent = 'buttons ready ✓';  // script-alive proof
   const make = (tag, text, cls) => {
     const el = document.createElement(tag);
     if (text) { el.textContent = text; }
@@ -194,11 +195,11 @@
       const [reply, here] = await Promise.all([call('/panel'), inFront()]);
       const link = $('link');
       if (!reply || reply.status !== 200 || !reply.json) {
-        link.textContent = 'Visaly is not running';
+        link.textContent = 'buttons ready ✓ · Visaly is not running';
         link.className = 'off';
         return;
       }
-      link.textContent = '';
+      link.textContent = 'buttons ready ✓';
       link.className = '';
       const data = reply.json;
       // redraw only when something changed: the panel polls, but a screen

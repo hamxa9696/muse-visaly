@@ -1759,6 +1759,21 @@ def setup_extension_open(body: dict = Body(default={})):
     return extension_place.open_manage_extensions(folder, explicit=True)
 
 
+@app.post("/api/setup/extension/repair")
+def setup_extension_repair(body: dict = Body(default={})):
+    """Explicit "Repair Visaly in Chrome" click only: restage every
+    Visaly-extension folder on the computer, then open Manage
+    extensions in the chosen profile with the exact remove + Load
+    unpacked clicks. No request value reaches a command or a path."""
+    from .. import extension_place
+
+    if set(body) - {"explicit_repair"} or body.get("explicit_repair") is not True:
+        fail("Repair starts only from the "
+             "“Repair Visaly in Chrome” button.")
+    _, folder = firstrun.current()
+    return extension_place.repair(folder, explicit=True)
+
+
 @app.post("/api/setup/extension/copy-path")
 def setup_extension_copy_path(body: dict = Body(default={})):
     """Re-copy the Visaly-extension folder path. Opens nothing."""

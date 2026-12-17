@@ -256,6 +256,24 @@ def diagnostics(folder=None, profiles=None, chosen=None, helper=None):
             lines.append("Chrome last-used profile: "
                          f"{last_used['name']} — "
                          f"{last_used['directory']}")
+    if hasattr(helper, "staged_builds"):
+        try:
+            expected = helper.expected_build()
+            lines.append(f"Extension build this app expects: {expected}")
+            for entry in helper.staged_builds():
+                if entry.get("exists"):
+                    lines.append(
+                        f"  Folder in {entry.get('where')}: build "
+                        f"{entry.get('build') or 'unknown'}"
+                        + (" (current)" if entry.get("current")
+                           else " (OLD — needs repair)"))
+            for hit in helper.installed_in_chrome():
+                build = helper.folder_build(hit.get("path") or "")
+                lines.append(
+                    f"  Chrome profile {hit.get('profile')} loads build "
+                    f"{build or 'unknown'}")
+        except Exception:
+            pass
     lines.append(f"Launch record: {_session_path(folder)}")
     if existed:
         lines.append("Launch record kept since: "
@@ -472,6 +490,43 @@ def _where(helper, staged):
     return "in your Downloads"
 
 
+def _build_state(helper, hits, seen):
+    """Stale-copy detection: every known Visaly-extension folder's
+    build, the exact folder Chrome loads from, and the build that
+    last said hello. Any old one means Chrome may be running a
+    broken script behind the reload arrow — repair, don't guess."""
+    expected = helper.expected_build() \
+        if hasattr(helper, "expected_build") else ""
+    places = helper.staged_builds() \
+        if hasattr(helper, "staged_builds") else []
+    if not isinstance(places, list):
+        places = []
+    stale = [entry for entry in places
+             if entry.get("exists") and not entry.get("current")]
+    loaded_builds = []
+    for hit in hits:
+        path = hit.get("path") or ""
+        build = helper.folder_build(path) \
+            if path and hasattr(helper, "folder_build") else ""
+        if build:
+            loaded_builds.append(build)
+    seen_build = str(seen.get("build") or "")
+    mismatch = bool(stale
+                    or any(build != expected for build in loaded_builds)
+                    or (seen_build and expected
+                        and seen_build != expected))
+    return {
+        "expected_build": expected,
+        "staged_builds": [{key: entry.get(key) for key in
+                           ("where", "exists", "build", "current")}
+                          for entry in places],
+        "loaded_builds": loaded_builds,
+        "seen_build": seen_build or None,
+        "build_mismatch": mismatch,
+        "repair_needed": mismatch,
+    }
+
+
 def status(folder=None):
     helper = _helper()
     staged = _staged(helper)
@@ -504,6 +559,7 @@ def status(folder=None):
         "honest_limit": "Chrome makes you click these yourself. "
                         "Visaly does everything else.",
     }
+    value.update(_build_state(helper, hits, seen))
     session, _existed = ensure_session(folder)
     launches = session.get("launches") or []
     value["launch_count"] = len(launches)
@@ -663,6 +719,7 @@ def place(folder, profile_directory=None, **_ignored):
 
 
 def open_manage_extensions(folder, opener=None, explicit=False,
+                           restage=True,
                            caller="portal button: Open Manage extensions"):
     """Open Manage extensions in the chosen profile — once.
 
@@ -709,7 +766,7 @@ def open_manage_extensions(folder, opener=None, explicit=False,
                          f"“{chosen['name']}” profile. Look at your "
                          "Chrome window — Visaly will not open it again."}
     url = store_url(folder) or "chrome://extensions"
-    if not store_url(folder):
+    if restage and not store_url(folder):
         staged = helper.stage()
         helper.copy_to_clipboard(str(staged))
     directory = chosen["directory"]
@@ -758,10 +815,83 @@ def prepare_folder(folder=None, helper=None):
                 "error": "Visaly could not make the folder. "
                          "Try again, or copy the help report."}
     copied = helper.copy_to_clipboard(str(staged))
+    builds = helper.staged_builds() \
+        if hasattr(helper, "staged_builds") else []
+    if not isinstance(builds, list):
+        builds = []
     return {"folder_ready": True, "opened": False,
             "staged_folder": str(staged), "folder_name": staged.name,
             "folder_where": _where(helper, staged),
-            "path_copied": copied, "pairing": _pairing(folder)}
+            "path_copied": copied, "pairing": _pairing(folder),
+            "expected_build": helper.expected_build()
+            if hasattr(helper, "expected_build") else "",
+            "staged_builds": [{key: entry.get(key) for key in
+                               ("where", "exists", "build", "current")}
+                              for entry in builds]}
+
+
+def repair(folder=None, explicit=False, opener=None, helper=None):
+    """One-click repair for a stale extension copy.
+
+    Restages EVERY Visaly-extension folder on the computer (Downloads,
+    Desktop, home, data folder, and the exact folder Chrome loads
+    from), hash-verified, copies the Downloads path, then opens
+    Manage extensions in the chosen profile — only from the explicit
+    Repair button. Chrome still needs the person's clicks; the exact
+    remove + Load unpacked sequence is returned in plain words, and
+    success is proven afterwards by the new build's hello, never
+    assumed here."""
+    if not explicit:
+        return {"opened": False,
+                "error": "Repair starts only from the "
+                         "“Repair Visaly in Chrome” button."}
+    helper = helper or _helper()
+    try:
+        staged = helper.stage()
+        ready = (bool(helper.folder_ready(staged))
+                 if hasattr(helper, "folder_ready") else True)
+        if not ready:
+            raise RuntimeError("folder incomplete")
+    except Exception:
+        return {"opened": False, "folder_ready": False,
+                "error": "Visaly could not make the folder. "
+                         "Try again, or copy the help report."}
+    copied = helper.copy_to_clipboard(str(staged))
+    system = helper.system_name()
+    select = "Select" if system == "mac" else "Select Folder"
+    expected = helper.expected_build() \
+        if hasattr(helper, "expected_build") else ""
+    steps = [
+        "In Chrome, find “Visaly form filler”.",
+        "Click “Remove”. Then click “Remove” again to confirm. "
+        "This takes the old copy out. Your answers stay in Visaly.",
+        "Turn ON “Developer mode”. Top right corner.",
+        "Click “Load unpacked”. Top left. A window opens.",
+        "Click Downloads on the left. Pick the folder named "
+        f"Visaly-extension. Click “{select}” one time.",
+        "The Visaly page opens. At the top it must say "
+        f"“Build {expected} · buttons ready ✓”.",
+        "Paste the code from the Visaly app. Click "
+        "“Check and save code”. Then Allow → Continue.",
+    ]
+    opened = open_manage_extensions(
+        folder, opener=opener, explicit=True, restage=False,
+        caller="portal button: Repair Visaly in Chrome")
+    builds = helper.staged_builds() \
+        if hasattr(helper, "staged_builds") else []
+    if not isinstance(builds, list):
+        builds = []
+    return {"opened": bool(opened.get("opened")),
+            "already_open": bool(opened.get("already_open")),
+            "folder_ready": True, "staged_folder": str(staged),
+            "folder_name": staged.name,
+            "folder_where": _where(helper, staged),
+            "path_copied": copied, "expected_build": expected,
+            "staged_builds": [{key: entry.get(key) for key in
+                               ("where", "exists", "build", "current")}
+                              for entry in builds],
+            "steps": steps, "pairing": _pairing(folder),
+            "error": opened.get("error")}
 
 
 def show_folder(folder=None, explicit=False, runner=None, helper=None):
