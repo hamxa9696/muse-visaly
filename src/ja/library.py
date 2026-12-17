@@ -173,7 +173,10 @@ def _inside(root, relative):
     if any(p == ".." or p.startswith(".") for p in parts):
         raise ValueError("No such folder.")
     path = root.joinpath(*parts) if parts else root
-    if root != path and root not in path.parents:
+    # Resolve symlinks too (Bit 27): a link planted in Documents must not
+    # become a read path to the rest of the candidate's computer.
+    root_resolved, path_resolved = root.resolve(), path.resolve()
+    if root_resolved != path_resolved and root_resolved not in path_resolved.parents:
         raise ValueError("No such folder.")
     return path, "/".join(parts)
 
@@ -207,7 +210,7 @@ def listing(folder, relative=""):
 def file_path(folder, relative):
     """A file in the Documents folder, to show or download from the app."""
     path, _ = _inside(Path(folder) / ROOT, relative)
-    if not path.is_file() or path.name == MANIFEST:
+    if path.is_symlink() or not path.is_file() or path.name == MANIFEST:
         raise ValueError("No such file.")
     return path
 

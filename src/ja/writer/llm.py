@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .. import keystore
+from .. import keystore, netguard
 
 LOCAL_MAX_TOKENS = 1000  # longest answer we ever need (a CV's bullets as JSON)
 THINKING_MODELS = ("qwen3", "deepseek-r1", "gpt-oss", "magistral")
@@ -78,7 +78,7 @@ def complete(
         )
         return parse_answer(content)
     if provider == "ollama":
-        host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+        host = netguard.local_endpoint(os.environ.get("OLLAMA_HOST"))
         only_this_model(host, model)
         data = post(
             f"{host}/api/chat",
@@ -143,7 +143,7 @@ def sentence(
         return text
     if provider != "ollama":
         return complete(provider, model, system, user, temperature=temperature, seed=seed)["text"]
-    host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+    host = netguard.local_endpoint(os.environ.get("OLLAMA_HOST"))
     only_this_model(host, model)
     if model.startswith("qwen3"):
         # Ollama's qwen3:4b is the Thinking-2507 build: it reasons in its answer whatever the
@@ -201,7 +201,7 @@ def unload(provider, model):
         return
     if provider != "ollama":
         return
-    host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+    host = netguard.local_endpoint(os.environ.get("OLLAMA_HOST"))
     with contextlib.suppress(Exception):  # freeing memory is best effort
         post(f"{host}/api/generate", {"model": model, "keep_alive": 0}, {})
         wait_gone(host, model)

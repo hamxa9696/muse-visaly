@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export async function api<T = any>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, body === undefined ? {} : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  });
+  const res = await fetch(`/api${path}`, body === undefined
+    ? { headers: { "x-visaly-app": "1" } }
+    : { method: "POST",
+        headers: { "content-type": "application/json", "x-visaly-app": "1" },
+        body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
   return data as T;

@@ -84,7 +84,11 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const tab = sender.tab && sender.tab.id;
-  if (message.op === "call" && typeof message.path === "string" && message.path[0] === "/") {
+  // Allowlist (Bit 27): the relay carries the helper's pass, so it must never
+  // be usable as a general bridge to Visaly's API (no "/../settings/...").
+  const allowed = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/.test(message.path || "")
+    || /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/.test(message.path || "");
+  if (message.op === "call" && sender.id === chrome.runtime.id && allowed) {
     const more = message.body === undefined ? {} : {method: "POST", body: JSON.stringify(message.body),
                                                     headers: {"Content-Type": "application/json"}};
     call(message.path, more)
@@ -390,7 +394,14 @@ def token():
     after Visaly restarts."""
     path = state.folder() / "browser" / "filler.token"
     try:
-        return path.read_text("utf-8").strip()
+        value = path.read_text("utf-8").strip()
+        # Tighten a folder/file created before these modes were set (Bit 27).
+        for target, mode in ((path.parent, 0o700), (path, 0o600)):
+            try:
+                target.chmod(mode)
+            except OSError:
+                pass
+        return value
     except OSError:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         _write(path, secrets.token_urlsafe(24))

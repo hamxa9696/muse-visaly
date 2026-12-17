@@ -18,6 +18,8 @@ import os
 import re
 import urllib.request
 
+from .. import netguard
+
 DEFAULT_MODEL = "mlx-community/Qwen3-4B-4bit"
 MIN_FREE_PERCENT = 25  # refuse to load below this; the model needs about 2.5 GB
 # Qwen3's own recommendation for non-thinking mode
@@ -39,8 +41,8 @@ def free_percent():
 
 def _unload_ollama():
     """One model in memory at a time: free anything Ollama still holds before MLX loads."""
-    host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
     with contextlib.suppress(Exception):
+        host = netguard.local_endpoint(os.environ.get("OLLAMA_HOST"))
         with urllib.request.urlopen(f"{host}/api/ps", timeout=5) as response:
             loaded = [m["name"] for m in json.load(response).get("models", [])]
         for name in loaded:

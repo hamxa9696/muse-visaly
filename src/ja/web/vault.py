@@ -113,9 +113,24 @@ def upload(name, data, folder=None):
     if Path(name).suffix.lower() not in onboard.SUPPORTED:
         raise ValueError("Visaly reads PDF, Word (.docx), text and Markdown files. Save images "
                          "of certificates as PDF first.")
-    raw = base64.b64decode(data.split(",", 1)[-1], validate=False)
+    encoded = str(data or "").split(",", 1)[-1]
+    if len(encoded) > 28_000_000:  # refuse before decoding a huge body (Bit 27)
+        raise ValueError("Files up to 20 MB.")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError) as error:
+        raise ValueError("That file could not be read.") from error
     if len(raw) > 20_000_000:
         raise ValueError("Files up to 20 MB.")
+    suffix = Path(name).suffix.lower()
+    magic = {".pdf": b"%PDF-", ".docx": b"PK\x03\x04"}
+    if suffix in magic and not raw.startswith(magic[suffix]):
+        raise ValueError("That file's contents do not match its name.")
+    if suffix in (".txt", ".md"):
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError("That text file is not readable text.") from error
     target = _sources() / name
     if target.is_file():
         if target.read_bytes() == raw:  # the same document again (a folder given twice)

@@ -27,6 +27,7 @@ the document parks with the reason instead of failing.
 
 import json
 import re
+import zipfile
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -224,6 +225,17 @@ def _pdf_fields(reader):
     return fields
 
 
+MAX_DOCUMENT = 50_000_000
+MAX_PAGES = 500
+
+
+def _oversize(path):
+    try:
+        return Path(path).stat().st_size > MAX_DOCUMENT
+    except OSError:
+        return True
+
+
 def inspect_pdf(path):
     """Fields in a PDF, or a plain park for the whole document."""
     try:
@@ -231,12 +243,18 @@ def inspect_pdf(path):
     except ImportError:
         return {"kind": "pdf", "fields": [], "parked_document":
                 "the PDF part of Visaly is not installed on this computer"}
+    if _oversize(path):
+        return {"kind": "pdf", "fields": [], "parked_document":
+                "this PDF is too large for Visaly to read safely"}
     try:
         reader = PdfReader(str(path))
         if reader.is_encrypted:
             return {"kind": "pdf", "fields": [], "parked_document":
                     "this PDF is password-protected: open it yourself and "
                     "save an unlocked copy — Visaly never handles passwords"}
+        if len(reader.pages) > MAX_PAGES:
+            return {"kind": "pdf", "fields": [], "parked_document":
+                    "this PDF has too many pages for Visaly to read safely"}
         fields = _pdf_fields(reader)
     except Exception as error:  # noqa: BLE001 - a broken PDF parks, never crashes
         return {"kind": "pdf", "fields": [], "parked_document":
@@ -385,7 +403,15 @@ def inspect_docx(path):
     except ImportError:
         return {"kind": "docx", "fields": [], "parked_document":
                 "the Word part of Visaly is not installed on this computer"}
+    if _oversize(path):
+        return {"kind": "docx", "fields": [], "parked_document":
+                "this Word document is too large for Visaly to read safely"}
     try:
+        with zipfile.ZipFile(path) as book:  # zip-bomb guard (Bit 27)
+            infos = book.infolist()
+        if len(infos) > 2000 or sum(i.file_size for i in infos) > 100_000_000:
+            return {"kind": "docx", "fields": [], "parked_document":
+                    "this Word document expands too far to read safely"}
         document = Document(str(path))
     except Exception as error:  # noqa: BLE001
         return {"kind": "docx", "fields": [], "parked_document":

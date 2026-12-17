@@ -17,6 +17,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from .. import netguard
+
 MODEL_MLX = "mlx-community/Qwen3-4B-4bit"
 MODEL_OLLAMA = "qwen3:4b"
 DOWNLOAD = "https://ollama.com/download"
@@ -39,8 +41,8 @@ def ollama_binary():
 
 
 def _ollama_models(timeout=1.5):
-    host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
     try:
+        host = netguard.local_endpoint(os.environ.get("OLLAMA_HOST"))
         with urllib.request.urlopen(f"{host}/api/tags", timeout=timeout) as reply:  # noqa: S310 - local
             return [m.get("name", "") for m in json.loads(reply.read()).get("models", [])]
     except (OSError, ValueError):

@@ -66,28 +66,65 @@ def setup_needed(_request, error):
     return JSONResponse({"detail": str(error), "setup_needed": True}, status_code=409)
 
 
+MAX_BODY = 32_000_000  # a 20 MB document, base64-encoded, with headroom (Bit 27)
+FILLER_PATHS = ("/api/filler/done", "/api/filler/hello", "/api/filler/sent",
+                "/api/filler/typed", "/api/filler/seen", "/api/filler/trace",
+                "/api/filler/pending", "/api/filler/panel")
+FILLER_PREFIXES = ("/api/filler/answer/", "/api/filler/open/", "/api/filler/decline/",
+                   "/api/filler/guide/", "/api/filler/choose/", "/api/filler/operate/",
+                   "/api/filler/operated/", "/api/filler/pending/", "/api/filler/session/")
+# Direct file links the candidate clicks (no header possible): read-only, and a
+# cross-site page still cannot read the response (no CORS is ever granted).
+FILE_GETS = ("/api/files/", "/api/letterfile/", "/api/library/file", "/api/documents/file")
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; "
+                               "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                               "font-src 'self' data:; connect-src 'self'; worker-src 'self'; "
+                               "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+
+def _filler_request(request):
+    path = request.url.path
+    return (path in FILLER_PATHS or path.startswith(FILLER_PREFIXES)) \
+        and handoff.known(request.headers.get("x-visaly"))
+
+
 @app.middleware("http")
 async def local_only(request: Request, call_next):
     if request.headers.get("host") not in LOCAL_HOSTS:
         return JSONResponse({"detail": "Visaly only answers on this computer."}, 403)
-    origin = request.headers.get("origin")
-    if request.method != "GET" and origin and origin.split("//", 1)[-1] not in LOCAL_HOSTS:
-        # one exception: Visaly's own form helper saying what it filled in, with its pass
-        path = request.url.path
-        if not ((path in ("/api/filler/done", "/api/filler/hello", "/api/filler/sent",
-                          "/api/filler/typed", "/api/filler/seen", "/api/filler/trace") or path.startswith(("/api/filler/answer/",
-                                                                   "/api/filler/open/",
-                                                                   "/api/filler/decline/",
-                                                                   "/api/filler/guide/",
-                                                                   "/api/filler/choose/",
-                                                                   "/api/filler/operate/",
-                                                                   "/api/filler/operated/")))
-                and handoff.known(request.headers.get("x-visaly"))):
-            return JSONResponse({"detail": "Cross-site request refused."}, 403)
     try:
-        return await call_next(request)
+        length = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        length = MAX_BODY + 1
+    if length > MAX_BODY:
+        return JSONResponse({"detail": "That request is too large."}, 413)
+    path = request.url.path
+    filler = _filler_request(request)
+    origin = request.headers.get("origin")
+    if origin and origin.split("//", 1)[-1] not in LOCAL_HOSTS and not filler:
+        return JSONResponse({"detail": "Cross-site request refused."}, 403)
+    if request.headers.get("sec-fetch-site") == "cross-site" and not filler:
+        return JSONResponse({"detail": "Cross-site request refused."}, 403)
+    # CSRF defence (Bit 27): every dashboard API call carries a custom header a
+    # cross-site page cannot set without a CORS preflight we never grant. This
+    # also covers requests with no Origin at all, which the old check let by.
+    if path.startswith("/api/") and not filler \
+            and not (request.method == "GET" and path.startswith(FILE_GETS)) \
+            and request.headers.get("x-visaly-app") != "1":
+        return JSONResponse({"detail": "Cross-site request refused."}, 403)
+    try:
+        response = await call_next(request)
     except ValueError as error:
         return JSONResponse({"detail": str(error)}, 400)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
 
 
 def fail(message, code=400):
@@ -831,7 +868,8 @@ def documents_file(name: str, download: bool = False):
 
     name = PurePath(name).name
     base = state.folder() / "onboarding"
-    found = next((p for p in (base / "sources" / name, base / f"{name}.txt") if name and p.is_file()), None)
+    found = next((p for p in (base / "sources" / name, base / f"{name}.txt")
+                  if name and p.is_file() and not p.is_symlink()), None)
     if not found:
         fail("No such document.", 404)
     kinds = {".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8"}
@@ -1077,6 +1115,8 @@ def handoff_fill(app_id: str):
 @app.post("/api/applications/{app_id}/reveal")
 def reveal_files(app_id: str):
     """Show the CV and cover letter in Finder under their readable names, ready to drag in."""
+    if not handoff.APP_ID.fullmatch(app_id):
+        fail("Unknown application.", 404)
     folder = state.folder() / "applications" / app_id
     shown = None
     for name in ("letter.pdf", "cv.pdf"):
@@ -1122,7 +1162,8 @@ SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 
 @app.get("/api/letters/{job_id}/{folder_name}")
 def letter(job_id: str, folder_name: str):
-    if not folder_name.startswith(job_id + "-") or "/" in folder_name or ".." in folder_name:
+    if not folder_name.startswith(job_id + "-") or not re.fullmatch(r"[\w][\w.-]*", folder_name) \
+            or ".." in folder_name:
         fail("Unknown letter.", 404)
     path = state.folder() / "writer" / "out" / folder_name / "report.json"
     if not path.is_file():
@@ -1167,7 +1208,8 @@ def feedback(body: dict = Body(...)):
         fail("Verdict must be keep, edit, cut or no.")
     text, note = str(body.get("text", ""))[:600], str(body.get("note") or "")[:600]
     folder_name, job_id = str(body.get("folder", "")), str(body.get("job_id", ""))
-    if not text or not folder_name.startswith(job_id + "-"):
+    if not text or not folder_name.startswith(job_id + "-") \
+            or not re.fullmatch(r"[\w][\w.-]*", folder_name) or ".." in folder_name:
         fail("Missing sentence.")
     with state.db() as connection:
         connection.execute("DELETE FROM sentence_feedback WHERE folder=? AND text=?",

@@ -173,6 +173,11 @@ XL = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 def xlsx_rows(content):
     """Rows of the first worksheet as {column letter: text}. No spreadsheet library needed."""
     book = zipfile.ZipFile(io.BytesIO(content))
+    infos = book.infolist()
+    # Zip-bomb guard (Bit 27): a register download is capped compressed, but
+    # its members must not expand without bound when read.
+    if len(infos) > 200 or sum(i.file_size for i in infos) > 200_000_000:
+        raise ValueError("Register spreadsheet expands too far; keeping the previous copy.")
     shared = []
     if "xl/sharedStrings.xml" in book.namelist():
         root = ElementTree.fromstring(book.read("xl/sharedStrings.xml"))

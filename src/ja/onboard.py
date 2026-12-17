@@ -3,6 +3,7 @@
 import json
 import re
 import shutil
+import zipfile
 from pathlib import Path
 
 from . import hosts, policy, workflow
@@ -86,15 +87,34 @@ def _docx_text(path: Path) -> str:
     return "\n".join(out)
 
 
+MAX_EXPANDED = 100_000_000  # a .docx is a zip: cap what it may expand to (Bit 27)
+MAX_PAGES = 500
+MAX_TEXT = 2_000_000
+
+
+def _check_docx(path: Path) -> None:
+    try:
+        with zipfile.ZipFile(path) as book:
+            infos = book.infolist()
+    except zipfile.BadZipFile as error:
+        raise ValueError("That Word file could not be read.") from error
+    if len(infos) > 2000 or sum(i.file_size for i in infos) > MAX_EXPANDED:
+        raise ValueError("That Word file expands too far to read safely.")
+
+
 def extract_text(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         from pypdf import PdfReader
 
-        return tidy("\n\n".join(page.extract_text() or "" for page in PdfReader(path).pages))
+        pages = PdfReader(path).pages
+        if len(pages) > MAX_PAGES:
+            raise ValueError("That PDF has too many pages to read safely.")
+        return tidy("\n\n".join(page.extract_text() or "" for page in pages))[:MAX_TEXT]
     if suffix == ".docx":
-        return tidy(_docx_text(path))
-    return tidy(path.read_text("utf-8", errors="replace"))
+        _check_docx(path)
+        return tidy(_docx_text(path))[:MAX_TEXT]
+    return tidy(path.read_text("utf-8", errors="replace"))[:MAX_TEXT]
 
 
 def ingest(folder: Path, directory: Path) -> dict:

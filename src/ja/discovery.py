@@ -332,7 +332,8 @@ def dates_of(row):
 
 def feed_rows(adapter, payload):
     """Postings of an XML feed as plain rows (id, title, description, url, location)."""
-    if not isinstance(payload, str) or "<!DOCTYPE" in payload[:300].upper():
+    if not isinstance(payload, str) or "<!DOCTYPE" in payload.upper() \
+            or "<!ENTITY" in payload.upper():  # DTDs/entities never read (Bit 27)
         raise TypeError("Unexpected feed response.")  # DTDs are never read
     try:
         root = ElementTree.fromstring(payload)

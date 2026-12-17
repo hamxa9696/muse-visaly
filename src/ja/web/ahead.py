@@ -20,10 +20,9 @@ import hashlib
 import json
 import re
 import sys
-import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
-from .. import screening, tracking
+from .. import netguard, screening, tracking
 from ..applylinks import resolve
 from . import state
 
@@ -36,10 +35,10 @@ SKIP = re.compile(r"^(first|last|full|preferred)? ?name$|^e-?mail|^phone|^resume
 
 
 def _get_json(url):
-    request = urllib.request.Request(url, headers={"Accept": "application/json",  # noqa: S310
-                                                   "User-Agent": "Visaly"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as reply:  # noqa: S310 - https only
-        return json.loads(reply.read().decode("utf-8"))
+    _final, body = netguard.fetch_bytes(
+        url, limit=2_000_000, timeout=TIMEOUT,
+        headers={"Accept": "application/json", "User-Agent": "Visaly"})
+    return json.loads(body.decode("utf-8"))
 
 
 def greenhouse_ids(url, board=None):
@@ -49,10 +48,13 @@ def greenhouse_ids(url, board=None):
     parts = urlsplit(url or "")
     host = (parts.hostname or "").lower()
     query = parse_qs(parts.query)
-    if (board or "").startswith("greenhouse:") and (query.get("gh_jid") or [""])[0].isdigit():
+    slug = re.compile(r"[\w-]{1,80}\Z")
+    if (board or "").startswith("greenhouse:") and (query.get("gh_jid") or [""])[0].isdigit() \
+            and slug.match(board.split(":", 1)[1]):
         return board.split(":", 1)[1], query["gh_jid"][0]
-    if host.endswith("greenhouse.io"):
-        if query.get("for") and query.get("token"):  # the embedded form
+    if host == "greenhouse.io" or host.endswith(".greenhouse.io"):
+        if query.get("for") and query.get("token") and slug.match(query["for"][0]) \
+                and query["token"][0].isdigit():  # the embedded form
             return query["for"][0], query["token"][0]
         found = re.match(r"^/([\w-]+)/jobs/(\d+)", parts.path)
         if found:
@@ -65,7 +67,7 @@ def recruitee_ids(url):
     parts = urlsplit(url or "")
     host = (parts.hostname or "").lower()
     found = re.match(r"^/o/([\w-]+)", parts.path)
-    if host.endswith(".recruitee.com") and found:
+    if re.fullmatch(r"[\w-]+\.recruitee\.com", host) and found:
         return host.split(".")[0], found.group(1)
     return None
 

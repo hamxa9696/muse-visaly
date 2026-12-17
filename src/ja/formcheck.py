@@ -19,7 +19,6 @@ import random
 import re
 import time
 import traceback
-import urllib.request
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +26,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from . import formtypes
+from . import formtypes, netguard
 from .market import skill_root
 
 SEEDS = "standards/formcheck.yaml"
@@ -37,9 +36,8 @@ AGENT = {"User-Agent": "Mozilla/5.0 (Visaly form check)", "Accept": "application
 
 
 def _get(url, limit=3_000_000, timeout=15):
-    request = urllib.request.Request(url, headers=AGENT)
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - https only
-        return response.read(limit).decode("utf-8", "replace")
+    _final, body = netguard.fetch_bytes(url, limit=limit, timeout=timeout, headers=AGENT)
+    return body.decode("utf-8", "replace")
 
 
 def _json(url, fetch):

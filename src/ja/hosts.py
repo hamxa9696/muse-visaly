@@ -38,6 +38,29 @@ class HostError(RuntimeError):
     """The host call failed for another reason."""
 
 
+_SECRET_SHAPES = (
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"\b(?:sk-ant|sk-proj|sk|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9._-]{8,}"),
+    re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*\S+"),
+)
+
+
+def redact(text):
+    """Provider/CLI error text with credential-shaped values removed (Bit 27).
+
+    Error output can echo a prompt or an auth failure; it reaches logs, the
+    dashboard and exception messages, so secrets never ride along."""
+    out = str(text or "")
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
+                 "CODEX_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"):
+        value = os.environ.get(name)
+        if value and len(value) >= 8:
+            out = out.replace(value, "[redacted]")
+    for shape in _SECRET_SHAPES:
+        out = shape.sub("[redacted]", out)
+    return out
+
+
 class HostTimeout(HostError):
     """The host call ran out of time. Retrying the same writer at once would most
     likely burn the same long wait again, so callers route around it instead."""
@@ -293,7 +316,11 @@ def looks_limited(text, markers):
 def command(host, tier, prompt, config, output_file):
     settings = config["hosts"][host][tier]
     if host == "claude":
-        args = [binary("claude") or "claude", "-p", prompt, "--output-format", "json", "--permission-mode", "dontAsk"]
+        # No tools, no MCP, no saved session (Bit 27): prompts carry untrusted
+        # job/page text, so this path gets the same lockdown as structured calls.
+        args = [binary("claude") or "claude", "-p", prompt, "--output-format", "json",
+                "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+                "--permission-mode", "dontAsk"]
         if settings.get("model"):
             args += ["--model", settings["model"]]
         return args
@@ -571,14 +598,14 @@ def _invoke(host, tier, prompt, config=None):
                 answer = envelope.get("structured_output") or envelope.get("result") or ""
                 if envelope.get("is_error") or completed.returncode:
                     if looks_limited(str(answer) + combined, markers):
-                        raise HostLimit(str(answer)[:300])
-                    raise HostError(str(answer)[:300] or f"claude exited {completed.returncode}")
+                        raise HostLimit(redact(str(answer)[:300]))
+                    raise HostError(redact(str(answer)[:300]) or f"claude exited {completed.returncode}")
                 return answer
         elif completed.returncode == 0 and output_file.is_file():
             return output_file.read_text("utf-8")
         if looks_limited(combined, markers):
-            raise HostLimit(combined.strip()[:300])
-        raise HostError(combined.strip()[:300] or f"{host} exited {completed.returncode}")
+            raise HostLimit(redact(combined.strip()[:300]))
+        raise HostError(redact(combined.strip()[:300]) or f"{host} exited {completed.returncode}")
 
 
 # Writing needs no tools: switching these off cuts Codex's fixed cost per call from about 20k
@@ -643,8 +670,8 @@ def _invoke_structured(host, tier, system, prompt, schema, config=None, timeout=
             if envelope.get("is_error") or done.returncode or not envelope:
                 text = str(envelope.get("result") or combined)
                 if looks_limited(text, markers):
-                    raise HostLimit(text[:300])
-                raise HostError(text.strip()[:300] or f"claude exited {done.returncode}")
+                    raise HostLimit(redact(text[:300]))
+                raise HostError(redact(text.strip()[:300]) or f"claude exited {done.returncode}")
             reported = envelope.get("usage") or {}
             if reported:
                 usage = {"input": reported.get("input_tokens", 0)
@@ -655,8 +682,8 @@ def _invoke_structured(host, tier, system, prompt, schema, config=None, timeout=
         else:
             if done.returncode or not (scratch / "answer.txt").is_file():
                 if looks_limited(combined, markers):
-                    raise HostLimit(combined.strip()[:300])
-                raise HostError(combined.strip()[-300:] or f"codex exited {done.returncode}")
+                    raise HostLimit(redact(combined.strip()[:300]))
+                raise HostError(redact(combined.strip()[-300:]) or f"codex exited {done.returncode}")
             items = []
             for line in done.stdout.splitlines():  # turn.completed carries the token usage
                 try:
@@ -732,11 +759,11 @@ def invoke_vision(host, prompt, image_png, timeout=90):
                 envelope = {}
             answer = envelope.get("structured_output") or envelope.get("result") or ""
             if envelope.get("is_error") or done.returncode or not answer:
-                raise HostError(str(answer or done.stderr)[:300]
+                raise HostError(redact(str(answer or done.stderr)[:300])
                                 or f"claude vision exited {done.returncode}")
         else:
             if done.returncode or not (scratch / "answer.txt").is_file():
-                raise HostError((done.stderr or done.stdout).strip()[-300:]
+                raise HostError(redact((done.stderr or done.stdout).strip()[-300:])
                                 or f"codex vision exited {done.returncode}")
             answer = (scratch / "answer.txt").read_text("utf-8")
     parsed = answer if isinstance(answer, dict) else parse_json(answer)

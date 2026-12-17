@@ -12,9 +12,10 @@ Anything else, or any doubt, returns the link unchanged.
 
 import json
 import re
-import urllib.request
 from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit, urlunsplit
+
+from . import netguard
 
 AGENT = {"User-Agent": "Mozilla/5.0 (Macintosh) Rolecraft"}
 BOARD_IN_PAGE = re.compile(r"greenhouse\.io/(?:embed/job_board(?:/js)?\?for=|embed/job_app\?for=)?([a-z0-9_-]+)", re.I)
@@ -22,9 +23,9 @@ NOT_BOARDS = {"embed", "v1", "boards", "job_app", "job_board", "jobs", "js"}
 
 
 def _get(url, limit=400_000, timeout=8):
-    request = urllib.request.Request(url, headers=AGENT)
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - https only
-        return response.read(limit).decode("utf-8", "replace")
+    # Posting links are untrusted: public https only, redirects re-checked (Bit 27).
+    _final, body = netguard.fetch_bytes(url, limit=limit, timeout=timeout, headers=AGENT)
+    return body.decode("utf-8", "replace")
 
 
 def _confirmed(board, job_id):
@@ -56,10 +57,9 @@ def _boards(url, company):
 def _employer_form(url):
     """Where a job board's own 'Apply' link leads: the employer's real form, or None."""
     try:
-        request = urllib.request.Request(url.rstrip("/") + "/apply",  # noqa: S310 - https only
-                                         headers={"User-Agent": "Mozilla/5.0 (Macintosh)"})
-        with urllib.request.urlopen(request, timeout=12) as response:  # noqa: S310
-            final = response.geturl()
+        final, _body = netguard.fetch_bytes(
+            url.rstrip("/") + "/apply", limit=64_000, timeout=12,
+            headers={"User-Agent": "Mozilla/5.0 (Macintosh)"})
     except (OSError, ValueError):
         return None
     parts = urlsplit(final)

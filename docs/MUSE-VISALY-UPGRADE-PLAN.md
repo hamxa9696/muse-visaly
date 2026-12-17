@@ -904,3 +904,25 @@ fixed: a disk-full download save raised a raw OS error and left a
 done. Longer soak on the candidate's computer:
 `ja forms chaos --soak 500`. Proof: `tests/test_chaos.py`, bench/zoo
 gate. Bits 11/12 remain PENDING live proof; next Bit 27.
+
+### Bit 27 — DONE
+
+Security/dependency audit and fixes (`docs/SECURITY.md`): plain Claude
+calls now run with no tools/MCP/session (prompts carry untrusted posting
+text); dashboard API requires a custom header (CSRF defence incl.
+no-Origin requests), refuses cross-site fetches, caps bodies at 32 MB and
+sends CSP/nosniff/frame-denial headers; the helper loader relays only
+allowlisted filler paths from its own contexts; posting-link fetches go
+through `ja.netguard` (public https only, resolved-address check, redirect
+re-check, size caps) and platform ids are validated; `OLLAMA_HOST` is
+localhost-only everywhere; feed DTD/entity refusal covers the whole
+payload and spreadsheet/DOCX/PDF parsing caps expansion, members, pages
+and text; library/document paths resolve symlinks and stay inside,
+letter/reveal ids validated; uploads validate base64 and magic bytes;
+writer error text is redacted; helper token modes tightened on read;
+dependency floors raised with major caps, CI least-privilege,
+Dependabot weekly. Residual risks documented in `docs/SECURITY.md`
+(local-process API access by design, DNS-rebinding TOCTOU bounded by
+credential-free capped reads, installer integrity is Bit 28). Proof:
+`tests/test_security.py` (14 tests), bench/zoo gate. Bits 11/12 remain
+PENDING live proof; next Bit 28.
