@@ -140,17 +140,33 @@ is a Tauri shell around the existing localhost UI (Bit 31 candidate,
 below), never Electron on 8 GB machines. A PWA manifest is a cheap
 interim nicety, not a strategy.
 
-## Install (unpacked, for testing)
+## Install (unpacked, for testing) — placement helper
 
-1. `python3 extension/build.py` (refreshes the generated copies).
-2. In Chrome: `chrome://extensions` → Developer mode → **Load unpacked**
-   → choose this `extension/` folder.
-3. First install opens Options onboarding. Run Visaly, then
-   `ja forms extension-pairing` in a terminal; paste the port and code
-   (Step 1) and **Save and test**.
-4. Step 2: **Allow Visaly on employer sites + tab titles
-   (recommended)** and confirm Chrome's prompt — forms then fill as
-   they load. Or decline and click **Fill this tab** per form.
+Double-click **`Place Extension.command`** (Mac) or
+**`Place Extension.cmd`** (Windows) in the project folder, or run:
+
+    python3 scripts/place_extension.py        # Windows: py scripts\place_extension.py
+
+It rebuilds the extension, stages it in a stable `~/Visaly-extension`
+folder, copies that folder's path to the clipboard, opens Chrome at
+`chrome://extensions`, and prints the three clicks only the person can
+make: Developer mode on → **Load unpacked** → choose the folder (path
+already copied, just paste). Then pair in Options
+(`ja forms extension-pairing` shows port + code) and **Allow Visaly on
+employer sites**. Verify afterwards with
+`python3 scripts/place_extension.py --check` (reads Chrome's own
+profile record and whether Visaly answers). For a quick look without
+touching your own Chrome: `--test-profile` launches a throwaway Chrome
+profile with `--load-extension` — a test browser, no sign-ins kept.
+
+**Honest Chrome limit:** normal Chrome will not let any script silently
+install an unpacked extension into a person's profile — a deliberate
+safety rule, and Visaly does not bypass it. Silent installation exists
+only via the Chrome Web Store (published extension, one Add-to-Chrome
+click) or an organisation policy (`ExtensionInstallForcelist`) on a
+managed, admin-owned device. The policy route is documented here for
+completeness only: it is for an organisation's own managed computers,
+is never the default, and is not a way around a person's choice.
 
 ## Chrome Web Store checklist (when publishing)
 
