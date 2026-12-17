@@ -9,8 +9,13 @@
 #   2. Runs the 29 checks and says if all is good.
 #   3. Puts the old start files in this folder away
 #      (renames them to .old — never deletes anything).
-#   4. Makes the desktop "Visaly" button start Visaly.
-#   5. Starts Visaly once and opens it in Chrome.
+#   4. Makes the desktop "Visaly" button start Visaly, then reads
+#      the button back to prove it points at the official launcher
+#      (an old button pointing at a hand-made start file is fixed).
+#   5. Starts Visaly once through that official launcher and waits
+#      until Visaly answers at http://127.0.0.1:8765. If it does
+#      not answer, this says so and puts the start report's last
+#      lines in the help report. It never says Done falsely.
 #   6. Saves a help report: Visaly-fix-log.txt on your Desktop.
 #
 # Safe to run again. It never deletes files, never closes programs,
@@ -118,7 +123,7 @@ foreach ($line in ($checkOut -split "`r?`n")) {
 }
 if ($checkOut -match 'Ran (\d+) tests') { $ran = $Matches[1] } else { $ran = '?' }
 if ($checkCode -eq 0) {
-    Say "Checks: all good ($ran of $ran)."
+    Say "PASS: checks all good ($ran of $ran)."
 } else {
     Fail "Checks: something is wrong. Send the help report file for help."
 }
@@ -162,7 +167,21 @@ try {
         Fail 'A Visaly file is missing. The update may not have finished.'
     } else {
         $shell = New-Object -ComObject WScript.Shell
-        $link = $shell.CreateShortcut((Join-Path $desktop 'Visaly.lnk'))
+        $shortcutPath = Join-Path $desktop 'Visaly.lnk'
+        # What does the button point at now? An update alone does not
+        # change it: it may still point at an old hand-made start
+        # file in the Visaly folder root. That is fixed below.
+        if (Test-Path -LiteralPath $shortcutPath) {
+            $before = $shell.CreateShortcut($shortcutPath)
+            Say "Desktop button before: $($before.TargetPath) $($before.Arguments)"
+            if ($before.Arguments -match 'launch_desktop\.pyw' -and
+                $before.Arguments -notmatch 'scripts\\launch_desktop\.pyw') {
+                Say 'The button pointed at the old start file. Fixing it now.'
+            }
+        } else {
+            Say 'No desktop button yet. Making one now.'
+        }
+        $link = $shell.CreateShortcut($shortcutPath)
         if (Test-Path -LiteralPath $pythonw) {
             $link.TargetPath = $pythonw
         } else {
@@ -172,7 +191,18 @@ try {
         $link.WorkingDirectory = $root
         $link.Description = 'Start Visaly'
         $link.Save()
-        Say 'Desktop button "Visaly" is ready.'
+        # Read it back and prove it: target, official launcher,
+        # working folder. No proof, no PASS.
+        $check = $shell.CreateShortcut($shortcutPath)
+        Say "Desktop button now: $($check.TargetPath) $($check.Arguments)"
+        Say "Desktop button folder: $($check.WorkingDirectory)"
+        if ($check.Arguments -match 'scripts\\launch_desktop\.pyw' -and
+            $check.WorkingDirectory -eq $root -and
+            (Test-Path -LiteralPath $check.TargetPath)) {
+            Say 'PASS: desktop button points at the official launcher.'
+        } else {
+            Fail 'The desktop button could not be proved right.'
+        }
     }
 } catch {
     Fail 'Could not fix the desktop Visaly button.'
@@ -185,6 +215,20 @@ $launcher = Join-Path $root 'scripts\launch_desktop.pyw'
 $pythonw = Join-Path $root '.venv\Scripts\pythonw.exe'
 $starter = $python
 if (Test-Path -LiteralPath $pythonw) { $starter = $pythonw }
+function Test-VisalyAnswering {
+    try {
+        $reply = Invoke-WebRequest -Uri 'http://127.0.0.1:8765' -UseBasicParsing -TimeoutSec 2
+        return ($reply.StatusCode -lt 500)
+    } catch {
+        # an HTTP error reply still proves the server is answering
+        if ($_.Exception.Response) { return $true }
+        return $false
+    }
+}
+$wasRunning = Test-VisalyAnswering
+if ($wasRunning) {
+    Say 'Visaly was already running.'
+}
 try {
     Start-Process -FilePath $starter -ArgumentList ('"' + $launcher + '"') -WorkingDirectory $root
 } catch {
@@ -192,20 +236,28 @@ try {
 }
 $answering = $false
 for ($i = 0; $i -lt 60; $i++) {
-    try {
-        $probe = New-Object System.Net.Sockets.TcpClient
-        $probe.Connect('127.0.0.1', 8765)
-        $probe.Close()
+    if (Test-VisalyAnswering) {
         $answering = $true
         break
-    } catch {
-        Start-Sleep -Milliseconds 500
     }
+    Start-Sleep -Milliseconds 500
 }
 if ($answering) {
+    Say 'PASS: Visaly server is answering at http://127.0.0.1:8765.'
     Say 'Visaly is running. It should be open in Chrome now.'
 } else {
-    Fail 'Visaly did not start within 30 seconds.'
+    Fail 'Visaly did not start within 30 seconds. Chrome was not opened to a dead page.'
+    $dataHome = if ($env:JA_DATA_HOME) { $env:JA_DATA_HOME } else { Join-Path $HOME 'job-apply-data' }
+    $launcherLog = Join-Path $dataHome 'visaly-launcher.log'
+    Say "Start report: $launcherLog"
+    if (Test-Path -LiteralPath $launcherLog) {
+        Say 'Last lines of the start report:'
+        foreach ($line in @(Get-Content -LiteralPath $launcherLog -Tail 40)) {
+            Say "  $line"
+        }
+    } else {
+        Say 'No start report file was found.'
+    }
 }
 
 # --- 6. help report (technical detail lives in the report file)

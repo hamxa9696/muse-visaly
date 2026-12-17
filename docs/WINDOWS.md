@@ -9,9 +9,12 @@ computer. 16 GB gives more room if you also keep many browser tabs open.
 Double-click **"Fix and Start Visaly.cmd"** in the Visaly folder. It updates Visaly, runs the
 29 extension checks and says PASS or FAIL, retires any old hand-made launcher by renaming it
 to `.old` (it never deletes anything), points the desktop "Visaly" shortcut at the official
-launcher, starts Visaly once in your chosen Chrome profile, and saves a plain report,
-`Visaly-fix-log.txt`, on your Desktop. If it ends with "Done", follow Step 1 on screen; if
-not, send that report file for help. It is safe to run again, and it never closes programs or
+launcher and reads the shortcut back to prove it, starts Visaly once in your chosen Chrome
+profile, waits until Visaly answers at <http://127.0.0.1:8765>, and saves a plain report,
+`Visaly-fix-log.txt`, on your Desktop. Look for the PASS lines: checks, desktop button, and
+"Visaly server is answering". If it ends with "Done", follow Step 1 on screen; if not, send
+that report file for help — it includes the start report's last lines when Visaly could not
+start, and Chrome is never opened to a dead page. It is safe to run again, and it never closes programs or
 changes your Chrome profiles.
 
 ## Install (about 15 minutes, once)
@@ -43,7 +46,9 @@ ask once to allow Node.js, which Codex needs.)
    **Visaly** on your desktop: the official launcher (`scripts/launch_desktop.pyw`) starts
    Visaly once if it is not already running, records the launch in Visaly's diagnostics, and
    opens the dashboard once in your chosen Chrome profile, so Chrome does not ask you to pick
-   a profile. If the page is not there yet, wait a few seconds and refresh it. A hand-made
+   a profile. It proves Visaly is answering before opening anything; if Visaly cannot start,
+   it shows one plain message naming the saved report file (`visaly-launcher.log` in your
+   Visaly data folder) instead of opening a dead page. A hand-made
    local launcher or shortcut copy is not supported: it bypasses the launch record and may
    open Chrome without naming a profile, which is what makes the profile chooser appear.
    Supported start commands: the desktop shortcut, or `visaly` in a terminal.

@@ -182,16 +182,32 @@ try {
     # launch record and is not supported.
     $pythonw = Join-Path $venv 'Scripts\pythonw.exe'
     $launcher = Join-Path $root 'scripts\launch_desktop.pyw'
+    $official = $false
     if ((Test-Path -LiteralPath $pythonw) -and
         (Test-Path -LiteralPath $launcher)) {
         $link.TargetPath = $pythonw
         $link.Arguments = '"' + $launcher + '"'
+        $official = $true
     } else {
         $link.TargetPath = $starter
     }
     $link.WorkingDirectory = $root
     $link.Description = 'Start Visaly'
     $link.Save()
+    # Read the shortcut back and prove it: pythonw target, official
+    # launcher argument, Visaly folder as working directory. The
+    # launcher itself also sets cwd/PYTHONPATH for the server child,
+    # so the shortcut folder can never starve it of Visaly's code.
+    $check = $shell.CreateShortcut((Join-Path $desktop 'Visaly.lnk'))
+    if (-not $official) {
+        Write-Host 'Desktop button uses the start file (no pythonw found).'
+    } elseif ($check.Arguments -match 'scripts\\launch_desktop\.pyw' -and
+        $check.WorkingDirectory -eq $root -and
+        (Test-Path -LiteralPath $check.TargetPath)) {
+        Write-Host 'PASS: desktop button points at the official launcher.'
+    } else {
+        Write-Host 'The desktop button was made, but could not be proved right. Run Fix and Start Visaly.' -ForegroundColor Yellow
+    }
 } catch {
     Write-Host "No desktop shortcut was made. Start Visaly with: $starter"
 }

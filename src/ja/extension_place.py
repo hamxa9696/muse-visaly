@@ -145,7 +145,7 @@ def _load_session(folder=None):
     re-entering the guide can never look like a fresh start that
     reopens Chrome. Profile names/directories and launch arguments
     only — never emails, cookies or history."""
-    merged = {"launches": []}
+    merged = {"launches": [], "launch_failures": []}
     seen = set()
     for path in [_session_path(folder)] + _legacy_session_paths(folder):
         try:
@@ -165,7 +165,11 @@ def _load_session(folder=None):
             if marker not in seen:
                 seen.add(marker)
                 merged["launches"].append(launch)
+        for failure in data.get("launch_failures") or []:
+            if isinstance(failure, dict):
+                merged["launch_failures"].append(failure)
     merged["launches"].sort(key=lambda item: item.get("at") or "")
+    merged["launch_failures"].sort(key=lambda item: item.get("at") or "")
     return merged
 
 
@@ -260,6 +264,12 @@ def diagnostics(folder=None, profiles=None, chosen=None, helper=None):
             f"profile={launch.get('profile_directory')} "
             f"page={launch.get('url')} "
             f"arguments={' '.join(launch.get('args') or [])}")
+    failures = session.get("launch_failures") or []
+    lines.append(f"Times Visaly could not start: {len(failures)}")
+    for failure in failures[-5:]:
+        lines.append(
+            f"  {failure.get('at')} caller={failure.get('caller') or 'unknown'} "
+            f"detail={failure.get('detail')} report={failure.get('log_name')}")
     lines.append("No email addresses, cookies or history are in this text.")
     return "\n".join(lines)
 
@@ -305,6 +315,28 @@ def record_launch(folder, caller, args, url=None, profile_directory=None,
             session["launches"] = session["launches"][-50:]
             _save_session(folder, session)
             return launch
+    except Exception:
+        return None
+
+
+def record_launch_failure(folder, caller, detail, log_name=None):
+    """Record a start that failed (server never answered), so the
+    diagnostics show it instead of silence. Detail is our own plain
+    words plus an exit code — never page addresses or user data.
+    Never blocks the caller."""
+    try:
+        with _OPEN_LOCK:
+            session, _existed = ensure_session(folder)
+            failure = {
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "caller": caller,
+                "detail": str(detail)[:300],
+                "log_name": log_name,
+            }
+            session.setdefault("launch_failures", []).append(failure)
+            session["launch_failures"] = session["launch_failures"][-20:]
+            _save_session(folder, session)
+            return failure
     except Exception:
         return None
 

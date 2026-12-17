@@ -50,7 +50,7 @@ class FixAndStart(unittest.TestCase):
     def test_runs_the_29_checks_and_says_all_good_or_wrong(self):
         self.assertIn("tests.test_place_extension", self.text)
         self.assertIn("PYTHONUTF8", self.text)
-        self.assertIn("Checks: all good", self.text)
+        self.assertIn("PASS: checks all good", self.text)
         self.assertIn("Checks: something is wrong", self.text)
 
     def test_retires_by_renaming_never_deleting(self):
