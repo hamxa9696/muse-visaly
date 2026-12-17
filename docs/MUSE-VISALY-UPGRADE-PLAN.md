@@ -1151,3 +1151,20 @@ the already-bundled Motion library (motion/react, existing dependency,
 MIT) customised to Visaly teal/blue: welcome orbs, staggered steps,
 spring progress, drawn check, status pulse; prefers-reduced-motion off.
 Screenshot fixture verified. Bits 11/12 remain PENDING live proof.
+
+### Bit 36 — DONE
+
+Dedicated screens for set-up and onboarding (user direction: one page
+does not deliver the better experience). Welcome map first — every step,
+live Done / Needs you / Waiting state, one Start/Continue button — then
+one dedicated screen per set-up step (7) with progress stepper header
+(Welcome, steps, Summary, Your details; done/current clickable,
+aria-current), animated Motion transitions in brand colours, proof on
+Done, one primary action on Needs you, Back/Next, auto-advance when a
+system check turns the viewed step Done, and a final all-done summary
+with step-by-step proof. Your details sections are dedicated wizard
+screens too (You/Documents/Goals/Writer/Profile/What Visaly
+knows/Sending), saved as you go with plain validation. System-run
+checks, extension/CLI proof, keyboard focus to each screen heading and
+prefers-reduced-motion preserved. Screenshot fixtures verified.
+Bits 11/12 remain PENDING live proof.

@@ -44,7 +44,7 @@ class SetupGuideTests(unittest.TestCase):
             self.assertIn(needle, doc)
         self.assertIn("SETUP-FOR-AGENTS", (ROOT / "AGENTS.md").read_text("utf-8"))
         ui = (ROOT / "web/src/pages/Setup.tsx").read_text("utf-8")
-        for needle in ["SetupOverview", "/setup/checks", "Copy help words", "step.proof", "step.status_label"]:
+        for needle in ["SetupWelcome", "DedicatedSetupScreen", "/setup/checks", "Copy help words", "step.proof", "step.status_label"]:
             self.assertIn(needle, ui)
         ext = (ROOT / "extension/options.html").read_text("utf-8")
         self.assertIn("Copy help words", ext)

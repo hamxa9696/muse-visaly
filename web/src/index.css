@@ -34,6 +34,8 @@ body {
 ::selection { background: rgb(20 184 166 / 0.22); }
 /* keyboard focus is always visible, in the brand's teal */
 :where(a, button, input, select, textarea, [role=tab], [tabindex]):focus-visible { outline: 2px solid rgb(13 148 136 / .7); outline-offset: 2px; }
+/* screen headings take focus for screen readers without a visible box */
+h2[tabindex="-1"]:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 
 @layer components {
@@ -112,6 +114,8 @@ body {
 .aurora::after { width: 520px; height: 520px; right: -140px; top: -220px;
   background: radial-gradient(circle at 60% 40%, #3b82f6, transparent 62%); animation-delay: -8s; }
 @keyframes drift { to { transform: translate3d(40px, 30px, 0) scale(1.08); } }
+/* screen headings take focus for screen readers without a visible box */
+h2[tabindex="-1"]:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) { .aurora::before, .aurora::after { animation: none; } }
 
 /* flip counters (the airport board idea, kept to the numbers) */
@@ -172,6 +176,8 @@ body {
 .rail-fill { transition: width 1.2s cubic-bezier(.2, .8, .2, 1); }
 .rail-now { box-shadow: 0 0 0 4px rgb(255 255 255 / .18); }
 
+/* screen headings take focus for screen readers without a visible box */
+h2[tabindex="-1"]:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) {
   .status-card .light i, .shimmer::before, .status-dot, .moment-in { animation: none !important; }
   .flap.turning, .live-dot::after, .progress-run, .indeterminate::after { animation: none; }

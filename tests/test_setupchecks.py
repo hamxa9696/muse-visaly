@@ -113,7 +113,9 @@ class SetupChecks(unittest.TestCase):
 
     def test_overview_ui_contract_and_motion(self):
         ui = (ROOT / "web/src/pages/Setup.tsx").read_text("utf-8")
-        for needle in ["SetupOverview", "/setup/checks", "Done — see the proof",
+        for needle in ["SetupWelcome", "DedicatedSetupScreen", "SetupSummary", "DetailsScreen",
+                       "/setup/checks", "Proof it is done", "aria-current",
+                       "← Back", "Next step", "Auto-advance",
                        "Needs you", "Check again", "motion/react",
                        "useReducedMotion", "brand-gradient", "ExtensionInstall"]:
             self.assertIn(needle, ui)
