@@ -860,3 +860,29 @@ overwritten:
 | `c39693a7` the numbers agree: receipts are not interview calls, days are the candidate's own | A receipt that only describes the interview/recruitment process or offers adjustments/accommodation (or names an interviews@ address) is a receipt, not an invitation; receipts earlier misread as interview calls are put right with each Mail-app inbox check (message found by id in whichever account holds it, each message re-read once, a later rejection/offer/assessment stays); "today"/"this week" and model calls today count by this computer's clock, not UTC; the Sent page says how its numbers add up (sent in all = waiting or answered + turned down) |
 
 Synced to upstream main `c39693a7b108a044f937f4e9e2b34eb2c6a9a758`.
+
+## Bits 25–29 — approved 2026-12-17 (Japanese/RTL excluded by the user)
+
+25. Real accessibility-tree inventory via CDP (fourth ledger witness).
+26. Chaos/soak testing.
+27. Security/dependency audit and fixes.
+28. Release/rollback safety.
+29. Browser extension packaging.
+
+### Bit 25 — DONE
+
+`src/ja/cdp_a11y.py`: the automatic walker collects Chromium's real
+accessibility tree (`Accessibility.getFullAXTree`) as a fourth ledger
+witness, reconciled by `ja.ledger` exactly like DOM / in-page
+accessibility / tab. Nodes merge with in-page entries by the collector's
+ledger stamp (groups/composites still count once); a control only CDP
+sees — e.g. a zero-height aria textbox the in-page witnesses miss —
+parks as a disagreement, never a silent skip. Ignored/hidden nodes are
+not witnessed; duplicate names stay separate; canvas signature/drawn
+boxes park as before. Privacy: AX values are read for presence only and
+never retained; DOM attributes are identity-only. Graceful absence:
+the candidate-browser helper has no CDP and is unchanged, and any CDP
+failure returns the step to the three in-page witnesses. Measured on
+the fixture: 8 entries in about 16 ms. Proof: `tests/test_cdp_ledger.py`
+(mock AX tree + real Chromium), bench/zoo gate. Bits 11/12 remain
+PENDING live proof.

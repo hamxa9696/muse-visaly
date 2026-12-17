@@ -25,7 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import (desktop, downloads, fillsession, gettoform, interact, ledger,
+from . import (cdp_a11y, desktop, downloads, fillsession, gettoform,
+               interact, ledger,
                naming, stage, steps, vision)
 from . import guided as guided_mode  # Bit 17: `guided` below is a function; the module needs its own name
 from .discovery import safe_url
@@ -1851,7 +1852,13 @@ def step_ledger(page, items, unfilled):
                                                     if v != "filled"}})
     except Exception:  # noqa: BLE001 - accounting must not break a fill that worked
         return None
-    return ledger.reconcile(got.get("inventories") or {}, outcomes)
+    inventories = got.get("inventories") or {}
+    # Bit 25: Chromium's real accessibility tree as a fourth witness, where
+    # the walker has CDP. Absence is graceful — three witnesses judge.
+    cdp = cdp_a11y.collect(page, inventories)
+    if cdp is not None:
+        inventories["cdp"] = cdp
+    return ledger.reconcile(inventories, outcomes)
 
 
 

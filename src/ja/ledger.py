@@ -6,7 +6,9 @@ the keyboard knows what Tab actually reaches. A control only one of them sees
 is exactly where a missed question hides (a canvas box, a div with a tab
 index, an aria-hidden focusable, a closed web component).
 
-So every step is inventoried three independent ways and the inventories are
+So every step is inventoried three independent ways
+(plus, in the automatic walker, Chromium's real accessibility tree
+via CDP as a fourth witness — Bit 25) and the inventories are
 reconciled here into one ledger. Every interactive element ends with a
 disposition — filled, parked with a plain reason, honeypot, not-a-question,
 or uninspectable with a reason — and a form is only called filled when no
@@ -21,7 +23,7 @@ therefore judges both paths, and it is testable without a browser.
 
 import re
 
-SOURCES = ("dom", "a11y", "tab")
+SOURCES = ("dom", "a11y", "tab", "cdp")
 DISPOSITIONS = ("filled", "parked", "honeypot", "not-a-question", "uninspectable")
 
 # Parked reasons that mean "Visaly could not account for this", as opposed to a
@@ -156,7 +158,8 @@ def reconcile(inventories, outcomes=None):
             held["filled"] = True
         elif outcome and not held["parked_reason"]:
             held["parked_reason"] = str(outcome)[:300]
-        held["disposition"], held["reason"], held["reason_code"] = _disposition(held)
+        held["disposition"], held["reason"], held["reason_code"] = _disposition(
+            held, {s for s in SOURCES if s in (inventories or {})})
         entries.append(held)
 
     counts = {name: 0 for name in DISPOSITIONS}
@@ -183,6 +186,7 @@ def reconcile(inventories, outcomes=None):
         e["disposition"] == "uninspectable" and e["required"] for e in entries)
     submit_ok = filled_ok and not any(p["reason_code"] in UNACCOUNTED for p in parked)
     summary = {
+        "witnesses": [s for s in SOURCES if s in (inventories or {})],
         "counts": counts,
         "questions": sum(1 for e in entries if e["question"]),
         "disagreements": len(disagreements),
@@ -201,7 +205,7 @@ def reconcile(inventories, outcomes=None):
             "submit_ok": submit_ok, "summary": summary}
 
 
-def _disposition(e):
+def _disposition(e, present=None):
     """(disposition, plain reason, reason code) for one merged entry."""
     if e["honeypot"]:
         return "honeypot", "a trap box for programs: never filled", "honeypot"
@@ -222,8 +226,10 @@ def _disposition(e):
     # A question no outcome accounted for. If every inventory saw it, it is a
     # known question left empty; if only some saw it, that disagreement is
     # itself the thing to park — never a silent skip.
-    expected = set(e["expected"]) or set(SOURCES)
-    if set(e["sources"]) != expected:
+    expected = set(e["expected"]) or set(present or SOURCES)
+    # a witness beyond the expected set (CDP, Bit 25) agreeing is proof,
+    # not disagreement; a missing expected witness is the disagreement
+    if not expected.issubset(set(e["sources"])):
         return "parked", REASONS["disagreement"], "disagreement"
     if e["required"]:
         return "parked", REASONS["required_empty"], "required_empty"

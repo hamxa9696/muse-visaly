@@ -347,6 +347,15 @@ three independent ways and the inventories are reconciled into one ledger
   collector judging both the helper and the automatic walker beats two
   readings that can drift; no new dependency, same on Mac and Windows.
 - **Keyboard**: what sequential Tab focus actually reaches.
+- **Real accessibility tree (Bit 25, walker only)**: Chromium's own tree
+  via CDP (`Accessibility.getFullAXTree`, `src/ja/cdp_a11y.py`), a fourth
+  witness reconciled the same way. It sees controls the in-page
+  computation misses (a zero-height aria textbox parks as a disagreement
+  rather than vanishing); ignored/hidden nodes are not witnessed;
+  candidate values are read for presence only, never kept. The helper in
+  the candidate's browser has no CDP and keeps the three in-page
+  witnesses; any CDP failure degrades gracefully to them. Measured
+  about 16 ms on the fixture.
 
 Every interactive element ends with a disposition — filled, parked with a
 plain reason, honeypot (never filled), not-a-question (buttons, links,
