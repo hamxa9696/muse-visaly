@@ -138,7 +138,7 @@ class PortalButton(unittest.TestCase):
         self.assertIn('request.headers.get("x-visaly-app") != "1"', app_py)
         ui = (ROOT / "web/src/components/ExtensionInstall.tsx").read_text("utf-8")
         self.assertIn("Add Visaly to Chrome", ui)
-        self.assertIn("Which Chrome profile do you use for job sites?", ui)
+        self.assertIn("Choose your Chrome profile", ui)
         for page in ("Setup.tsx", "Settings.tsx"):
             self.assertIn("ExtensionInstall",
                           (ROOT / "web/src/pages" / page).read_text("utf-8"))
@@ -422,33 +422,83 @@ class GuidedPlace(unittest.TestCase):
             {**base, "chosen_profile": None, "needs_profile_choice": True})
         self.assertEqual(choosing["current"], "profile")
 
-    def test_ui_contract_one_click_at_a_time(self):
+    def test_ui_contract_one_guide_screen_still_pictures(self):
+        """Live frustration, corrected spec: the extension guide stays
+        ONE screen in set-up (separate screens were the set-up steps).
+        Pictures must never swap by themselves while reading — manual
+        tabs only. Short lines, no paragraphs. Pictures labelled.
+        Load-unpacked stuck checklist. Launch diagnostics with caller."""
         ui = (ROOT / "web/src/components/ExtensionInstall.tsx").read_text("utf-8")
-        for words in ("Which Chrome profile do you use for job sites?",
-                      "one at a time", "Developer mode", "Load unpacked",
-                      "Cmd + Shift + G", "Select Folder",
-                      "Allow Visaly on employer sites",
-                      "Chrome cannot tell Visaly about this click",
-                      "useReducedMotion", "data-guide-step",
-                      "Open Manage extensions in my Chrome",
-                      "explicit_open", "Manage extensions",
-                      "top right corner", "chrome://extensions",
-                      "This is not an upload", "no file to pick",
-                      "Select ONCE", "Do not double-click",
-                      "Copy folder path again", "copy-path",
-                      "Copy diagnostics to send for help",
-                      "Do not sign in", "data-route-frame",
-                      "data-folder-frame", "3000"):
-            self.assertIn(words, ui)
-        for banned in ("you only click Yes / Allow",
-                       "write your name and email",
-                       "three clicks and it is in",
-                       "force_open", "Open my Chrome and start",
-                       "Chrome page not open? Open it again"):
+        for banned in ("setInterval", "useFrame", "FrameTabs",
+                       "data-route-frame", "data-folder-frame",
+                       "animated picture", "Watch the",
+                       "you only click Yes / Allow",
+                       "write your name and email", "force_open"):
             self.assertNotIn(banned, ui)
+        # One screen, one action list, manual picture tabs.
+        self.assertIn('data-guide="one-screen"', ui)
+        self.assertIn("PICTURE — do this in your Chrome window", ui)
+        self.assertIn("pointer-events-none", ui)
+        self.assertIn("aria-pressed", ui)
+        self.assertIn("The picture never changes by itself", ui)
+        self.assertEqual(ui.count("data-picture="), 1)
+        # Short plain lines naming every place to click.
+        for words in ("Open Manage extensions in my Chrome", "explicit_open",
+                      "Turn ON “Developer mode”", "Top right corner",
+                      "Click “Load unpacked”", "Top left",
+                      "Not an upload", "Select",
+                      "Paste the pairing code", "Allow Visaly on employer sites",
+                      "Choose your Chrome profile",
+                      "Copy folder path", "copy-path",
+                      "Copy diagnostics to send for help",
+                      "useReducedMotion"):
+            self.assertIn(words, ui)
+        # Visaly buttons do not mimic Chrome's buttons.
+        self.assertIn("A folder window opened", ui)
+        self.assertNotIn('>Load unpacked</button>', ui)
+        # Stuck checklist for "Load unpacked did nothing".
+        for words in ("did nothing?", "Are you on",
+                      "Is <strong>Developer mode ON</strong>",
+                      "behind Chrome", "cannot be clicked",
+                      "Do not sign in"):
+            self.assertIn(words, ui)
         guide = (ROOT / "src/ja/setupguide.py").read_text("utf-8")
         self.assertNotIn("you click Allow", guide)
         self.assertIn("Load unpacked", guide)
+        # Guide lives on its own dedicated set-up screen, not stacked
+        # under the welcome map.
+        setup = (ROOT / "web/src/pages/Setup.tsx").read_text("utf-8")
+        self.assertEqual(setup.count("<ExtensionInstall"), 1)
+
+    def test_every_browser_launch_is_recorded_with_caller(self):
+        from ja import extension_place
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            extension_place.record_launch(
+                folder, "portal button: Open Manage extensions",
+                ["--profile-directory=Profile 1", "chrome://extensions"],
+                url="chrome://extensions", profile_directory="Profile 1")
+            extension_place.record_launch(
+                folder, "walker: open filled form",
+                ["--user-data-dir=/home/x/job-apply-data/browser/profile",
+                 "https://employer.example/apply?token=secret"],
+                url="https://employer.example/apply?token=secret")
+            text = extension_place.diagnostics(folder, profiles=[],
+                                               chosen=None)
+            self.assertIn("caller=portal button", text)
+            self.assertIn("caller=walker: open filled form", text)
+            self.assertIn("Times Visaly opened a browser: 2", text)
+            # Evidence, not a leak: no employer page, no token, no paths.
+            self.assertNotIn("employer.example", text)
+            self.assertNotIn("secret", text)
+            self.assertNotIn("/home/x", text)
+        # Every launch path in the codebase records itself.
+        for rel, caller in (
+                ("src/ja/web/handoff.py", "walker: open filled form"),
+                ("src/ja/web/handoff.py", "walker: resume after sign-in"),
+                ("src/ja/web/app.py", "app start: open Visaly dashboard"),
+                ("scripts/place_extension.py", "script: place_extension.py")):
+            self.assertIn(caller, (ROOT / rel).read_text("utf-8"), rel)
 
 
 class StorePack(unittest.TestCase):

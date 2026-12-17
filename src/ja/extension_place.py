@@ -159,14 +159,60 @@ def diagnostics(folder=None, profiles=None, chosen=None, helper=None):
         f"{chosen['name']} — {chosen['directory']}" if chosen
         else "not chosen yet"))
     launches = session.get("launches") or []
-    lines.append(f"Times Visaly opened Chrome: {len(launches)}")
-    for launch in launches[-10:]:
+    lines.append(f"Times Visaly opened a browser: {len(launches)}")
+    for launch in launches[-15:]:
         lines.append(
-            f"  {launch.get('at')} profile="
-            f"{launch.get('profile_directory')} page={launch.get('url')} "
+            f"  {launch.get('at')} caller={launch.get('caller') or 'unknown'} "
+            f"profile={launch.get('profile_directory')} "
+            f"page={launch.get('url')} "
             f"arguments={' '.join(launch.get('args') or [])}")
     lines.append("No email addresses, cookies or history are in this text.")
     return "\n".join(lines)
+
+
+def _scrub_arg(arg):
+    """Launch arguments are evidence, not a leak: keep flags, shorten
+    paths to their last part, drop page addresses except Visaly's own
+    localhost and chrome://extensions."""
+    arg = str(arg)
+    if arg.startswith(("http://127.0.0.1", "chrome://")):
+        return arg
+    if arg.startswith(("http://", "https://")):
+        return "<web page>"
+    if "=" in arg and ("/" in arg or "\\" in arg):
+        flag, _, value = arg.partition("=")
+        return f"{flag}=.../{Path(value).name}"
+    if "/" in arg or "\\" in arg:
+        return f".../{Path(arg).name}"
+    return arg
+
+
+def record_launch(folder, caller, args, url=None, profile_directory=None,
+                  profile_name=None, system=None):
+    """Record EVERY browser launch Visaly makes, anywhere, with time,
+    caller and scrubbed arguments — so if a browser window pops up,
+    the diagnostics settle whether Visaly opened it and what did.
+    Never blocks the launch it records."""
+    try:
+        with _OPEN_LOCK:
+            session = _load_session(folder)
+            launch = {
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "caller": caller,
+                "profile_directory": profile_directory,
+                "profile_name": profile_name,
+                "url": url if url and (url.startswith("chrome://")
+                                       or "127.0.0.1" in url) else
+                       ("<web page>" if url else None),
+                "args": [_scrub_arg(a) for a in (args or [])],
+                "system": system,
+            }
+            session.setdefault("launches", []).append(launch)
+            session["launches"] = session["launches"][-50:]
+            _save_session(folder, session)
+            return launch
+    except Exception:
+        return None
 
 
 def choose_profile(folder, profiles, requested=None):
@@ -407,7 +453,8 @@ def place(folder, profile_directory=None, **_ignored):
     return prepare(folder, profile_directory=profile_directory)
 
 
-def open_manage_extensions(folder, opener=None, explicit=False):
+def open_manage_extensions(folder, opener=None, explicit=False,
+                           caller="portal button: Open Manage extensions"):
     """Open Manage extensions in the chosen profile — once.
 
     The ONLY portal path that launches Chrome, and only when the
@@ -439,19 +486,14 @@ def open_manage_extensions(folder, opener=None, explicit=False):
         helper.copy_to_clipboard(str(staged))
     directory = (chosen or {}).get("directory")
     args = helper.launch_command(chrome, directory, url)
-    with _OPEN_LOCK:
-        helper.open_extensions_page(chrome, directory, runner=opener,
-                                    url=url)
-        session = _load_session(folder)
-        session["chosen_directory"] = directory
-        launch = {
-            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "profile_directory": directory,
-            "profile_name": (chosen or {}).get("name"),
-            "url": url, "args": args[1:], "system": helper.system_name(),
-        }
-        session.setdefault("launches", []).append(launch)
-        _save_session(folder, session)
+    helper.open_extensions_page(chrome, directory, runner=opener, url=url)
+    launch = record_launch(folder, caller, args[1:], url=url,
+                           profile_directory=directory,
+                           profile_name=(chosen or {}).get("name"),
+                           system=helper.system_name())
+    session = _load_session(folder)
+    session["chosen_directory"] = directory
+    _save_session(folder, session)
     return {"opened": True, "chosen_profile": chosen, "url": url,
             "launch": launch,
             "launch_count": len(session["launches"])}
@@ -461,7 +503,7 @@ def copy_folder_path(folder=None):
     """Re-copy the staged folder path (the clipboard may have been
     overwritten since prepare). Never opens Chrome or a file window:
     revealing the folder in Finder/Explorer would add exactly the
-    popup chaos the person complained about, and the animated picture
+    popup chaos the person complained about, and the still picture
     plus this copy button already prove the folder exists."""
     helper = _helper()
     staged = helper.stage()

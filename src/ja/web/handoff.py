@@ -1229,7 +1229,7 @@ def _resume_others(host, exclude):
                 for kept in waiting:
                     seen.add(kept["app_id"])
                     try:
-                        open_filled(kept["app_id"])
+                        open_filled(kept["app_id"], caller="walker: resume after sign-in")
                     except ValueError:
                         pass  # parked again with its reason; the next one still goes
         finally:
@@ -1673,10 +1673,18 @@ def browser_args(own, folder, url):
             "--no-first-run", "--no-default-browser-check", url]
 
 
-def launch(home, url, folder):
+def launch(home, url, folder, caller="walker: open filled form"):
     """Open the posting in Visaly's browser."""
     binary, own = browser_binary(), profile()
     own.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:  # evidence: every browser launch, with who asked for it
+        from .. import extension_place  # noqa: PLC0415
+
+        extension_place.record_launch(
+            state.folder(), caller, browser_args(own, folder, url),
+            url=url, profile_directory=own.name)
+    except Exception:  # noqa: BLE001 - the record never blocks the form
+        pass
     if sys.platform == "darwin":
         # opened the way a person opens an app, so a new window comes to the front; when this
         # browser is already open it only gains a tab
@@ -1739,7 +1747,8 @@ def eures_message(how):
             f"posting says: {how.get('text') or 'not stated. Open the posting on EURES to see.'}")
 
 
-def open_filled(app_id, say=lambda text: None):
+def open_filled(app_id, say=lambda text: None,
+                caller="walker: open filled form"):
     """Open the form in a plain browser whose helper fills it in. Returns what the helper
     did. No program drives the browser: nothing here can press Submit."""
     data = payload(app_id)
@@ -1769,7 +1778,7 @@ def open_filled(app_id, say=lambda text: None):
     say(f"Opening the employer's form in {name}")
     started, again = time.time(), False
     try:
-        launch(home, data["url"], folder)
+        launch(home, data["url"], folder, caller=caller)
         while True:
             with _lock:
                 slot = dict(_slots[app_id])
@@ -1781,7 +1790,8 @@ def open_filled(app_id, say=lambda text: None):
                 # nobody picked the page up: a browser that has just started (or updated its
                 # helper) can miss its first page. Open it once more; it is filled there.
                 again = True
-                launch(home, data["url"], folder)
+                launch(home, data["url"], folder,
+                       caller="walker: retry, form not picked up")
             if _stale.get(home, 0) > started and waited > 4:
                 raise ValueError(
                     f"Visaly was updated. Close Visaly's browser once ({close_hint()}) "

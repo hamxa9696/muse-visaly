@@ -160,7 +160,8 @@ class FillSessionTests(unittest.TestCase):
             self.park(app=app, url=f"https://acme.wd3.myworkdayjobs.com/job/{app[-1]}")
         self.park(app="APP-dddddd", url="https://other.example.com/apply")
         opened = []
-        def fake_open(app_id):
+        def fake_open(app_id, caller=None):
+            assert caller == "walker: resume after sign-in", caller
             opened.append(app_id)
             fillsession.record_result(self.folder, app_id, {"ok": True, "filled": 1})
             return {"ok": True}

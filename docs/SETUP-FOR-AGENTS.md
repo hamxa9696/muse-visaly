@@ -44,7 +44,8 @@ person can copy to you if anything stops.
    asks once which Chrome profile the person uses for job sites (only when
    there are several, before opening anything), opens that exact profile —
    never a test browser, never Chrome's profile picker — and shows one
-   click at a time with an animated picture of where it is. Chrome opens
+   screen with short lines and still pictures that never change
+   by themselves (manual picture tabs only). Chrome opens
    only from the one explicit button "Open Manage extensions in my
    Chrome", once per click — never from polling, check-again or
    re-entering the screen. Teach the route explicitly: ⋮ menu top right
@@ -87,7 +88,7 @@ of the Chrome-extension guide — never compress the whole sequence into
 
 ```
 🧩  Visaly in your Chrome
-      ↓  one click at a time, pictures show where
+      ↓  one screen, pictures never swap
 📝  Forms fill as they open
 
 1. In Chrome: ⋮ menu (top right) → Extensions → Manage extensions.

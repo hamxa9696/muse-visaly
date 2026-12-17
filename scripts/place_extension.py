@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
 import urllib.request
 from pathlib import Path
 
@@ -163,6 +164,41 @@ def open_extensions_page(chrome, profile_directory=None, runner=None,
     (runner or subprocess.Popen)(
         launch_command(chrome, profile_directory, url))
     return True
+
+
+def record_launch(caller, args, url="chrome://extensions",
+                  profile_directory=None):
+    """Append this launch to Visaly's diagnostics record (time, caller,
+    arguments) in the data folder, so a browser window that pops up
+    can always be traced to what opened it. Never blocks the launch."""
+    try:
+        root = Path(os.environ.get("JA_DATA_HOME",
+                                   "~/job-apply-data")).expanduser()
+        path = root / "chrome-extension-install-session.json"
+        try:
+            session = json.loads(path.read_text("utf-8"))
+            if not isinstance(session, dict):
+                session = {}
+        except Exception:
+            session = {}
+        session.setdefault("launches", []).append({
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "caller": caller,
+            "profile_directory": profile_directory,
+            "profile_name": None,
+            "url": url,
+            "args": [str(a) for a in args],
+            "system": system_name(),
+        })
+        session["launches"] = session["launches"][-50:]
+        root.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(session, indent=1) + "\n", "utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except Exception:
+        pass
 
 
 def launch_test_profile(chrome, staged, profile=None, runner=None):
@@ -450,6 +486,9 @@ def main(argv=None):
                               system, chosen["name"] if chosen else None)))
         return 2
     if args.test_profile:
+        record_launch("script: place_extension.py --test-profile",
+                      ["--load-extension=.../Visaly-extension"],
+                      url="chrome://extensions")
         profile = launch_test_profile(chrome, staged)
         print(f"🧪 Test Chrome opened with the extension loaded "
               f"(throwaway profile {profile}; your own Chrome untouched).")
@@ -464,6 +503,10 @@ def main(argv=None):
         return 2
     copied = copy_to_clipboard(str(staged), system)
     if not args.no_open:
+        record_launch("script: place_extension.py run by hand",
+                      launch_command(
+                          chrome, chosen["directory"] if chosen else None)[1:],
+                      profile_directory=chosen["directory"] if chosen else None)
         open_extensions_page(
             chrome, chosen["directory"] if chosen else None)
         print("🌐 Chrome opened at its extensions page"

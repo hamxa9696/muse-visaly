@@ -143,8 +143,8 @@ interim nicety, not a strategy.
 ## Install from the Visaly portal (the normal way)
 
 Visaly's own pages carry an **“Add Visaly to your Chrome”** guide (set-up
-page and Settings): one click at a time, each with an animated picture of
-the exact Chrome control. The one truthful sequence everywhere (portal,
+page and Settings): one screen: short lines in order, still pictures switched
+only by clicking their names, never by a timer. The one truthful sequence everywhere (portal,
 Settings, script output, docs) is: choose your Chrome profile (only when
 you have several — asked once, before anything opens, then remembered) →
 Developer mode on → Load unpacked → choose the Visaly-extension folder →

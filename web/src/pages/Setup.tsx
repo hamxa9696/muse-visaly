@@ -178,7 +178,6 @@ function CheckingCard({ guide }: { guide: ReturnType<typeof useApi<Guide>> }) {
       <div className="indeterminate mt-4 h-2 rounded-full bg-canvas" aria-hidden="true" />
       {!guide.loading && <button className="btn btn-primary mt-4" onClick={() => guide.reload()}>
         <RefreshCw className="size-4" />Check again</button>}
-      <div className="mt-5"><ExtensionInstall onChange={guide.reload} /></div>
     </section>
   );
 }
@@ -234,8 +233,13 @@ function SetupWelcome({ guide, go, startIndex }:
           <button className="btn btn-ghost" onClick={() => go({ kind: "details" })}>
             Go to your details</button>
         </div>
-        {!extensionDone && <div className="mt-5">
-          <ExtensionInstall onChange={guide.reload} /></div>}
+        {!extensionDone && (
+          <div className="mt-5">
+            <button className="btn btn-primary h-12 px-6 text-base"
+              onClick={() => go({ kind: "setup",
+                index: data.steps.findIndex((s) => s.key === "extension") })}>
+              Add Visaly to Chrome</button>
+          </div>)}
       </div>
     </section>
   );
@@ -264,6 +268,16 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
   const next = () => go(index + 1 < total
     ? { kind: "setup", index: index + 1 } : { kind: "summary" });
   const back = () => go(index === 0 ? { kind: "welcome" } : { kind: "setup", index: index - 1 }, -1);
+  // Extension step: the guide IS the screen. One micro-step, one still
+  // picture, one line, one button — nothing stacked above or below.
+  if (step.key === "extension" && step.state !== "done") {
+    return (
+      <div className="mt-6">
+        <ExtensionInstall onChange={guide.reload} />
+        <button className="btn btn-ghost" onClick={back}>← Back to set-up steps</button>
+      </div>
+    );
+  }
   return (
     <section aria-label={`Set-up step ${step.number}: ${step.title}`}
       className="card relative mt-6 overflow-hidden p-6">
@@ -310,8 +324,6 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
         </>)}
 
         <div className="mt-5">
-          {step.key === "extension" && step.state !== "done" && (
-            <ExtensionInstall onChange={guide.reload} />)}
           {step.key === "writer" && step.state !== "done" && (
             <WriterPicker onPicked={() => { guide.reload(); reloadStatus(); }} />)}
           {step.key === "about-you" && step.state !== "done" && (

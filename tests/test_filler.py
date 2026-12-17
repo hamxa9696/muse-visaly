@@ -124,7 +124,8 @@ class HelperRulesTests(unittest.TestCase):
         data = {"app": "APP-1", "url": "https://jobs.example.com/view/1"}
         with mock.patch.object(handoff, "payload", return_value=data), \
                 mock.patch.object(handoff, "tidy"), mock.patch.object(handoff, "_front"), \
-                mock.patch.object(handoff, "launch", side_effect=lambda *a: launched.append(a)), \
+                mock.patch.object(handoff, "launch",
+                                  side_effect=lambda *a, **k: launched.append((a, k))), \
                 mock.patch.object(handoff, "WAIT", 0):
             handoff._started_with().parent.mkdir(parents=True, exist_ok=True)
             handoff._started_with().write_text("older", "utf-8")
@@ -137,6 +138,8 @@ class HelperRulesTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "not filled in within two minutes"):
                     handoff.open_filled("APP-1")
             self.assertEqual(1, len(launched))
+            self.assertEqual("walker: open filled form",
+                             launched[0][1].get("caller"))
             self.assertEqual(handoff.build_of("window"), handoff._started_with().read_text("utf-8"))
 
     def test_a_confirmation_marks_a_handed_over_form_as_sent_once_and_only_from_its_site(self):
@@ -1175,7 +1178,7 @@ class HelperInABrowserTests(unittest.TestCase):
     opens, means, offered, matched, operated = None, {}, [], [], []
 
     @classmethod
-    def launch(cls, home, url, folder):
+    def launch(cls, home, url, folder, caller=None):
         for address in [url, *cls.also]:
             if cls.later is not None:  # Playwright is the test thread's: it opens them there
                 cls.later.append(address)

@@ -33,8 +33,9 @@ anything wrong.
 
 ## 4. Add Visaly to Chrome
 
-Visaly shows one click at a time, with an animated picture of exactly
-where to go. If you have more than one Chrome profile, Visaly asks once
+Visaly shows every click on one screen, in order, with still
+pictures that never change by themselves — you switch pictures
+by clicking their names. If you have more than one Chrome profile, Visaly asks once
 which one you use for job sites — before opening anything. Chrome then
 opens only when you click the one button **“Open Manage extensions in my
 Chrome”**, in that exact profile, so Chrome never asks you to pick and no

@@ -1849,7 +1849,17 @@ def _running():
 def _open_later(url, seconds=4):
     import webbrowser  # noqa: PLC0415
 
-    threading.Timer(seconds, lambda: webbrowser.open(url)).start()
+    def show():
+        try:  # evidence: every browser launch, with who asked for it
+            from .. import extension_place  # noqa: PLC0415
+
+            extension_place.record_launch(
+                None, "app start: open Visaly dashboard", [url], url=url)
+        except Exception:  # noqa: BLE001 - never block the dashboard
+            pass
+        webbrowser.open(url)
+
+    threading.Timer(seconds, show).start()
 
 
 def main():
