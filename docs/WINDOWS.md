@@ -126,6 +126,11 @@ and 375.
 Not yet run on a real Windows PC, so these need a first check there:
 
 - `uninstall.ps1` end to end.
+- The guided Chrome-extension install with several Chrome profiles: profile
+  cards show names only, choosing one opens that exact profile at
+  chrome://extensions with no profile picker, Developer-mode detection
+  reads the chosen profile's Preferences, and the folder step's paste into
+  the folder box + Select Folder lands Visaly in that profile.
 - The form helper filling a real employer's form in Visaly's browser, and a second launch
   adding a tab.
 - The local writer: installing Ollama and its model from the Writer step.

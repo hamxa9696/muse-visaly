@@ -142,16 +142,26 @@ interim nicety, not a strategy.
 
 ## Install from the Visaly portal (the normal way)
 
-Visaly's own pages carry an **“Add Visaly to your Chrome”** card (set-up
-page and Settings). One click there runs the placement helper on this
-computer: it rebuilds/stages the extension, copies the folder path to
-the clipboard, opens Chrome at `chrome://extensions`, and shows the
-visual steps plus the pairing code. The person then only clicks
-Yes/Allow: Developer mode → Load unpacked → choose the folder → pair →
-Allow on employer sites. “Check again” verifies from Chrome's own
-profile record. The endpoint takes no input at all — no request value
-reaches a command or a path — and sits behind the dashboard's
-`x-visaly-app` CSRF header like every `/api/` call.
+Visaly's own pages carry an **“Add Visaly to your Chrome”** guide (set-up
+page and Settings): one click at a time, each with an animated picture of
+the exact Chrome control. The one truthful sequence everywhere (portal,
+Settings, script output, docs) is: choose your Chrome profile (only when
+you have several — asked once, before anything opens, then remembered) →
+Developer mode on → Load unpacked → choose the Visaly-extension folder →
+pair → Allow on employer sites → done. Visaly rebuilds/stages the
+extension, copies the folder path to the clipboard, and opens the person's
+own already-used profile at `chrome://extensions` via a validated
+`--profile-directory`, so Chrome never shows its "which profile?" picker
+and no test browser opens in the normal flow. Profile names come from
+Chrome's Local State so the person can recognise theirs; email addresses
+are never read out or stored, and cookies/history/passwords are never
+touched. Steps auto-advance on real proof (Developer-mode switch,
+extension present in the chosen profile, paired hello, Allow granted);
+"Load unpacked" has no readable proof, so it is confirmed by the person
+and labelled as such. One click opens Chrome once — polling and
+re-renders never reopen it. The endpoint's only input is an optional
+profile directory, validated against the enumerated profiles before it
+can reach a command, behind the dashboard's `x-visaly-app` CSRF header.
 
 When the extension is published, set `VISALY_EXTENSION_STORE_URL`
 (or `extension.store_url` in `policy.json`) to the Chrome Web Store
@@ -168,12 +178,16 @@ Double-click **`Place Extension.command`** (Mac) or
     python3 scripts/place_extension.py        # Windows: py scripts\place_extension.py
 
 It rebuilds the extension, stages it in a stable `~/Visaly-extension`
-folder, copies that folder's path to the clipboard, opens Chrome at
-`chrome://extensions`, and prints the three clicks only the person can
-make: Developer mode on → **Load unpacked** → choose the folder (path
-already copied, just paste). Then pair in Options
-(`ja forms extension-pairing` shows port + code) and **Allow Visaly on
-employer sites**. Verify afterwards with
+folder, copies that folder's path to the clipboard, opens the person's
+own Chrome profile at `chrome://extensions`, and prints the clicks only
+the person can make, one at a time: Developer mode on → **Load
+unpacked** → choose the folder (path already copied; Mac Cmd+Shift+G
+then paste, Windows paste into the folder box) → pair in Options
+(`ja forms extension-pairing` shows port + code) → **Allow Visaly on
+employer sites**. With several Chrome profiles it refuses to guess:
+`--list-profiles` shows them (names only) and `--profile "Profile 1"`
+opens exactly that one; a single profile is used silently. Verify
+afterwards with
 `python3 scripts/place_extension.py --check` (reads Chrome's own
 profile record and whether Visaly answers). For a quick look without
 touching your own Chrome: `--test-profile` launches a throwaway Chrome
@@ -190,8 +204,21 @@ is never the default, and is not a way around a person's choice.
 
 ## Chrome Web Store checklist (when publishing)
 
-- [ ] Developer account, one-time fee, identity verification.
-- [ ] `python3 extension/build.py --zip`; upload `visaly-extension.zip`.
+A Chrome Web Store listing — **unlisted** is enough — is the only true
+one-click route: Add to Chrome → Add extension, with no Developer mode,
+no Load unpacked and no folder to choose. Until it exists, the guided
+unpacked sequence above is the honest route; nothing in Visaly can
+silently install an unpacked extension, and it must never pretend
+otherwise. This checklist is preparation only: do not publish or create
+accounts without the owner's explicit go-ahead.
+
+- [ ] Owner decision: publish unlisted; developer account, one-time fee,
+      identity verification (owner's own account and payment).
+- [ ] `python3 extension/build.py --zip`; upload `visaly-extension.zip`
+      as an unlisted item; keep the listing URL for
+      `VISALY_EXTENSION_STORE_URL` / policy.json `extension.store_url`
+      (the portal then opens the listing in the chosen profile and the
+      guide collapses to Add → pair → Allow).
 - [ ] Privacy policy URL stating: data goes only to the local Visaly app;
       no collection, no sale, no remote code.
 - [ ] Permission justifications (table above); single-purpose statement:
@@ -202,6 +229,9 @@ is never the default, and is not a way around a person's choice.
       open a sample form; note the localhost dependency up front.
 - [ ] Expect review questions on optional broad host access — the
       activeTab path is the answer; keep the grant optional.
+- [ ] After approval: verify Add to Chrome in a multi-profile Chrome
+      lands in the chosen profile, then retire the Developer-mode steps
+      from the guide for store installs.
 
 ## Firefox and Safari notes
 

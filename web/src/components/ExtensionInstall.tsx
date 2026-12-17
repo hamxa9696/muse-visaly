@@ -1,24 +1,95 @@
-import { Check, Puzzle } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Check, Chrome, FolderOpen, MousePointerClick, Puzzle, RefreshCw } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, useApi } from "../api";
 import { Spinner, useToast } from "./ui";
 
-type Status = { installed: boolean; profiles: string[]; store_url: string | null;
-  staged_folder: string; chrome_found: boolean; honest_limit: string };
-type Placed = { mode: "store" | "unpacked"; opened: boolean; steps: string[];
+type Profile = { directory: string; name: string };
+type Status = {
+  installed: boolean; installed_in_chosen: boolean; profiles: string[];
+  chrome_profiles: Profile[]; chosen_profile: Profile | null;
+  needs_profile_choice: boolean; developer_mode: boolean | null;
+  paired: boolean; permission_state: string | null;
+  system: "mac" | "windows" | "other"; store_url: string | null;
+  staged_folder: string; chrome_found: boolean; honest_limit: string;
+  guide: { current: string | null; complete: boolean;
+    steps: { key: string; state: string }[] };
+};
+type Placed = { mode: "store" | "unpacked" | "choose-profile";
+  opened: boolean; already_open?: boolean; steps?: string[];
   staged_folder?: string; path_copied?: boolean; honest_limit?: string;
+  chosen_profile?: Profile | null; chrome_profiles?: Profile[];
   pairing?: { port: number; code: string } };
 
-/** Portal entry for the Chrome extension. One click here does everything
- * Chrome allows a script to do; the person's own Yes/Allow clicks finish
- * it, because Chrome cannot silently install an unpacked extension. */
+const LABELS: Record<string, string> = {
+  profile: "Your Chrome profile", developer: "Developer mode switch",
+  load: "Load unpacked", folder: "Choose the folder",
+  add: "Add to Chrome", pair: "Pair with Visaly",
+  allow: "Allow on employer sites", done: "Done",
+};
+
+/** Guided Chrome-extension install: one click at a time, with an animated
+ * picture of the exact Chrome control, in the person's own profile.
+ *
+ * Visaly opens that exact profile (validated --profile-directory), so
+ * Chrome never shows its "which profile?" picker and never opens a test
+ * browser. Polling only reads status; Chrome opens once per explicit
+ * click here, never on a re-render. Steps advance on real proof where
+ * Chrome exposes it; the one click Chrome cannot report (Load unpacked)
+ * is confirmed by the person and labelled as such. */
 export default function ExtensionInstall({ onChange }: { onChange?: () => void } = {}) {
-  const { data, error, loading, reload } = useApi<Status>("/setup/extension");
+  const { data, error, loading, reload } = useApi<Status>("/setup/extension", 3000);
   const toast = useToast();
+  const reduce = useReducedMotion();
   const [busy, setBusy] = useState(false);
   const [placed, setPlaced] = useState<Placed | null>(null);
-  const checkAgain = async () => { await reload(); onChange?.(); };
-  // Never disappear: a missing card was read as "no extension option".
+  const [started, setStarted] = useState(false);
+  const [manual, setManual] = useState<Set<string>>(new Set());
+  const [view, setView] = useState<string | null>(null);
+  const openedOnce = useRef(false);
+
+  const store = Boolean(data?.store_url);
+  const order = useMemo(() => store
+    ? ["profile", "add", "pair", "allow", "done"]
+    : ["profile", "developer", "load", "folder", "pair", "allow", "done"],
+  [store]);
+
+  const done = useMemo(() => {
+    const proof: Record<string, boolean> = {};
+    for (const s of data?.guide.steps ?? []) proof[s.key] = s.state === "done";
+    // Derive from the raw proof fields too, so the guide never stalls
+    // on a stale or partial guide payload.
+    if (data) {
+      proof.profile = Boolean(data.chosen_profile) || !data.needs_profile_choice;
+      proof.developer = proof.developer || data.developer_mode === true || data.installed;
+      proof.load = proof.load || data.installed;
+      proof.folder = proof.folder || data.installed;
+      proof.pair = proof.pair || data.paired;
+      proof.allow = proof.allow || data.permission_state === "granted";
+      proof.done = Boolean(data.installed && data.paired
+        && data.permission_state === "granted");
+    }
+    if (store) proof.add = Boolean(data?.installed);
+    for (const key of manual) proof[key] = true;
+    // Installed in the chosen profile proves the folder was chosen.
+    if (data?.installed_in_chosen) { proof.developer = true; proof.load = true; proof.folder = true; }
+    return proof;
+  }, [data, manual, store]);
+
+  const firstOpen = order.find((k) => !done[k]) ?? "done";
+  const current = view && order.includes(view) ? view : firstOpen;
+  const index = order.indexOf(current);
+
+  // Auto-advance: when proof turns the viewed step done, follow it.
+  const wasDone = useRef(false);
+  useEffect(() => {
+    if (done[current] && !wasDone.current && view === current && current !== "done") {
+      const t = setTimeout(() => setView(null), reduce ? 0 : 900);
+      return () => clearTimeout(t);
+    }
+    wasDone.current = Boolean(done[current]);
+  }, [done, current, view, reduce]);
+
   if (!data) return (
     <section aria-label="Add Visaly to Chrome" className="card mb-4 p-5">
       <h2 className="flex items-center gap-2 text-lg font-semibold">
@@ -27,21 +98,39 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         {loading ? <><Spinner className="size-4" />Visaly is checking Chrome…</>
           : <>Visaly could not check Chrome just now{error ? `: ${error}` : ""}.</>}
       </p>
-      {!loading && <button className="btn btn-primary mt-3" onClick={checkAgain}>Check again</button>}
+      {!loading && <button className="btn btn-primary mt-3" onClick={() => reload()}>Check again</button>}
     </section>
   );
 
-  const start = async () => {
+  const complete = Boolean(done.done);
+  const showGuide = started || complete || data.needs_profile_choice
+    || (data.installed && !complete);
+
+  const place = async (body: Record<string, unknown>, reopen = false, fetchOnly = false) => {
+    if (busy) return;
+    if (openedOnce.current && !reopen && !fetchOnly && !body.profile_directory) {
+      setStarted(true); return; // one click = one open; never reopen on poll/render
+    }
     setBusy(true);
     try {
-      const result = await api<Placed>("/setup/extension/place", {});
-      setPlaced(result); onChange?.();
-      toast(result.mode === "store"
-        ? "Chrome opened at Visaly's page — click Add to Chrome"
-        : "Chrome opened — three clicks and it is in", "ok");
+      const result = await api<Placed>("/setup/extension/place",
+        reopen ? { ...body, force_open: true } : body);
+      setPlaced(result); setStarted(true); setView(null);
+      if (result.opened) openedOnce.current = true;
+      onChange?.(); await reload();
+      toast(result.mode === "choose-profile"
+        ? "Pick your Chrome profile first — nothing has opened yet"
+        : result.already_open
+          ? "Chrome is already open at the right page"
+          : store ? "Chrome opened at Visaly's page — click Add to Chrome"
+            : `Chrome opened${result.chosen_profile ? ` in your “${result.chosen_profile.name}” profile` : ""} — follow the one click below`, "ok");
     } catch (e) { toast((e as Error).message, "error"); }
     finally { setBusy(false); }
   };
+
+  const checkAgain = async () => { await reload(); onChange?.(); };
+  const confirm = (key: string) =>
+    setManual((prev) => new Set(prev).add(key));
 
   return (
     <section aria-label="Add Visaly to Chrome" className="card mb-4 p-5">
@@ -49,50 +138,456 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         <Puzzle className="size-5 text-teal" />Add Visaly to your Chrome</h2>
       <p className="mt-1 text-sm text-muted">
         This lets Visaly fill forms in your own Chrome, where you are already
-        signed in. Click the button and Visaly does everything it can itself;
-        you only click Yes / Allow.
+        signed in. Visaly opens your Chrome profile for you — no new browser,
+        no “which profile?” question from Chrome. Chrome then asks for a few
+        clicks only you can make; Visaly shows <strong>one at a time</strong>,
+        with a picture of exactly where to click.
       </p>
-      {data.installed ? (
-        <p className="mt-3 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
+
+      {complete ? (
+        <p className="mt-3 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800" role="status">
           <Check className="size-4" />Visaly is in your Chrome
-          {data.profiles.length ? ` (${data.profiles.join(", ")})` : ""}.</p>
-      ) : (
-        <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-          👆 {data.store_url
-            ? "Chrome will ask once: “Add to Chrome”, then “Add extension”."
-            : "Chrome cannot silently install an unpacked extension, so after " +
-              "the button you make three clicks: Developer mode, Load unpacked, " +
-              "choose the folder (its path is copied for you). Then Allow."}
+          {data.chosen_profile ? ` (“${data.chosen_profile.name}” profile)` : ""},
+          paired, and allowed on employer sites. Forms fill as they open.
         </p>
-      )}
-      {!data.chrome_found && (
-        <p className="mt-2 text-sm text-rose-700">
-          Google Chrome was not found on this computer yet. Install Chrome first.</p>)}
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button className="btn btn-primary" disabled={busy} onClick={start}>
-          {busy ? <><Spinner className="size-4" />Getting Chrome ready…</>
-            : data.installed ? "Open Chrome set-up again" : "Add Visaly to Chrome"}</button>
-        <button className="btn btn-ghost" onClick={checkAgain}>Check again</button>
-      </div>
-      {placed && (
-        <div className="mt-4 rounded-2xl bg-canvas p-4">
-          <div aria-hidden="true" className="mb-3 text-center text-base leading-8">
-            <div>🧩 Visaly in Chrome</div><div>↓ you click Yes / Allow</div>
-            <div>📝 Forms fill as they open</div>
+      ) : !showGuide && (
+        <>
+          {data.chosen_profile && (
+            <p className="mt-3 rounded-xl bg-canvas p-3 text-sm">
+              Visaly will open your <strong>“{data.chosen_profile.name}”</strong> Chrome
+              profile — the one you already use.
+            </p>)}
+          {!data.chrome_found && (
+            <p className="mt-2 text-sm text-rose-700">
+              Google Chrome was not found on this computer yet. Install Chrome first.</p>)}
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button className="btn btn-primary" disabled={busy || !data.chrome_found}
+              onClick={() => place({})}>
+              {busy ? <><Spinner className="size-4" />Getting Chrome ready…</>
+                : <><Chrome className="size-4" />Open my Chrome and start</>}
+            </button>
+            <button className="btn btn-ghost" onClick={checkAgain}>Check again</button>
           </div>
-          <ol className="list-decimal space-y-1 pl-5 text-sm">
-            {placed.steps.map((line, i) => <li key={i}>{line}</li>)}
+        </>
+      )}
+
+      {showGuide && !complete && (
+        <div className="mt-4" data-guide-step={current}>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+              Step {index + 1} of {order.length} · {LABELS[current]}</p>
+            <p className="text-xs text-muted" role="status">
+              Visaly checks by itself — this moves on when the click is done.</p>
+          </div>
+          <ol className="mt-2 flex flex-wrap gap-1.5" aria-label="Chrome set-up progress">
+            {order.map((key, i) => (
+              <li key={key}>
+                <button type="button" disabled={i > index && !done[key]}
+                  onClick={() => setView(key)} aria-current={key === current ? "step" : undefined}
+                  className={`chip h-7 px-2.5 text-xs transition ${key === current
+                    ? "bg-teal-600 text-white"
+                    : done[key] ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                      : "bg-white text-muted ring-1 ring-line"}`}>
+                  {done[key] && key !== current ? <Check className="size-3" /> : null}
+                  {LABELS[key]}
+                </button>
+              </li>))}
           </ol>
-          {placed.pairing && (
-            <p className="mt-3 text-sm">Pairing code for Visaly's set-up page in Chrome:
-              {" "}<code className="select-all rounded bg-white px-2 py-0.5 font-semibold">
-                {placed.pairing.code}</code>
-              <span className="block text-xs text-muted">
-                Port {placed.pairing.port}. This code never leaves this computer.</span></p>)}
-          {placed.honest_limit && (
-            <p className="mt-2 text-xs text-muted">{placed.honest_limit}</p>)}
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-canvas ring-1 ring-inset ring-line"
+            role="progressbar" aria-valuenow={Math.round(((index) / (order.length - 1)) * 100)}
+            aria-valuemin={0} aria-valuemax={100} aria-label="Chrome set-up progress">
+            <motion.div className="h-full rounded-full brand-gradient"
+              animate={{ width: `${(index / (order.length - 1)) * 100}%` }}
+              transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 90, damping: 20 }} />
+          </div>
+
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={current}
+              initial={reduce ? false : { opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={reduce ? undefined : { opacity: 0, x: -24 }}
+              transition={{ duration: reduce ? 0 : 0.25, ease: "easeOut" }}>
+              <GuideStep step={current} data={data} placed={placed} busy={busy}
+                onPickProfile={(p) => place({ profile_directory: p.directory })}
+                onConfirm={confirm} onCheck={checkAgain}
+                onGetPairing={() => place({}, false, true)}
+                onReopen={() => place({}, true)} />
+            </motion.div>
+          </AnimatePresence>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button className="btn btn-ghost" disabled={index === 0}
+              onClick={() => setView(order[Math.max(0, index - 1)])}>
+              <ArrowLeft className="size-4" />Back</button>
+            <button className="btn btn-ghost" onClick={checkAgain}>
+              <RefreshCw className="size-4" />I did it — check again</button>
+            {data.chosen_profile && data.chrome_profiles.length > 1
+              && current !== "profile" && (
+              <button className="btn btn-ghost text-sm" onClick={() => setView("profile")}>
+                Use a different Chrome profile</button>)}
+          </div>
+          <p className="mt-3 text-xs text-muted">{data.honest_limit}</p>
         </div>
       )}
     </section>
+  );
+}
+
+function GuideStep({ step, data, placed, busy, onPickProfile, onConfirm,
+  onCheck, onGetPairing, onReopen }: {
+  step: string; data: Status; placed: Placed | null; busy: boolean;
+  onPickProfile: (p: Profile) => void; onConfirm: (k: string) => void;
+  onCheck: () => void; onGetPairing: () => void; onReopen: () => void;
+}) {
+  const profileName = data.chosen_profile?.name;
+  if (step === "profile") return (
+    <div className="mt-4">
+      <h3 className="text-base font-semibold">Which Chrome profile do you use for job sites?</h3>
+      <p className="mt-1 text-sm text-muted">
+        Pick it once. Nothing has opened yet — Visaly will open exactly this
+        profile, so Chrome will not ask you to choose. Visaly remembers it.</p>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        {data.chrome_profiles.map((p) => (
+          <button key={p.directory} type="button" disabled={busy}
+            onClick={() => onPickProfile(p)}
+            className="flex items-center gap-3 rounded-2xl bg-white p-4 text-left ring-1 ring-line transition hover:ring-teal-400 focus-visible:ring-2 focus-visible:ring-teal-500">
+            <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-full brand-gradient text-lg font-bold text-white">
+              {p.name.trim().charAt(0).toUpperCase() || "?"}</span>
+            <span className="min-w-0">
+              <span className="block truncate font-semibold">{p.name}</span>
+              <span className="block text-xs text-muted">
+                {data.chosen_profile?.directory === p.directory
+                  ? "Chosen last time — click to open this one"
+                  : "Click to open this profile in Chrome"}</span>
+            </span>
+          </button>))}
+      </div>
+      {data.chrome_profiles.length === 0 && (
+        <p className="mt-3 text-sm text-muted">
+          No Chrome profiles found yet. Open Chrome once, then press
+          “I did it — check again”.</p>)}
+    </div>
+  );
+
+  if (step === "developer") return (
+    <StepShell title="Turn ON “Developer mode”"
+      body={<>In the Chrome page that opened{profileName ? <> in your <strong>“{profileName}”</strong> profile</> : null},
+        click the switch at the <strong>top right</strong>, next to the words
+        “Developer mode”. It is just a switch Chrome asks for until Visaly is
+        in the Chrome Web Store — you are not becoming a developer, and you
+        can turn it off again afterwards.</>}
+      picture={<ChromePicture highlight="developer" />}>
+      <Waiting text="Visaly is watching for the switch…" />
+      {data.developer_mode === null && (
+        <ManualConfirm label="I turned it on"
+          note="Chrome does not always tell Visaly about this switch, so you can confirm it yourself."
+          onConfirm={() => onConfirm("developer")} />)}
+      <Reopen busy={busy} onReopen={onReopen} />
+    </StepShell>
+  );
+
+  if (step === "load") return (
+    <StepShell title="Click “Load unpacked”"
+      body={<>Three buttons appeared at the <strong>top left</strong> of the
+        Chrome page. Click the first one: <strong>“Load unpacked”</strong>.</>}
+      picture={<ChromePicture highlight="load" />}>
+      <ManualConfirm label="I clicked “Load unpacked”"
+        note="Chrome cannot tell Visaly about this click, so confirm it here and Visaly shows the next one."
+        onConfirm={() => onConfirm("load")} />
+      <Reopen busy={busy} onReopen={onReopen} />
+    </StepShell>
+  );
+
+  if (step === "folder") return (
+    <StepShell title="Choose the Visaly-extension folder"
+      body={data.system === "mac"
+        ? <>A folder window opened. Press <strong>⌘ Cmd + Shift + G</strong>,
+            paste the path Visaly already copied for you, press
+            <strong> Return</strong>, then click <strong>Select</strong>.</>
+        : data.system === "windows"
+          ? <>A folder window opened. Paste the path Visaly already copied
+              for you into the <strong>folder box at the bottom</strong>,
+              then click <strong>Select Folder</strong>.</>
+          : <>Choose the <strong>Visaly-extension</strong> folder. Its path
+              is already copied — just paste it.</>}
+      picture={<FolderPicture system={data.system}
+        path={placed?.staged_folder ?? data.staged_folder} />}>
+      <Waiting text="Visaly is watching for itself to appear in Chrome…" />
+      <button className="btn btn-ghost" onClick={onCheck}>Check again</button>
+    </StepShell>
+  );
+
+  if (step === "add") return (
+    <StepShell title="Click “Add to Chrome”"
+      body={<>Chrome opened Visaly's page{profileName ? <> in your <strong>“{profileName}”</strong> profile</> : null}.
+        Click <strong>“Add to Chrome”</strong>, then <strong>“Add extension”</strong> when Chrome asks.</>}
+      picture={<ChromePicture highlight="add" />}>
+      <Waiting text="Visaly is watching for itself to appear in Chrome…" />
+      <Reopen busy={busy} onReopen={onReopen} />
+    </StepShell>
+  );
+
+  if (step === "pair") return (
+    <StepShell title="Paste this pairing code in Chrome"
+      body={<>Visaly opened its set-up page in Chrome. Paste the code below
+        there and click <strong>Save</strong>. It proves the extension is
+        talking to Visaly on this computer — the code never leaves it.</>}
+      picture={<PairPicture />}>
+      {placed?.pairing ? (
+        <p className="text-sm">Pairing code:{" "}
+          <code className="select-all rounded bg-canvas px-2 py-1 font-semibold">
+            {placed.pairing.code}</code>
+          <span className="block text-xs text-muted">Port {placed.pairing.port}.</span></p>
+      ) : (
+        <button className="btn btn-primary" disabled={busy} onClick={onGetPairing}>
+          {busy ? <Spinner className="size-4" /> : null}Show my pairing code</button>)}
+      <Waiting text="Visaly is listening for the extension to say hello…" />
+    </StepShell>
+  );
+
+  if (step === "allow") return (
+    <StepShell title="Click “Allow Visaly on employer sites”"
+      body={<>On Visaly's set-up page in Chrome, click
+        <strong> “Allow Visaly on employer sites”</strong>, then click
+        <strong> Allow</strong> when Chrome asks. This lets Visaly fill forms
+        as they open. You can turn it off any time in Chrome.</>}
+      picture={<AllowPicture />}>
+      <Waiting text="Visaly is watching for Chrome's Allow…" />
+      <button className="btn btn-ghost" onClick={onCheck}>I did it — check again</button>
+    </StepShell>
+  );
+
+  return (
+    <StepShell title="Done — Visaly is in your Chrome"
+      body={<>Visaly is installed{profileName ? <> in your <strong>“{profileName}”</strong> profile</> : null},
+        paired, and allowed on employer sites. Forms fill as they open;
+        you always check and press Submit yourself.</>}
+      picture={<DonePicture />}><></></StepShell>
+  );
+}
+
+function StepShell({ title, body, picture, children }: {
+  title: string; body: ReactNode; picture: ReactNode; children: ReactNode;
+}) {
+  return (
+    <div className="mt-4">
+      <h3 className="flex items-center gap-2 text-base font-semibold">
+        <MousePointerClick className="size-5 text-teal" />{title}</h3>
+      <p className="mt-1 text-sm text-muted">{body}</p>
+      <div className="mt-3">{picture}</div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">{children}</div>
+    </div>
+  );
+}
+
+function Waiting({ text }: { text: string }) {
+  return <p className="flex items-center gap-2 text-sm text-muted" role="status">
+    <Spinner className="size-4" />{text}</p>;
+}
+
+function ManualConfirm({ label, note, onConfirm }: {
+  label: string; note: string; onConfirm: () => void;
+}) {
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <button className="btn btn-primary" onClick={onConfirm}>{label}</button>
+      <span className="text-xs text-muted">{note}</span>
+    </span>
+  );
+}
+
+function Reopen({ busy, onReopen }: { busy: boolean; onReopen: () => void }) {
+  return <button className="btn btn-ghost text-sm" disabled={busy} onClick={onReopen}>
+    Chrome page not open? Open it again</button>;
+}
+
+/** Pulsing ring + moving cursor on the exact control. Reduced motion
+ * keeps a still, clearly outlined highlight. */
+function Highlight({ children, className = "" }: { children: ReactNode; className?: string }) {
+  const reduce = useReducedMotion();
+  return (
+    <span className={`relative inline-flex ${className}`}>
+      <motion.span aria-hidden="true"
+        className="pointer-events-none absolute -inset-1.5 rounded-xl ring-[3px] ring-teal-500"
+        animate={reduce ? undefined : { scale: [1, 1.07, 1], opacity: [1, 0.55, 1] }}
+        transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }} />
+      {children}
+      <motion.span aria-hidden="true" className="pointer-events-none absolute -bottom-4 -right-3 text-teal-700"
+        animate={reduce ? undefined : { x: [6, 0, 6], y: [6, 0, 6] }}
+        transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }}>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M5 3l14 7-6.5 1.5L9 18z" /></svg>
+      </motion.span>
+    </span>
+  );
+}
+
+function WindowFrame({ title, url = "chrome://extensions", children }: { title: string; url?: string; children: ReactNode }) {
+  return (
+    <figure aria-label={`Picture of ${title}`} className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-line">
+      <div className="flex items-center gap-2 bg-[#dee1e6] px-3 py-2">
+        <span aria-hidden="true" className="flex gap-1.5">
+          <i className="size-2.5 rounded-full bg-[#f28b82]" />
+          <i className="size-2.5 rounded-full bg-[#fdd663]" />
+          <i className="size-2.5 rounded-full bg-[#81c995]" /></span>
+        <span className="rounded-t-lg bg-white px-3 py-1 text-xs text-[#3c4043]">{title}</span>
+      </div>
+      <div className="flex items-center gap-2 border-b border-[#e8eaed] px-3 py-1.5">
+        <span className="text-[#5f6368]">← → ⟳</span>
+        <span className="flex-1 truncate rounded-full bg-[#f1f3f4] px-3 py-1 text-xs text-[#3c4043]">
+          {url}</span>
+        <span aria-hidden="true" className="flex size-6 items-center justify-center rounded-full bg-teal-600 text-[10px] font-bold text-white">You</span>
+      </div>
+      <div className="bg-[#f8f9fa] p-4">{children}</div>
+    </figure>
+  );
+}
+
+function Toggle({ on }: { on: boolean }) {
+  return (
+    <span aria-hidden="true" className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${on ? "bg-[#1a73e8]" : "bg-[#bdc1c6]"}`}>
+      <span className={`absolute size-4 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
+    </span>
+  );
+}
+
+/** Faithful chrome://extensions page: heading, Developer mode switch at
+ * the top right, Load unpacked / Pack / Update at the top left. */
+function ChromePicture({ highlight }: { highlight: "developer" | "load" | "add" }) {
+  if (highlight === "add") return (
+    <WindowFrame title="Visaly form filler — Chrome Web Store">
+      <div className="flex items-center gap-3 rounded-xl bg-white p-4 ring-1 ring-[#e8eaed]">
+        <span className="flex size-12 items-center justify-center rounded-xl brand-gradient text-white">
+          <Puzzle className="size-6" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold text-[#202124]">Visaly form filler</span>
+          <span className="block text-xs text-[#5f6368]">Fills forms Visaly prepared. Never presses Submit.</span>
+        </span>
+        <Highlight><span className="rounded-full bg-[#1a73e8] px-4 py-2 text-sm font-medium text-white">Add to Chrome</span></Highlight>
+      </div>
+    </WindowFrame>
+  );
+  const devOn = highlight === "load";
+  return (
+    <WindowFrame title="Extensions">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-lg text-[#202124]">Extensions</span>
+        <span className="flex items-center gap-2 text-sm text-[#3c4043]">
+          Developer mode
+          {highlight === "developer"
+            ? <Highlight><Toggle on={false} /></Highlight>
+            : <Toggle on={devOn} />}
+        </span>
+      </div>
+      {devOn && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Highlight><span className="rounded-full bg-white px-3 py-1.5 text-sm text-[#1a73e8] ring-1 ring-[#dadce0]">Load unpacked</span></Highlight>
+          <span className="rounded-full bg-white px-3 py-1.5 text-sm text-[#1a73e8] ring-1 ring-[#dadce0]">Pack extension</span>
+          <span className="rounded-full bg-white px-3 py-1.5 text-sm text-[#1a73e8] ring-1 ring-[#dadce0]">Update</span>
+        </div>)}
+      <div className="mt-4 grid gap-2 sm:grid-cols-2" aria-hidden="true">
+        {["Your other extensions", "Another extension"].map((name, i) => (
+          <div key={name} className="rounded-xl bg-white p-3 ring-1 ring-[#e8eaed]">
+            <p className="text-sm font-medium text-[#202124]">{i === 0 && !devOn ? "Your extensions live here" : name}</p>
+            <p className="mt-1 text-xs text-[#5f6368]">
+              {i === 0 && !devOn ? "Visaly will appear here after the next clicks." : "Details · Remove"}</p>
+          </div>))}
+      </div>
+    </WindowFrame>
+  );
+}
+
+function FolderPicture({ system, path }: { system: string; path: string }) {
+  const mac = system === "mac";
+  return (
+    <figure aria-label="Picture of the folder window"
+      className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-line">
+      <div className="flex items-center gap-2 bg-[#dee1e6] px-3 py-2 text-xs text-[#3c4043]">
+        <FolderOpen className="size-4" />{mac ? "Select the extension directory" : "Select Folder"}
+      </div>
+      <div className="bg-[#f8f9fa] p-4">
+        {mac ? (
+          <div className="rounded-xl bg-white p-3 ring-1 ring-[#e8eaed]">
+            <p className="text-xs text-[#5f6368]">Go to the folder: <strong>⌘ Cmd + Shift + G</strong>, then paste</p>
+            <Highlight className="mt-2 w-full">
+              <span className="block w-full truncate rounded-lg bg-[#f1f3f4] px-3 py-2 text-left text-sm text-[#202124]">{path}</span>
+            </Highlight>
+            <p className="mt-3 text-right text-sm">
+              <span className="mr-2 rounded-md px-3 py-1.5 ring-1 ring-[#dadce0]">Cancel</span>
+              <span className="rounded-md bg-[#1a73e8] px-3 py-1.5 font-medium text-white">Select</span></p>
+          </div>
+        ) : (
+          <div className="rounded-xl bg-white p-3 ring-1 ring-[#e8eaed]">
+            <p className="text-xs text-[#5f6368]">Folder:</p>
+            <Highlight className="mt-1 w-full">
+              <span className="block w-full truncate rounded-lg bg-[#f1f3f4] px-3 py-2 text-left text-sm text-[#202124]">{path}</span>
+            </Highlight>
+            <p className="mt-3 text-right text-sm">
+              <span className="mr-2 rounded-md px-3 py-1.5 ring-1 ring-[#dadce0]">Cancel</span>
+              <span className="rounded-md bg-[#1a73e8] px-3 py-1.5 font-medium text-white">Select Folder</span></p>
+          </div>
+        )}
+      </div>
+    </figure>
+  );
+}
+
+function PairPicture() {
+  return (
+    <WindowFrame title="Visaly pairing" url="Visaly set-up page in Chrome">
+      <div className="rounded-xl bg-white p-4 ring-1 ring-[#e8eaed]">
+        <p className="font-semibold text-[#202124]">Step 1 — Pair with Visaly on this computer</p>
+        <div className="mt-3 flex flex-wrap items-end gap-2">
+          <label className="text-xs text-[#5f6368]">Port
+            <span className="mt-1 block rounded-lg bg-[#f1f3f4] px-3 py-2 text-sm text-[#202124]">8765</span></label>
+          <label className="min-w-44 flex-1 text-xs text-[#5f6368]">Pairing code
+            <Highlight className="mt-1 w-full">
+              <span className="block w-full rounded-lg bg-[#f1f3f4] px-3 py-2 text-sm text-[#80868b]">Paste the code here</span>
+            </Highlight></label>
+          <span className="rounded-full bg-[#1a73e8] px-4 py-2 text-sm font-medium text-white">Save and test</span>
+        </div>
+      </div>
+    </WindowFrame>
+  );
+}
+
+function AllowPicture() {
+  return (
+    <WindowFrame title="Visaly pairing" url="Visaly set-up page in Chrome">
+      <div className="relative rounded-xl bg-white p-4 pb-24 ring-1 ring-[#e8eaed]">
+        <p className="font-semibold text-[#202124]">Step 2 — Allow Visaly on employer sites</p>
+        <p className="mt-1 text-sm text-[#5f6368]">Forms fill as they open. You can turn this off any time.</p>
+        <div className="mt-3">
+          <Highlight><span className="rounded-full bg-[#1a73e8] px-4 py-2 text-sm font-medium text-white">
+            Allow Visaly on employer sites</span></Highlight>
+        </div>
+        <div aria-hidden="true" className="absolute bottom-3 right-3 w-56 rounded-xl bg-white p-3 shadow-lg ring-1 ring-[#dadce0]">
+          <p className="text-xs text-[#3c4043]">“Visaly form filler” wants to read and change data on employer sites.</p>
+          <p className="mt-2 text-right text-sm">
+            <span className="mr-2 text-[#1a73e8]">Cancel</span>
+            <span className="font-medium text-[#1a73e8]">Allow</span></p>
+        </div>
+      </div>
+    </WindowFrame>
+  );
+}
+
+function DonePicture() {
+  const reduce = useReducedMotion();
+  return (
+    <WindowFrame title="Extensions">
+      <div className="flex items-center gap-3 rounded-xl bg-white p-4 ring-1 ring-[#e8eaed]">
+        <motion.span initial={reduce ? false : { scale: 0.6, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ type: "spring", stiffness: 160, damping: 14 }}
+          className="flex size-12 items-center justify-center rounded-full bg-emerald-500 text-white">
+          <Check className="size-6" /></motion.span>
+        <span>
+          <span className="block font-semibold text-[#202124]">Visaly form filler</span>
+          <span className="block text-xs text-[#5f6368]">On · paired · allowed on employer sites</span>
+        </span>
+        <span className="ml-auto"><Toggle on /></span>
+      </div>
+    </WindowFrame>
   );
 }

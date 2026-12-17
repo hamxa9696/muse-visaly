@@ -50,11 +50,11 @@ STEPS = [
     },
     {
         "key": "extension", "icon": "🧩", "title": "Add Visaly to Chrome",
-        "plain": "This lets Visaly fill forms in your own Chrome, where you are already signed in.",
-        "who": "you", "permission": "Chrome will ask: allow Visaly on employer sites? Click Allow. You can turn this off any time.",
-        "visual": ["🧩  Visaly in Chrome", "      ↓  you click Allow", "📝  Forms fill as they open"],
-        "manual": ["Open the Visaly page in Chrome.", "Click Allow when Chrome asks.", "That is all."],
-        "prompt": "Set up the Visaly Chrome extension for me from the extension folder in this project. Pair it with Visaly on this computer yourself. Then show me the one Allow button I must click, in plain words. Do not ask me for technical details.",
+        "plain": "This lets Visaly fill forms in your own Chrome, where you are already signed in. Visaly opens your Chrome profile for you and shows one click at a time, with a picture of exactly where to click.",
+        "who": "you", "permission": "Chrome asks for a few clicks only you can make, one at a time below. The last one is Allow on employer sites; you can turn that off any time.",
+        "visual": ["🧩  Visaly in your Chrome", "      ↓  one click at a time, pictures show where", "📝  Forms fill as they open"],
+        "manual": ["If Visaly asks which Chrome profile you use for job sites, pick it once — nothing opens before you choose.", "Visaly opens that profile in Chrome. Turn ON “Developer mode” (top right) — just a switch Chrome asks for until Visaly is in the Chrome Web Store; you can turn it off again after.", "Click “Load unpacked”, then choose the Visaly-extension folder (its path is already copied for you).", "Paste the pairing code Visaly shows you and click Save.", "Click “Allow Visaly on employer sites”, then Allow when Chrome asks. That is all."],
+        "prompt": "Set up the Visaly Chrome extension for me from the extension folder in this project. Open my own Chrome profile (ask me once which one I use for job sites if there are several; never open a test browser or Chrome's profile picker), pair it with Visaly on this computer yourself, and show me each click only I can make — Developer mode, Load unpacked, choose the folder, Allow — one at a time in plain words, with where it is on screen. Do not ask me for technical details.",
     },
     {
         "key": "about-you", "icon": "🙋", "title": "Tell Visaly about you",
@@ -81,7 +81,7 @@ SYSTEM_WORDS = {
         "install_permission": "Your Mac may offer to add its helper tools, or ask: allow this? Click Install or Yes.",
         "install_manual": ["Wait while Visaly is put on your Mac.", "If your Mac asks a question, click Install or Yes."],
         "app_manual": ["Look for the Visaly page in your browser.", "Next time, open Visaly from your home folder."],
-        "extension_manual": ["Open the Visaly page in Chrome on your Mac.", "Click Allow when Chrome asks.", "That is all."],
+        "extension_manual": ["If Visaly asks which Chrome profile you use for job sites, pick it once — nothing opens before you choose.", "Visaly opens that profile in Chrome on your Mac. Turn ON “Developer mode” (top right) — just a switch Chrome asks for until Visaly is in the Chrome Web Store.", "Click “Load unpacked”. In the folder window press Cmd+Shift+G, paste the copied path, press Return, then click Select.", "Paste the pairing code Visaly shows you and click Save.", "Click “Allow Visaly on employer sites”, then Allow when Chrome asks. That is all."],
         "trouble": "on my Mac",
     },
     "windows": {
@@ -89,7 +89,7 @@ SYSTEM_WORDS = {
         "install_permission": "Windows may ask: allow this app to make changes? Click Yes. A blue box may say Windows protected your PC: click More info, then Run anyway, only for Visaly's own installer.",
         "install_manual": ["Wait while Visaly is put on your Windows computer.", "If Windows asks a question, click Yes."],
         "app_manual": ["Look for the Visaly page in your browser.", "Next time, double-click Visaly on your desktop."],
-        "extension_manual": ["Open the Visaly page in Chrome on your Windows computer.", "Click Allow when Chrome asks.", "That is all."],
+        "extension_manual": ["If Visaly asks which Chrome profile you use for job sites, pick it once — nothing opens before you choose.", "Visaly opens that profile in Chrome on your Windows computer. Turn ON “Developer mode” (top right) — just a switch Chrome asks for until Visaly is in the Chrome Web Store.", "Click “Load unpacked”. Paste the copied path into the folder box at the bottom, then click Select Folder.", "Paste the pairing code Visaly shows you and click Save.", "Click “Allow Visaly on employer sites”, then Allow when Chrome asks. That is all."],
         "trouble": "on my Windows computer",
     },
 }

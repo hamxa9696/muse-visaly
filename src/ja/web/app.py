@@ -1668,14 +1668,22 @@ def setup_extension_status():
 
 @app.post("/api/setup/extension/place")
 def setup_extension_place(body: dict = Body(default={})):
-    """Portal button: stage/build the extension, copy its folder path,
-    open Chrome. No request value reaches a command or a path."""
+    """Portal guide: stage/build the extension, copy its folder path,
+    open the person's own Chrome profile. The only request value is an
+    optional profile directory, validated against Chrome's own
+    enumerated profiles before it can reach a command; nothing else
+    reaches a command or a path."""
     from .. import extension_place
 
-    if body:
+    if set(body) - {"profile_directory", "force_open"}:
         fail("Nothing to choose here — Visaly does this step itself.")
+    profile = body.get("profile_directory")
+    if profile is not None and not isinstance(profile, str):
+        fail("Choose one of your Chrome profiles.")
     _, folder = firstrun.current()
-    return extension_place.place(folder)
+    return extension_place.place(
+        folder, profile_directory=profile,
+        force_open=body.get("force_open") is True)
 
 
 @app.get("/api/setup/inference")

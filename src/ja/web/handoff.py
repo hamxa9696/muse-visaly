@@ -390,10 +390,25 @@ def browser_binary():
                      "playwright install chromium")
 
 
+def _token_root(root=None):
+    """Where the pairing pass lives. Before a candidate profile exists
+    (the Chrome set-up step comes first), it lives in the data root so
+    the person is never told to go write their name and email and come
+    back for a code; known() accepts that pass alongside the
+    candidate's own, and rotation replaces both."""
+    if root is not None:
+        return Path(root)
+    try:
+        return state.folder()
+    except Exception:
+        from ..db import data_root
+        return data_root()
+
+
 def token(root=None):
     """The helper's pass for Visaly's own addresses. Kept, so an open browser still works
     after Visaly restarts."""
-    path = (root or state.folder()) / "browser" / "filler.token"
+    path = _token_root(root) / "browser" / "filler.token"
     try:
         value = path.read_text("utf-8").strip()
         # Tighten a folder/file created before these modes were set (Bit 27).
@@ -415,9 +430,18 @@ def rotate_token(root=None):
     extension with the new code (`ja forms extension-pairing`); Visaly's own
     browser picks the new pass up next time it opens a form. Returns the new
     code. The code itself is never logged."""
-    path = (root or state.folder()) / "browser" / "filler.token"
+    path = _token_root(root) / "browser" / "filler.token"
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     _write(path, secrets.token_urlsafe(24))
+    # The pre-profile pass stops working too, or rotation would lie.
+    try:
+        from ..db import data_root
+        early = data_root() / "browser" / "filler.token"
+        if early != path and early.is_file():
+            _write(early, secrets.token_urlsafe(24))
+            early.chmod(0o600)
+    except Exception:
+        pass
     for target, mode in ((path.parent, 0o700), (path, 0o600)):
         try:
             target.chmod(mode)
@@ -427,8 +451,18 @@ def rotate_token(root=None):
 
 
 def known(given):
-    """Whether a request carries the helper's pass."""
-    return secrets.compare_digest(str(given or ""), token())
+    """Whether a request carries the helper's pass: the candidate's own,
+    or the pre-profile pass issued during Chrome set-up."""
+    given = str(given or "")
+    if secrets.compare_digest(given, token()):
+        return True
+    try:
+        from ..db import data_root
+        early = (data_root() / "browser" / "filler.token").read_text(
+            "utf-8").strip()
+    except Exception:
+        return False
+    return bool(early) and secrets.compare_digest(given, early)
 
 
 def _write(path, text):
@@ -503,12 +537,26 @@ def _started_with():
 def extension_seen(root=None):
     """Last paired-extension hello: proof for the setup screen. Time, build
     and permission state only — never the pairing code or page addresses."""
+    roots = []
     try:
-        data = json.loads(((root or state.folder()) / "browser" /
-                           "extension-seen.json").read_text("utf-8"))
-        return data if isinstance(data, dict) else {}
+        roots.append(Path(root) if root is not None else state.folder())
     except Exception:
-        return {}
+        pass
+    try:
+        from ..db import data_root
+        if data_root() not in roots:
+            roots.append(data_root())
+    except Exception:
+        pass
+    for base in roots:
+        try:
+            data = json.loads((base / "browser" /
+                               "extension-seen.json").read_text("utf-8"))
+            if isinstance(data, dict) and data.get("at"):
+                return data
+        except Exception:
+            continue
+    return {}
 
 
 def hello(home, given, build=None, permission=None):
@@ -518,7 +566,7 @@ def hello(home, given, build=None, permission=None):
     ok = bool(known(given) and home in HOMES)
     if ok and home == "extension":
         try:
-            folder = state.folder() / "browser"
+            folder = _token_root() / "browser"
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             perm = permission if isinstance(permission, dict) else {}
             record = {

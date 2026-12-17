@@ -94,8 +94,13 @@ class SetupChecks(unittest.TestCase):
             helper.return_value.stage.return_value = Path("/tmp/Visaly-extension")
             helper.return_value.copy_to_clipboard.return_value = True
             placed = extension_place.place(None)
-            self.assertIsNone(placed["pairing"])
-            self.assertIn("name and email", " ".join(placed["steps"]))
+            # Pairing code is available before a profile exists; the old
+            # "write your name and email, click again" loop is gone.
+            self.assertTrue(placed["pairing"]["code"])
+            words = " ".join(placed["steps"])
+            self.assertIn("Developer mode", words)
+            self.assertIn("pairing code", words)
+            self.assertNotIn("name and email", words)
 
     def test_paired_hello_records_proof_without_code(self):
         from ja.web import handoff, state

@@ -99,7 +99,7 @@ chrome.permissions.onAdded.addListener(refresh);
 chrome.permissions.onRemoved.addListener(refresh);
 
 document.getElementById("copy-help")?.addEventListener("click", async () => {
-  const words = "Set up the Visaly Chrome extension for me. Read AGENTS.md and docs/SETUP-FOR-AGENTS.md in the Visaly project and follow them. Pair the extension with Visaly on this computer yourself, then show me the one Allow button I must click, in plain words. Never ask me for a password, code or technical detail.";
+  const words = "Set up the Visaly Chrome extension for me. Read AGENTS.md and docs/SETUP-FOR-AGENTS.md in the Visaly project and follow them. Pair the extension with Visaly on this computer yourself, open my own Chrome profile (never a test browser or Chrome's profile picker), and show me each click only I can make — Developer mode, Load unpacked, choose the folder, Allow — one at a time in plain words, with where it is on screen. Never ask me for a password, code or technical detail.";
   const out = document.getElementById("copy-result");
   try { await navigator.clipboard.writeText(words); out.textContent = "Copied — paste it to Claude Code or Codex."; }
   catch { out.textContent = words; }

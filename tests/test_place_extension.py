@@ -121,7 +121,11 @@ class PortalButton(unittest.TestCase):
             result = extension_place.place(
                 Path("/tmp"), opener=lambda cmd: calls.append(cmd))
         self.assertEqual(result["mode"], "store")
-        self.assertEqual(calls, [["/chrome", good]])
+        # The listing opens in the chosen profile too (no picker).
+        helper.return_value.open_extensions_page.assert_called_once()
+        args, kwargs = helper.return_value.open_extensions_page.call_args
+        self.assertEqual(args[0], "/chrome")
+        self.assertEqual(kwargs["url"], good)
         self.assertIn("Add to Chrome", result["steps"][0])
 
     def test_portal_endpoint_rejects_arbitrary_input_and_needs_header(self):
@@ -132,7 +136,270 @@ class PortalButton(unittest.TestCase):
         self.assertIn('request.headers.get("x-visaly-app") != "1"', app_py)
         ui = (ROOT / "web/src/components/ExtensionInstall.tsx").read_text("utf-8")
         self.assertIn("Add Visaly to Chrome", ui)
-        self.assertIn("cannot silently install", ui)
+        self.assertIn("Which Chrome profile do you use for job sites?", ui)
         for page in ("Setup.tsx", "Settings.tsx"):
             self.assertIn("ExtensionInstall",
                           (ROOT / "web/src/pages" / page).read_text("utf-8"))
+
+
+def _chrome_root(tmp, profiles):
+    """A fake Chrome user-data root. profiles: {directory: (name, prefs)}."""
+    root = Path(tmp) / "Chrome"
+    cache = {}
+    for directory, (name, prefs) in profiles.items():
+        folder = root / directory
+        folder.mkdir(parents=True)
+        cache[directory] = {"name": name,
+                            "user_name": "secret@example.com",
+                            "gaia_name": "Secret Person"}
+        if prefs is not None:
+            (folder / "Preferences").write_text(json.dumps(prefs), "utf-8")
+    (root / "Local State").write_text(json.dumps(
+        {"profile": {"info_cache": cache}}), "utf-8")
+    return root
+
+
+class ChromeProfiles(unittest.TestCase):
+    def test_profiles_names_only_never_emails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _chrome_root(tmp, {
+                "Profile 2": ("Work", {}), "Default": ("Personal", {}),
+                "Profile 10": ("Jobs", {}), "Profile 1": ("Family", {})})
+            profiles = place.chrome_profiles(roots=[root])
+            self.assertEqual([p["directory"] for p in profiles],
+                             ["Default", "Profile 1", "Profile 2",
+                              "Profile 10"])
+            self.assertEqual([p["name"] for p in profiles],
+                             ["Personal", "Family", "Work", "Jobs"])
+            self.assertNotIn("secret@example.com", json.dumps(profiles))
+            self.assertNotIn("user_name", json.dumps(profiles))
+
+    def test_profiles_fallback_without_local_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Chrome"
+            for directory in ("Default", "Profile 3", "System Profile"):
+                folder = root / directory
+                folder.mkdir(parents=True)
+                (folder / "Preferences").write_text("{}", "utf-8")
+            profiles = place.chrome_profiles(roots=[root])
+            self.assertEqual([p["directory"] for p in profiles],
+                             ["Default", "Profile 3"])
+
+    def test_validate_profile_rejects_injection(self):
+        profiles = [{"directory": "Default", "name": "Personal"},
+                    {"directory": "Profile 1", "name": "Work"}]
+        self.assertEqual(place.validate_profile("Profile 1", profiles)
+                         ["name"], "Work")
+        for bad in ("Profile 9", "../Default", "Default --incognito",
+                    "--user-data-dir=/tmp/x", "", None, "a/b", "a\\b"):
+            self.assertIsNone(place.validate_profile(bad, profiles), bad)
+
+    def test_developer_mode_reads_chosen_profile_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _chrome_root(tmp, {
+                "Default": ("Personal",
+                            {"extensions": {"ui": {"developer_mode": True}}}),
+                "Profile 1": ("Work",
+                              {"extensions": {"ui": {"developer_mode": False}}}),
+                "Profile 2": ("Jobs", {})})
+            self.assertIs(place.developer_mode("Default", roots=[root]), True)
+            self.assertIs(place.developer_mode("Profile 1", roots=[root]), False)
+            # No recorded choice: honestly unknown, never guessed.
+            self.assertIsNone(place.developer_mode("Profile 2", roots=[root]))
+            self.assertIsNone(place.developer_mode("../etc", roots=[root]))
+
+    def test_launch_targets_exact_profile_mac_and_windows(self):
+        for chrome in ("/Applications/Google Chrome.app/Contents/MacOS/"
+                       "Google Chrome",
+                       r"C:\Program Files\Google\Chrome\Application\chrome.exe"):
+            calls = []
+            place.open_extensions_page(chrome, "Profile 1",
+                                       runner=lambda c: calls.append(c))
+            self.assertEqual(calls, [[chrome,
+                                      "--profile-directory=Profile 1",
+                                      "chrome://extensions"]])
+        # Profile roots per system (Local State lives there).
+        mac = place.chrome_profile_roots("mac", home="/Users/test")
+        self.assertTrue(str(mac[0]).endswith("Google/Chrome"))
+        win = place.chrome_profile_roots(
+            "windows", environ={"LOCALAPPDATA": r"C:\Users\test\AppData\Local"})
+        self.assertTrue(str(win[0]).endswith("User Data"))
+
+    def test_installed_check_can_scope_to_chosen_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            staged = Path(tmp) / "Visaly-extension"
+            root = _chrome_root(tmp, {"Default": ("Personal", None),
+                                      "Profile 1": ("Work", None)})
+            for directory in ("Default", "Profile 1"):
+                (root / directory / "Secure Preferences").write_text(
+                    json.dumps({"extensions": {"settings": {"abc": {
+                        "path": str(staged), "state": 1,
+                        "manifest": {"name": "Visaly form filler"}}}}}),
+                    "utf-8")
+            hits = place.installed_in_chrome(
+                staged, roots=[root], profile_directory="Profile 1")
+            self.assertEqual([h["profile"] for h in hits], ["Profile 1"])
+
+    def test_steps_one_truthful_sequence_per_system(self):
+        mac = "\n".join(place.steps(Path("/Users/t/Visaly-extension"),
+                                    True, "mac", "Work"))
+        self.assertIn("“Work” Chrome profile", mac)
+        self.assertIn("Cmd+Shift+G", mac)
+        self.assertIn("just a switch Chrome", mac)
+        self.assertIn("Chrome Web Store", mac)
+        self.assertIn("pairing code", mac)
+        win = "\n".join(place.steps(Path(r"C:\Users\t\Visaly-extension"),
+                                    True, "windows", "Work"))
+        self.assertIn("Select Folder", win)
+        self.assertIn("folder box at the bottom", win)
+        for words in (mac, win):
+            self.assertNotIn("write your name and email", words)
+            self.assertNotIn("three clicks", words)
+
+
+class GuidedPlace(unittest.TestCase):
+    def _fake_helper(self, profiles):
+        from unittest import mock
+        helper = mock.Mock()
+        helper.chrome_profiles.return_value = profiles
+        helper.validate_profile.side_effect = place.validate_profile
+        helper.find_chrome.return_value = "/chrome"
+        helper.stage.return_value = Path("/tmp/Visaly-extension")
+        helper.copy_to_clipboard.return_value = True
+        helper.system_name.return_value = "mac"
+        helper.developer_mode.return_value = None
+        helper.installed_in_chrome.return_value = []
+        return helper
+
+    def test_several_profiles_asks_once_and_opens_nothing(self):
+        from unittest import mock
+        from ja import extension_place
+        profiles = [{"directory": "Default", "name": "Personal"},
+                    {"directory": "Profile 1", "name": "Work"}]
+        helper = self._fake_helper(profiles)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(extension_place, "_helper",
+                                  return_value=helper), \
+                mock.patch.dict("os.environ", {}, clear=False):
+            import os
+            os.environ.pop("VISALY_EXTENSION_STORE_URL", None)
+            result = extension_place.place(Path(tmp),
+                                           opener=lambda c: None)
+        self.assertEqual(result["mode"], "choose-profile")
+        self.assertFalse(result["opened"])
+        helper.open_extensions_page.assert_not_called()
+        helper.stage.assert_not_called()
+
+    def test_chosen_profile_opened_exactly_and_remembered(self):
+        from unittest import mock
+        from ja import extension_place
+        profiles = [{"directory": "Default", "name": "Personal"},
+                    {"directory": "Profile 1", "name": "Work"}]
+        helper = self._fake_helper(profiles)
+        extension_place._LAST_OPEN.update(at=0.0, profile=None, url=None)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(extension_place, "_helper",
+                                  return_value=helper):
+            import os
+            os.environ.pop("VISALY_EXTENSION_STORE_URL", None)
+            result = extension_place.place(
+                Path(tmp), opener=lambda c: None,
+                profile_directory="Profile 1")
+            self.assertTrue(result["opened"])
+            helper.open_extensions_page.assert_called_once_with(
+                "/chrome", "Profile 1", runner=mock.ANY,
+                url="chrome://extensions")
+            # Remembered: directory + name only, never an email.
+            saved = json.loads((Path(tmp) / "chrome-profile-choice.json")
+                               .read_text("utf-8"))
+            self.assertEqual(saved, {"directory": "Profile 1",
+                                     "name": "Work"})
+            # One-open guard: an immediate repeat opens nothing again.
+            again = extension_place.place(Path(tmp),
+                                          opener=lambda c: None)
+            self.assertFalse(again["opened"])
+            self.assertTrue(again["already_open"])
+            self.assertEqual(helper.open_extensions_page.call_count, 1)
+
+    def test_invalid_profile_never_reaches_chrome(self):
+        from unittest import mock
+        from ja import extension_place
+        profiles = [{"directory": "Default", "name": "Personal"}]
+        helper = self._fake_helper(profiles)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(extension_place, "_helper",
+                                  return_value=helper):
+            result = extension_place.place(
+                Path(tmp), opener=lambda c: None,
+                profile_directory="Default --user-data-dir=/tmp/evil")
+        self.assertFalse(result["opened"])
+        helper.open_extensions_page.assert_not_called()
+
+    def test_guide_state_advances_on_proof(self):
+        from ja import extension_place
+        base = {"chosen_profile": {"directory": "Default", "name": "P"},
+                "needs_profile_choice": False, "developer_mode": None,
+                "installed": False, "installed_in_chosen": False,
+                "paired": False, "permission_state": None,
+                "store_url": None}
+        self.assertEqual(extension_place.guide_state(base)["current"],
+                         "developer")
+        self.assertEqual(extension_place.guide_state(
+            {**base, "developer_mode": True})["current"], "load")
+        self.assertEqual(extension_place.guide_state(
+            {**base, "developer_mode": True}, manual={"load"})["current"],
+            "folder")
+        installed = {**base, "installed": True, "installed_in_chosen": True}
+        self.assertEqual(extension_place.guide_state(installed)["current"],
+                         "pair")
+        paired = {**installed, "paired": True}
+        self.assertEqual(extension_place.guide_state(paired)["current"],
+                         "allow")
+        done = extension_place.guide_state(
+            {**paired, "permission_state": "granted"})
+        self.assertTrue(done["complete"])
+        self.assertIsNone(done["current"])
+        choosing = extension_place.guide_state(
+            {**base, "chosen_profile": None, "needs_profile_choice": True})
+        self.assertEqual(choosing["current"], "profile")
+
+    def test_ui_contract_one_click_at_a_time(self):
+        ui = (ROOT / "web/src/components/ExtensionInstall.tsx").read_text("utf-8")
+        for words in ("Which Chrome profile do you use for job sites?",
+                      "one at a time", "Developer mode", "Load unpacked",
+                      "Cmd + Shift + G", "Select Folder",
+                      "Allow Visaly on employer sites",
+                      "Chrome cannot tell Visaly about this click",
+                      "useReducedMotion", "data-guide-step",
+                      "already_open", "3000"):
+            self.assertIn(words, ui)
+        for banned in ("you only click Yes / Allow",
+                       "write your name and email",
+                       "three clicks and it is in"):
+            self.assertNotIn(banned, ui)
+        guide = (ROOT / "src/ja/setupguide.py").read_text("utf-8")
+        self.assertNotIn("you click Allow", guide)
+        self.assertIn("Load unpacked", guide)
+
+
+class PreProfilePairing(unittest.TestCase):
+    def test_pairing_code_before_candidate_and_rotation_kills_it(self):
+        import os
+        from unittest import mock
+        from ja.web import handoff, state
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"JA_DATA_HOME": tmp}), \
+                mock.patch.object(state, "folder",
+                                  side_effect=ValueError("no candidate")):
+            code = handoff.token(None)
+            self.assertTrue(code)
+            self.assertTrue(handoff.known(code))
+            self.assertFalse(handoff.known("wrong"))
+            # Hello proof is recorded and readable pre-profile.
+            self.assertTrue(handoff.hello(
+                "extension", code,
+                permission={"state": "granted", "https": True,
+                            "tabs": True, "canAutoFill": True}))
+            self.assertTrue(handoff.extension_seen(None).get("at"))
+            handoff.rotate_token(Path(tmp) / "candidate")
+            self.assertFalse(handoff.known(code))

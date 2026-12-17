@@ -7,8 +7,11 @@ What this does automatically:
   2. stages it in a stable folder (~/Visaly-extension) that will not move
      when the repo is updated, and verifies the manifest + file list;
   3. copies that folder's path to the clipboard (Mac/Windows/Linux);
-  4. opens Chrome at chrome://extensions;
-  5. prints the three clicks only the person can make, in plain words;
+  4. opens the person's own Chrome profile (the one they already use,
+     chosen once when there are several) at chrome://extensions — never
+     a test browser and never Chrome's "which profile?" picker;
+  5. prints the clicks only the person can make, one at a time, in
+     plain words;
   6. with --check, verifies afterwards whether Chrome has the extension
      (read from Chrome's own profile record) and whether Visaly answers.
 
@@ -27,6 +30,8 @@ browser, not the candidate's own Chrome: no sign-ins, nothing kept.
 
 Usage:
   python3 scripts/place_extension.py            # stage + open + steps
+  python3 scripts/place_extension.py --list-profiles
+  python3 scripts/place_extension.py --profile "Profile 1"
   python3 scripts/place_extension.py --check    # verify installed/paired
   python3 scripts/place_extension.py --test-profile
   python3 scripts/place_extension.py --no-open  # stage + steps only
@@ -34,6 +39,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -129,9 +135,21 @@ def copy_to_clipboard(text, system=None, runner=None, which=None):
     return False
 
 
-def open_extensions_page(chrome, runner=None):
-    """Open Chrome at its extensions page. Chrome may reuse a window."""
-    (runner or subprocess.Popen)([chrome, "chrome://extensions"])
+def open_extensions_page(chrome, profile_directory=None, runner=None,
+                         url="chrome://extensions"):
+    """Open the person's own Chrome at its extensions page.
+
+    With a validated profile directory, Chrome opens that exact profile
+    (reusing the running Chrome when there is one) instead of showing
+    its "which profile?" picker or opening the wrong profile. Callers
+    must validate profile_directory against chrome_profiles() first;
+    this function never invents one.
+    """
+    command = [chrome]
+    if profile_directory:
+        command.append(f"--profile-directory={profile_directory}")
+    command.append(url)
+    (runner or subprocess.Popen)(command)
     return True
 
 
@@ -157,7 +175,91 @@ def chrome_profile_roots(system=None, home=None, environ=None):
     return [home / ".config/google-chrome", home / ".config/chromium"]
 
 
-def installed_in_chrome(staged=None, roots=None):
+def _profile_sort_key(directory):
+    if directory == "Default":
+        return (0, 0)
+    match = re.fullmatch(r"Profile (\d+)", directory or "")
+    return (1, int(match.group(1))) if match else (2, directory or "")
+
+
+def chrome_profiles(roots=None):
+    """The person's existing Chrome profiles: directory + display name.
+
+    Read from Local State's profile list only. Names are shown so the
+    person can recognise their profile; email addresses and every other
+    field are deliberately never read out, stored or returned. Cookies,
+    history and passwords are never touched.
+    """
+    found = {}
+    for root in (roots if roots is not None else chrome_profile_roots()):
+        root = Path(root)
+        try:
+            state = json.loads((root / "Local State").read_text(
+                "utf-8", errors="replace"))
+            cache = (state.get("profile") or {}).get("info_cache") or {}
+        except Exception:
+            cache = {}
+        for directory, info in cache.items():
+            if not isinstance(info, dict) or not _safe_profile_dir(directory):
+                continue
+            if (root / directory).is_dir():
+                name = str(info.get("name") or "").strip()[:60]
+                found[directory] = {"directory": directory,
+                                    "name": name or directory}
+        if not found and root.is_dir():
+            # No readable Local State: fall back to profile folders that
+            # carry a Preferences file, named by folder only.
+            for prefs in root.glob("*/Preferences"):
+                directory = prefs.parent.name
+                if _safe_profile_dir(directory) and (
+                        directory == "Default"
+                        or re.fullmatch(r"Profile \d+", directory)):
+                    found.setdefault(directory, {"directory": directory,
+                                                 "name": directory})
+    return [found[d] for d in sorted(found, key=_profile_sort_key)]
+
+
+def _safe_profile_dir(directory):
+    return (isinstance(directory, str) and bool(directory)
+            and "/" not in directory and "\\" not in directory
+            and directory not in (".", "..") and "\x00" not in directory)
+
+
+def validate_profile(directory, profiles):
+    """The enumerated profile matching directory, or None. The only
+    values ever passed to Chrome come from this list — never raw input."""
+    if not _safe_profile_dir(directory):
+        return None
+    for profile in profiles or []:
+        if profile.get("directory") == directory:
+            return profile
+    return None
+
+
+def developer_mode(profile_directory, roots=None):
+    """True/False from the profile's own Preferences, None if unreadable.
+
+    Chrome records the Developer mode switch at
+    extensions.ui.developer_mode. Read-only; a missing field means
+    Chrome has not recorded a choice yet, so we say so (None) instead
+    of guessing.
+    """
+    if not _safe_profile_dir(profile_directory):
+        return None
+    for root in (roots if roots is not None else chrome_profile_roots()):
+        prefs = Path(root) / profile_directory / "Preferences"
+        try:
+            data = json.loads(prefs.read_text("utf-8", errors="replace"))
+        except Exception:
+            continue
+        ui = ((data.get("extensions") or {}).get("ui") or {})
+        if isinstance(ui.get("developer_mode"), bool):
+            return ui["developer_mode"]
+        return None
+    return None
+
+
+def installed_in_chrome(staged=None, roots=None, profile_directory=None):
     """Read Chrome's own profile record: is our extension installed?
 
     Looks at each profile's Secure Preferences / Preferences
@@ -170,8 +272,12 @@ def installed_in_chrome(staged=None, roots=None):
         root = Path(root)
         if not root.is_dir():
             continue
-        for prefs in sorted(root.glob("*/Secure Preferences")) + \
-                sorted(root.glob("*/Preferences")):
+        candidates = sorted(root.glob("*/Secure Preferences")) + \
+            sorted(root.glob("*/Preferences"))
+        if profile_directory:
+            candidates = [p for p in candidates
+                          if p.parent.name == profile_directory]
+        for prefs in candidates:
             try:
                 data = json.loads(prefs.read_text("utf-8", errors="replace"))
             except Exception:
@@ -198,25 +304,54 @@ def visaly_answering(port=8765, opener=None):
         return False
 
 
-def steps(staged, copied):
-    paste = ("The folder path is already copied — just paste it."
-             if copied else f"The folder is: {staged}")
+def steps(staged, copied, system=None, profile_name=None):
+    """The one truthful sequence, in plain words, one click at a time.
+
+    The same words appear in the portal guide, Settings and the docs:
+    choose your Chrome profile (only if you have several) -> Developer
+    mode on -> Load unpacked -> choose the Visaly-extension folder ->
+    pair -> Allow on employer sites -> done. Chrome requires each of
+    these clicks until Visaly is in the Chrome Web Store.
+    """
+    system = system or system_name()
+    if system == "mac":
+        paste = ("In the folder window, press Cmd+Shift+G, paste the "
+                 "copied path, press Return, then click Select."
+                 if copied else
+                 f"In the folder window, press Cmd+Shift+G, type {staged}, "
+                 "press Return, then click Select.")
+    elif system == "windows":
+        paste = ("In the folder window, paste the copied path into the "
+                 "folder box at the bottom, then click Select Folder."
+                 if copied else
+                 f"In the folder window, type {staged} into the folder "
+                 "box at the bottom, then click Select Folder.")
+    else:
+        paste = ("Choose the Visaly-extension folder"
+                 + (" — its path is already copied, just paste it."
+                    if copied else f" — it is at {staged}."))
+    where = (f" in your “{profile_name}” Chrome profile"
+             if profile_name else " in your own Chrome")
     return [
         "",
-        "🧩  Add Visaly to your Chrome — three clicks only you can make",
-        "    (Chrome does not let any script install an extension silently;",
-        "     that is Chrome protecting you. Everything else is done.)",
+        "🧩  Add Visaly to Chrome — one click at a time",
+        f"    Visaly opens Chrome{where}.",
+        "    Chrome does not let any script install an extension by",
+        "    itself; that is Chrome protecting",
+        "    you. Everything else is already done for you.",
         "",
-        "  1. In the Chrome page that just opened, turn ON",
-        "     “Developer mode” (top right).",
-        "  2. Click “Load unpacked”.",
-        f"  3. Choose the Visaly-extension folder. {paste}",
+        "  1. Turn ON “Developer mode” — the switch at the top right of",
+        "     the Chrome page that opened. It is just a switch Chrome",
+        "     asks for until Visaly is in the Chrome Web Store. You can",
+        "     turn it off again afterwards.",
+        "  2. Click “Load unpacked” (it appears at the top left).",
+        f"  3. {paste}",
+        "  4. Visaly appears in Chrome and opens its set-up page. Paste",
+        "     the pairing code Visaly shows you, then click Save.",
+        "  5. Click “Allow Visaly on employer sites”, then Allow when",
+        "     Chrome asks. You can turn this off any time.",
         "",
-        "  Then Visaly opens its set-up page in Chrome:",
-        "  pair it (Visaly shows the code), then click",
-        "  “Allow Visaly on employer sites” and Allow. That is all.",
-        "",
-        "  Afterwards, check it worked:",
+        "  That is all. Afterwards, check it worked:",
         "     python3 scripts/place_extension.py --check",
         "  (Windows: py scripts\\place_extension.py --check)",
         "",
@@ -233,40 +368,79 @@ def main(argv=None):
                         help="stage and print steps without opening Chrome")
     parser.add_argument("--stage-dir", type=Path,
                         help="where to stage (default ~/Visaly-extension)")
+    parser.add_argument("--list-profiles", action="store_true",
+                        help="list your Chrome profiles (names only)")
+    parser.add_argument("--profile",
+                        help="Chrome profile to open, exactly as listed "
+                             "by --list-profiles")
     args = parser.parse_args(argv)
     system = system_name()
+    profiles = chrome_profiles()
+    if args.list_profiles:
+        if not profiles:
+            print("No Chrome profiles found yet. Open Chrome once, "
+                  "then run this again.")
+        for profile in profiles:
+            print(f"  {profile['name']}  (use: --profile "
+                  f"\"{profile['directory']}\")")
+        return 0
+    chosen = None
+    if args.profile:
+        chosen = validate_profile(args.profile, profiles)
+        if chosen is None:
+            print(f"⏳ “{args.profile}” is not one of your Chrome "
+                  "profiles. Run with --list-profiles to see them.")
+            return 2
+    elif len(profiles) == 1:
+        chosen = profiles[0]
     staged = stage(args.stage_dir)
     print(f"✅ Extension ready in: {staged}")
     chrome = find_chrome(system)
     if args.check:
-        hits = installed_in_chrome(staged)
+        hits = installed_in_chrome(
+            staged,
+            profile_directory=chosen['directory'] if chosen else None)
         if hits:
             for hit in hits:
                 print(f"✅ In Chrome: profile “{hit['profile']}” "
                       f"(id {hit['id']}, path {hit['path']})")
         else:
-            print("⏳ Not in Chrome yet — do the three clicks below.")
+            print("⏳ Not in Chrome yet — do the clicks below, one at a time.")
         print("✅ Visaly is answering on this computer."
               if visaly_answering() else
               "⏳ Visaly is not answering yet — start it, then pair in Options.")
         if not hits:
-            print("\n".join(steps(staged, copy_to_clipboard(str(staged), system))))
+            print("\n".join(steps(staged, copy_to_clipboard(str(staged), system),
+                                  system, chosen["name"] if chosen else None)))
         return 0 if hits else 2
     if not chrome and not args.no_open:
         print("⏳ Chrome was not found in the usual places. Install Google "
               "Chrome, then run this again.")
-        print("\n".join(steps(staged, copy_to_clipboard(str(staged), system))))
+        print("\n".join(steps(staged, copy_to_clipboard(str(staged), system),
+                              system, chosen["name"] if chosen else None)))
         return 2
     if args.test_profile:
         profile = launch_test_profile(chrome, staged)
         print(f"🧪 Test Chrome opened with the extension loaded "
               f"(throwaway profile {profile}; your own Chrome untouched).")
         return 0
+    if chosen is None and len(profiles) > 1 and not args.no_open:
+        print("👆 You have more than one Chrome profile. Which one do "
+              "you use for job sites? Run again with one of these — "
+              "nothing was opened, so Chrome will not ask you to pick:")
+        for profile in profiles:
+            print(f"     --profile \"{profile['directory']}\"   "
+                  f"({profile['name']})")
+        return 2
     copied = copy_to_clipboard(str(staged), system)
     if not args.no_open:
-        open_extensions_page(chrome)
-        print("🌐 Chrome opened at its extensions page.")
-    print("\n".join(steps(staged, copied)))
+        open_extensions_page(
+            chrome, chosen["directory"] if chosen else None)
+        print("🌐 Chrome opened at its extensions page"
+              + (f", in your “{chosen['name']}” profile." if chosen
+                 else "."))
+    print("\n".join(steps(staged, copied, system,
+                          chosen["name"] if chosen else None)))
     return 0
 
 

@@ -208,16 +208,18 @@ def derive(checks):
               and permission.get("state") == "granted"
               else "needs_you", "you",
               [("Visaly is installed in Chrome"
-                + (f" ({', '.join(ext['profiles'])})" if ext.get("profiles") else "") + "."
+                + (f", in your “{ext['chosen_profile']['name']}” profile"
+                   if ext.get("chosen_profile") and ext.get("installed_in_chosen")
+                   else "") + "."
                 if ext.get("installed") else "Visaly is not in Chrome yet."),
                (f"Extension paired and last said hello {seen.get('at')}."
                 if ext.get("paired") else "Extension has not paired with Visaly yet."),
                ("Employer-site access: granted." if permission.get("state") == "granted"
-                else "Employer-site access: not proven yet — open the extension and click Allow."
-                if ext.get("paired") else "Employer-site access is granted in Chrome after pairing.")],
+                else "Employer-site access: not proven yet — the guide below shows the Allow click."
+                if ext.get("paired") else "Employer-site access comes after pairing, in the guide below.")],
               None if ext.get("installed") and ext.get("paired")
               and permission.get("state") == "granted"
-              else "Click “Add Visaly to Chrome” below and follow the clicks."),
+              else "Follow the guide below: Visaly opens your own Chrome profile and shows one click at a time, with a picture of where to click."),
         _step("about-you", "done" if profile_done else "needs_you", "you",
               [("Your profile is complete and confirmed." if profile_done else
                 "Your name and email are saved; finish the sections below."

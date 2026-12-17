@@ -285,17 +285,19 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
           </div>
         </div>
         <p className="mt-4 text-sm text-muted">{step.plain}</p>
+        {step.key !== "extension" && (<>
         <div className="mt-4 rounded-2xl bg-canvas p-4 text-center text-sm" aria-hidden="true">
           {step.visual.map((line, i) => (
             <motion.p key={i} initial={reduce ? false : { opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }} transition={{ delay: reduce ? 0 : i * 0.12 }}>
               {line}</motion.p>))}
         </div>
+        {(step.key !== "extension" || step.state === "done") && (<>
         <h3 className="mt-5 font-semibold">
           {step.state === "done" ? "Proof it is done" : "What Visaly found"}</h3>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
           {step.proof.map((line, i) => <li key={i}>{line}</li>)}
-        </ul>
+        </ul></>)}
         {step.permission && step.state !== "done" && (
           <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
             👆 {step.permission}</p>)}
@@ -305,6 +307,7 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
           </ol>)}
         {step.action && step.state !== "done" && (
           <p className="mt-4 text-sm font-semibold">👉 {step.action}</p>)}
+        </>)}
 
         <div className="mt-5">
           {step.key === "extension" && step.state !== "done" && (

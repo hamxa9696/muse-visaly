@@ -40,13 +40,18 @@ person can copy to you if anything stops.
    password into that page only — never into chat, never to you.
 4. **Open Visaly** (`app`). Start it yourself, check it answers on
    `http://127.0.0.1:8765`, and open it in their browser.
-5. **Add Visaly to Chrome** (`extension`). Build/load the extension from
-   `extension/` yourself (unpacked, per extension/README.md), run
-   `ja forms extension-pairing` yourself and paste port + code into the
-   extension Options yourself where you can drive the browser; otherwise
-   show the person the one screen. Then the one click only they can do:
-   Chrome's **Allow** for employer sites. Say: "Click Allow — this lets
-   Visaly fill forms in your own Chrome. You can turn it off any time."
+5. **Add Visaly to Chrome** (`extension`). Use Visaly's guided screen: it
+   asks once which Chrome profile the person uses for job sites (only when
+   there are several, before opening anything), opens that exact profile —
+   never a test browser, never Chrome's profile picker — and shows one
+   click at a time with a picture of where it is: Developer mode on
+   (top right; explain it is just a switch Chrome requires until Visaly is
+   in the Chrome Web Store, and reversible), Load unpacked, choose the
+   Visaly-extension folder (path already copied; Mac Cmd+Shift+G then
+   paste, Windows paste into the folder box), paste the pairing code, then
+   Allow on employer sites. Do every technical part yourself (build/stage,
+   `ja forms extension-pairing`); never describe this as "just click
+   Allow" — each click above is real and only the person can make it.
 6. **Tell Visaly about you** (`about-you`). Guide them one simple question
    at a time in the app. Read their CV and fill in what it already says;
    ask only what cannot safely be worked out.
@@ -68,16 +73,18 @@ person can copy to you if anything stops.
 ## When a manual step is unavoidable
 
 Show one step at a time, exactly like the app's set-up cards: a picture-like
-diagram, at most three short lines, no technical words. Example:
+diagram, at most three short lines, no technical words. Example (one click
+of the Chrome-extension guide — never compress the whole sequence into
+"just click Allow"):
 
 ```
-🧩  Visaly in Chrome
-      ↓  you click Allow
+🧩  Visaly in your Chrome
+      ↓  one click at a time, pictures show where
 📝  Forms fill as they open
 
-1. Look at the Chrome box.
-2. Click Allow.
-3. That is all.
+1. Look at the top right of the Chrome page.
+2. Turn ON the “Developer mode” switch.
+3. Visaly shows the next click by itself.
 ```
 
 Then wait, check the result yourself, and mark the step done. If it fails,

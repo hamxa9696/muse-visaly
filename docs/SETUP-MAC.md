@@ -30,9 +30,16 @@ anything wrong.
 
 ## 4. Add Visaly to Chrome
 
-Open the Visaly page in Chrome and click **Allow** when Chrome asks about employer
-sites. This lets Visaly fill forms in your own Chrome, where you are already signed
-in. You can turn this off any time in Chrome.
+Visaly shows one click at a time, with a picture of exactly where to click.
+If you have more than one Chrome profile, Visaly asks once which one you use
+for job sites — before opening anything — then opens that exact profile, so
+Chrome never asks you to pick and no separate browser opens. Then, in order:
+turn ON **Developer mode** (top right; just a switch Chrome asks for until
+Visaly is in the Chrome Web Store, and you can turn it off again after),
+click **Load unpacked**, press **Cmd+Shift+G** and paste the folder path
+Visaly copied for you, paste the pairing code Visaly shows, and click
+**Allow Visaly on employer sites**. This lets Visaly fill forms in your own
+Chrome, where you are already signed in. You can turn Allow off any time.
 
 ## 5. Final check
 
