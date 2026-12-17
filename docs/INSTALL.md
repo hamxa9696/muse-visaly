@@ -1,5 +1,9 @@
 # Installing Visaly
 
+> Easiest way: give this project to Claude Code or Codex and say
+> "Set up Visaly for me." They follow [SETUP-FOR-AGENTS.md](SETUP-FOR-AGENTS.md),
+> do every technical step themselves, and only ask you to click Yes or sign in.
+
 This guide is for a Mac or Linux computer. **On Windows, follow [WINDOWS.md](WINDOWS.md)**
 instead (same steps, Windows commands).
 

@@ -69,6 +69,7 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
             </li>
           ))}
         </ol>
+        <AgentSetupCard />
         <div className="card p-6">
           {step === "start" && <Start reload={reload} />}
           {step === "documents" && <Documents reload={reload} />}
@@ -80,6 +81,54 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
         </div>
       </div>
     </div>
+  );
+}
+
+
+type GuideStep = { key: string; icon: string; title: string; plain: string; who: string;
+  permission: string | null; visual: string[]; manual: string[]; prompt: string;
+  number: number; done: boolean; state: string };
+type Guide = { headline: string; ready: boolean; done_count: number; total: number;
+  next: GuideStep | null; help_prompt: string };
+
+/** Bit 31: one simple picture-card at a time. The helper does technical
+ * steps; the person only clicks Yes/Allow, signs in, or copies help words. */
+function AgentSetupCard() {
+  const { data, reload } = useApi<Guide>("/setup/guide");
+  const toast = useToast();
+  const [copied, setCopied] = useState(false);
+  if (!data) return null;
+  const step = data.next;
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(data.help_prompt); setCopied(true); }
+    catch { toast("Copy did not work. Select the words below and copy them.", "error"); }
+  };
+  return (
+    <section aria-label="Set-up help" className="card mb-4 p-5">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+        Set-up · {data.done_count} of {data.total} done</p>
+      <h2 className="mt-1 text-lg font-semibold">{data.headline}</h2>
+      {step ? <>
+        <p className="mt-1 text-sm text-muted">{step.plain}</p>
+        <div aria-hidden="true" className="my-4 rounded-2xl bg-canvas p-4 text-center text-base leading-8">
+          {step.visual.map((line, i) => <div key={i}>{line}</div>)}
+        </div>
+        {step.permission && <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+          👆 {step.permission}</p>}
+        <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm">
+          {step.manual.map((line, i) => <li key={i}>{line}</li>)}
+        </ol>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-primary" onClick={copy}>
+            {copied ? "Copied — paste it to Claude Code or Codex" : "Copy help words for Claude Code or Codex"}</button>
+          <button className="btn btn-ghost" onClick={async () => {
+            await api("/setup/guide/done", { step: step.key, done: true }); setCopied(false); reload();
+          }}>This step is done</button>
+        </div>
+        <details className="mt-3 text-sm text-muted"><summary>See the help words</summary>
+          <p className="mt-2 rounded-xl bg-canvas p-3">{data.help_prompt}</p></details>
+      </> : <p className="mt-1 text-sm text-muted">Everything is set up. You can start applying.</p>}
+    </section>
   );
 }
 

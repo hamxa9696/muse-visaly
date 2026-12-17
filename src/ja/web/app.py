@@ -1617,6 +1617,23 @@ def setup_status():
     return firstrun.status()
 
 
+@app.get("/api/setup/guide")
+def setup_guide():
+    from .. import setupguide
+
+    return setupguide.guide()
+
+
+@app.post("/api/setup/guide/done")
+def setup_guide_done(body: dict = Body(...)):
+    from .. import setupguide
+
+    try:
+        return setupguide.mark(str(body.get("step") or ""), done=bool(body.get("done", True)))
+    except ValueError as error:
+        fail(str(error))
+
+
 @app.post("/api/setup/start")
 def setup_start(body: dict = Body(...)):
     return firstrun.start(body.get("name"), body.get("email"))

@@ -45,9 +45,11 @@ whether Visaly may send applications for you or prepares them for you to check.
 ### Asking Claude Code or Codex to install it
 
 You can give this repository to Claude Code or Codex and say "install this and start it". The
-agent follows [AGENTS.md](AGENTS.md): it clones the repo, runs the installer (which also installs
-the Rolecraft skill), starts Visaly and leaves the sign-ins to you. There is nothing else to
-install separately.
+agent follows [AGENTS.md](AGENTS.md) and
+[docs/SETUP-FOR-AGENTS.md](docs/SETUP-FOR-AGENTS.md): it does every technical
+step itself, clones the repo, runs the installer (which also installs the
+Rolecraft skill), starts Visaly, and leaves only Yes/Allow clicks and
+sign-ins to you. There is nothing else to install separately.
 
 ## Everyday use
 

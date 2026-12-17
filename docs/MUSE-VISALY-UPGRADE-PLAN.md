@@ -1035,10 +1035,29 @@ protection. `kit-native` back to 6/6; regression tests in
 `tests/test_downloads.py` (first-encounter correction, later-appearing
 kept+flagged, draft kept).
 
-### Bit 31 — CANDIDATE (not started)
+### Bits 31–34 — user-approved 2026-12-17
 
-Only if Bits 11/12 live proof shows install/update friction is the
-measured blocker: Tauri shell around the existing localhost UI with a
-Python sidecar (signing/notarisation both OSes), per the Bit 30
-wrapper assessment in `extension/README.md`. Otherwise the next
-evidence-driven work is Bit 12 hardening from live forms.
+31 agent-led setup, 32 Mac/Windows setup parity, 33 form database for
+every user, 34 minimal-question inference onboarding. The former Bit 31
+Tauri wrapper candidate is **deferred/renumbered**: only if Bits 11/12
+live proof shows install/update friction is the measured blocker, per the
+Bit 30 wrapper assessment in `extension/README.md`.
+
+### Bit 31 — DONE
+
+Agent-led setup: `docs/SETUP-FOR-AGENTS.md` instructs Claude Code/Codex
+to do every technical step themselves — detect the computer, install,
+pair the extension, verify — asking the person only to click Yes/Allow,
+sign in themselves, or copy ready-made words back. Permission pop-ups are
+announced in one plain sentence before they appear; refusals are respected
+with fallbacks, never worked around. `src/ja/setupguide.py` is the shared
+plain-words state machine (7 steps, resume, failure prompts;
+`ja setup-guide status|prompt|done|undo`, works before any candidate
+exists; `/api/setup/guide`). The app's set-up page shows one visual
+picture-card at a time — diagram, at most three short lines, permission
+warning, copy-help-words button, mark-done — and the extension Options
+page gained the same copy-help-words button. AGENTS.md/README/INSTALL
+point agents at the guide first. Proof: `tests/test_setupguide.py`
+(state/resume, plain-words/no-technical-terms, visuals/prompts, failure
+prompt, docs/UI presence), web bundle rebuilt. Bits 11/12 remain PENDING
+live proof; next Bit 32 Mac/Windows setup parity.

@@ -6,7 +6,11 @@ on its own, never copy `skill/` somewhere by hand, and never run the app from a 
 
 ## If you were asked to install or run this for a user
 
-Follow these steps in order; stop and tell the user at any step marked *user*.
+**First read [docs/SETUP-FOR-AGENTS.md](docs/SETUP-FOR-AGENTS.md)** — you do
+every technical step yourself; the person only clicks Yes/Allow, signs in,
+or copies ready-made words back to you (`ja setup-guide status|prompt|done`
+tracks the plain-words steps). Then follow these steps in order; stop and
+tell the user at any step marked *user*.
 
 1. **Check the basics.** Windows: nothing to check; the installer installs what is missing
    (step 4). Mac/Linux: `python3 --version` (3.11 or newer) and `git --version`; if one is

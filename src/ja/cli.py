@@ -22,6 +22,7 @@ from . import (
     schedule,
     screening,
     setup,
+    setupguide,
     sponsors,
     tracking,
     workflow,
@@ -143,6 +144,18 @@ def parser():
     commands.add_parser("status", parents=[shared])
     commands.add_parser("ledger", parents=[shared])
     commands.add_parser("setup", parents=[shared], help="guided first-time setup in the terminal")
+    guide_cmd = commands.add_parser("setup-guide", parents=[shared],
+        help="plain-words agent-led setup: status, copy-paste help words, mark steps done")
+    guide_steps = guide_cmd.add_subparsers(dest="guide_action", required=True)
+    guide_steps.add_parser("status", parents=[shared], help="where setup has got to")
+    guide_prompt = guide_steps.add_parser("prompt", parents=[shared],
+        help="words to copy to Claude Code or Codex for a step")
+    guide_prompt.add_argument("step", nargs="?", choices=setupguide.KEYS)
+    guide_prompt.add_argument("--problem", default="")
+    guide_done = guide_steps.add_parser("done", parents=[shared], help="mark a step done")
+    guide_done.add_argument("step", choices=setupguide.KEYS)
+    guide_undo = guide_steps.add_parser("undo", parents=[shared], help="mark a step not done")
+    guide_undo.add_argument("step", choices=setupguide.KEYS)
     digest_cmd = commands.add_parser("digest", parents=[shared])
     digest_cmd.add_argument("--since", help="ISO date/time; default: since the last digest")
     digest_cmd.add_argument("--notify", action="store_true", help="also show a Mac notification")
@@ -463,6 +476,13 @@ def _vision_bench(args):
                "file": str(args.out) if args.out else ""}
 
 def execute(args):
+    if args.command == "setup-guide":
+        if args.guide_action == "status":
+            return 0, setupguide.guide()
+        if args.guide_action == "prompt":
+            step = args.step or (setupguide.guide()["next"] or {}).get("key", "check")
+            return 0, {"step": step, "copy_these_words": setupguide.failure_prompt(step, args.problem) if args.problem else next(s["prompt"] for s in setupguide.STEPS if s["key"] == step)}
+        return 0, setupguide.mark(args.step, done=args.guide_action == "done")
     if args.command == "doctor":
         return doctor(args.render)
     if args.command == "release" and args.action in ("health", "manifest", "verify"):
