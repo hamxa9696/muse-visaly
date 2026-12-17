@@ -1668,22 +1668,49 @@ def setup_extension_status():
 
 @app.post("/api/setup/extension/place")
 def setup_extension_place(body: dict = Body(default={})):
-    """Portal guide: stage/build the extension, copy its folder path,
-    open the person's own Chrome profile. The only request value is an
+    """Portal guide, prepare only: stage/build the extension, copy its
+    folder path, remember the chosen profile, hand back the pairing
+    code. This NEVER opens Chrome — polling, step changes, check-again
+    and re-entering the screen all land here or on the status read, so
+    the browser cannot pop up by itself. The only request value is an
     optional profile directory, validated against Chrome's own
-    enumerated profiles before it can reach a command; nothing else
-    reaches a command or a path."""
+    enumerated profiles; nothing else reaches a command or a path."""
     from .. import extension_place
 
-    if set(body) - {"profile_directory", "force_open"}:
+    if set(body) - {"profile_directory"}:
         fail("Nothing to choose here — Visaly does this step itself.")
     profile = body.get("profile_directory")
     if profile is not None and not isinstance(profile, str):
         fail("Choose one of your Chrome profiles.")
     _, folder = firstrun.current()
-    return extension_place.place(
-        folder, profile_directory=profile,
-        force_open=body.get("force_open") is True)
+    return extension_place.prepare(folder, profile_directory=profile)
+
+
+@app.post("/api/setup/extension/open")
+def setup_extension_open(body: dict = Body(default={})):
+    """The one explicit button: "Open Manage extensions in my Chrome".
+
+    This is the only endpoint that launches Chrome, once per click,
+    into the already-chosen profile. It refuses to run without the
+    explicit flag that only that button sends."""
+    from .. import extension_place
+
+    if set(body) - {"explicit_open"} or body.get("explicit_open") is not True:
+        fail("Chrome opens only from the “Open Manage extensions in my "
+             "Chrome” button.")
+    _, folder = firstrun.current()
+    return extension_place.open_manage_extensions(folder, explicit=True)
+
+
+@app.post("/api/setup/extension/copy-path")
+def setup_extension_copy_path(body: dict = Body(default={})):
+    """Re-copy the Visaly-extension folder path. Opens nothing."""
+    from .. import extension_place
+
+    if body:
+        fail("Nothing to choose here — Visaly copies the path itself.")
+    _, folder = firstrun.current()
+    return extension_place.copy_folder_path(folder)
 
 
 @app.get("/api/setup/inference")

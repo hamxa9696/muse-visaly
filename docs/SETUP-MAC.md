@@ -30,16 +30,24 @@ anything wrong.
 
 ## 4. Add Visaly to Chrome
 
-Visaly shows one click at a time, with a picture of exactly where to click.
-If you have more than one Chrome profile, Visaly asks once which one you use
-for job sites — before opening anything — then opens that exact profile, so
-Chrome never asks you to pick and no separate browser opens. Then, in order:
-turn ON **Developer mode** (top right; just a switch Chrome asks for until
+Visaly shows one click at a time, with an animated picture of exactly
+where to go. If you have more than one Chrome profile, Visaly asks once
+which one you use for job sites — before opening anything. Chrome then
+opens only when you click the one button **“Open Manage extensions in my
+Chrome”**, in that exact profile, so Chrome never asks you to pick and no
+separate browser opens; checking again or coming back to the screen never
+reopens it. Then, in order: on the **Manage extensions** page (or get
+there yourself: **⋮ menu top right → Extensions → Manage extensions**, or
+type **chrome://extensions** in the address bar) turn ON **Developer
+mode** in the **top right corner** (just a switch Chrome asks for until
 Visaly is in the Chrome Web Store, and you can turn it off again after),
-click **Load unpacked**, press **Cmd+Shift+G** and paste the folder path
-Visaly copied for you, paste the pairing code Visaly shows, and click
-**Allow Visaly on employer sites**. This lets Visaly fill forms in your own
-Chrome, where you are already signed in. You can turn Allow off any time.
+click **Load unpacked** at the top left, then in the folder window —
+**this is not an upload and there is no file to pick** — press **Cmd+Shift+G**, paste the folder path Visaly copied for you, press **Return** so the Visaly-extension folder is highlighted, then click **Select ONCE** (do not double-click it or look inside it).
+Paste the pairing code Visaly shows, and click **Allow Visaly on employer
+sites**. This lets Visaly fill forms in your own Chrome, where you are
+already signed in. You can turn Allow off any time. If Chrome ever asks
+which profile to use or asks you to sign in, close that window, do not
+sign in, and come back to Visaly.
 
 ## 5. Final check
 

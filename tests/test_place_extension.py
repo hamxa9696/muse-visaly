@@ -109,7 +109,7 @@ class PortalButton(unittest.TestCase):
             self.assertIsNone(extension_place.store_url(
                 environ={"VISALY_EXTENSION_STORE_URL": bad}), bad)
 
-    def test_place_store_mode_opens_listing_only(self):
+    def test_prepare_store_mode_opens_nothing(self):
         from unittest import mock
         from ja import extension_place
         good = "https://chromewebstore.google.com/detail/visaly/" + "b" * 32
@@ -118,19 +118,21 @@ class PortalButton(unittest.TestCase):
                              {"VISALY_EXTENSION_STORE_URL": good}), \
                 mock.patch.object(extension_place, "_helper") as helper:
             helper.return_value.find_chrome.return_value = "/chrome"
-            result = extension_place.place(
-                Path("/tmp"), opener=lambda cmd: calls.append(cmd))
+            result = extension_place.place(Path("/tmp"))
         self.assertEqual(result["mode"], "store")
-        # The listing opens in the chosen profile too (no picker).
-        helper.return_value.open_extensions_page.assert_called_once()
-        args, kwargs = helper.return_value.open_extensions_page.call_args
-        self.assertEqual(args[0], "/chrome")
-        self.assertEqual(kwargs["url"], good)
-        self.assertIn("Add to Chrome", result["steps"][0])
+        # Preparing never opens Chrome — not even the store listing.
+        self.assertFalse(result["opened"])
+        helper.return_value.open_extensions_page.assert_not_called()
+        self.assertIn("Open Manage extensions in my Chrome",
+                      result["steps"][0])
 
     def test_portal_endpoint_rejects_arbitrary_input_and_needs_header(self):
         app_py = (ROOT / "src/ja/web/app.py").read_text("utf-8")
         self.assertIn("/api/setup/extension/place", app_py)
+        self.assertIn("/api/setup/extension/open", app_py)
+        self.assertIn("/api/setup/extension/copy-path", app_py)
+        self.assertIn("explicit_open", app_py)
+        self.assertNotIn("force_open", app_py)
         self.assertIn("Nothing to choose here", app_py)
         # CSRF header gate covers /api/ (Bit 27), asserted in security tests
         self.assertIn('request.headers.get("x-visaly-app") != "1"', app_py)
@@ -245,6 +247,12 @@ class ChromeProfiles(unittest.TestCase):
                                     True, "mac", "Work"))
         self.assertIn("“Work” Chrome profile", mac)
         self.assertIn("Cmd+Shift+G", mac)
+        self.assertIn("Manage extensions", mac)
+        self.assertIn("top right corner", mac)
+        self.assertIn("not an upload", mac)
+        self.assertIn("no file to pick", mac)
+        self.assertIn("Select ONCE", mac)
+        self.assertIn("Do not double-click", mac)
         self.assertIn("just a switch Chrome", mac)
         self.assertIn("Chrome Web Store", mac)
         self.assertIn("pairing code", mac)
@@ -252,6 +260,8 @@ class ChromeProfiles(unittest.TestCase):
                                     True, "windows", "Work"))
         self.assertIn("Select Folder", win)
         self.assertIn("folder box at the bottom", win)
+        self.assertIn("not an upload", win)
+        self.assertIn("Select Folder ONCE", win)
         for words in (mac, win):
             self.assertNotIn("write your name and email", words)
             self.assertNotIn("three clicks", words)
@@ -267,6 +277,7 @@ class GuidedPlace(unittest.TestCase):
         helper.stage.return_value = Path("/tmp/Visaly-extension")
         helper.copy_to_clipboard.return_value = True
         helper.system_name.return_value = "mac"
+        helper.launch_command.side_effect = place.launch_command
         helper.developer_mode.return_value = None
         helper.installed_in_chrome.return_value = []
         return helper
@@ -283,43 +294,91 @@ class GuidedPlace(unittest.TestCase):
                 mock.patch.dict("os.environ", {}, clear=False):
             import os
             os.environ.pop("VISALY_EXTENSION_STORE_URL", None)
-            result = extension_place.place(Path(tmp),
-                                           opener=lambda c: None)
+            result = extension_place.place(Path(tmp))
         self.assertEqual(result["mode"], "choose-profile")
         self.assertFalse(result["opened"])
         helper.open_extensions_page.assert_not_called()
         helper.stage.assert_not_called()
 
-    def test_chosen_profile_opened_exactly_and_remembered(self):
+    def test_chosen_profile_remembered_and_prepare_opens_nothing(self):
         from unittest import mock
         from ja import extension_place
         profiles = [{"directory": "Default", "name": "Personal"},
                     {"directory": "Profile 1", "name": "Work"}]
         helper = self._fake_helper(profiles)
-        extension_place._LAST_OPEN.update(at=0.0, profile=None, url=None)
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(extension_place, "_helper",
                                   return_value=helper):
             import os
             os.environ.pop("VISALY_EXTENSION_STORE_URL", None)
             result = extension_place.place(
-                Path(tmp), opener=lambda c: None,
-                profile_directory="Profile 1")
-            self.assertTrue(result["opened"])
-            helper.open_extensions_page.assert_called_once_with(
-                "/chrome", "Profile 1", runner=mock.ANY,
-                url="chrome://extensions")
+                Path(tmp), profile_directory="Profile 1")
+            self.assertFalse(result["opened"])
+            helper.open_extensions_page.assert_not_called()
             # Remembered: directory + name only, never an email.
             saved = json.loads((Path(tmp) / "chrome-profile-choice.json")
                                .read_text("utf-8"))
             self.assertEqual(saved, {"directory": "Profile 1",
                                      "name": "Work"})
-            # One-open guard: an immediate repeat opens nothing again.
-            again = extension_place.place(Path(tmp),
-                                          opener=lambda c: None)
-            self.assertFalse(again["opened"])
-            self.assertTrue(again["already_open"])
+            # Preparing again and again still opens nothing.
+            for _ in range(5):
+                again = extension_place.place(Path(tmp))
+                self.assertFalse(again["opened"])
+            helper.open_extensions_page.assert_not_called()
+
+    def test_only_explicit_button_opens_once_per_click(self):
+        from unittest import mock
+        from ja import extension_place
+        profiles = [{"directory": "Default", "name": "Personal"},
+                    {"directory": "Profile 1", "name": "Work"}]
+        helper = self._fake_helper(profiles)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(extension_place, "_helper",
+                                  return_value=helper):
+            import os
+            os.environ.pop("VISALY_EXTENSION_STORE_URL", None)
+            folder = Path(tmp)
+            extension_place.prepare(folder, profile_directory="Profile 1")
+            # Polling/status/check-again paths never launch Chrome.
+            for _ in range(3):
+                extension_place.status(folder)
+                extension_place.prepare(folder)
+                extension_place.copy_folder_path(folder)
+            helper.open_extensions_page.assert_not_called()
+            # Without the explicit flag, the open path refuses.
+            refused = extension_place.open_manage_extensions(folder)
+            self.assertFalse(refused["opened"])
+            helper.open_extensions_page.assert_not_called()
+            # One explicit click = exactly one launch, exact profile.
+            opened = extension_place.open_manage_extensions(
+                folder, opener=lambda c: None, explicit=True)
+            self.assertTrue(opened["opened"])
+            helper.open_extensions_page.assert_called_once_with(
+                "/chrome", "Profile 1", runner=mock.ANY,
+                url="chrome://extensions")
+            self.assertEqual(opened["launch"]["args"],
+                             ["--profile-directory=Profile 1",
+                              "chrome://extensions"])
+            # Re-entering / polling / preparing after that: still one.
+            extension_place.status(folder)
+            extension_place.prepare(folder)
             self.assertEqual(helper.open_extensions_page.call_count, 1)
+            # The launch record persists on disk (server restart proof)
+            # and diagnostics carry no email.
+            session = json.loads(
+                (folder / "chrome-extension-install-session.json")
+                .read_text("utf-8"))
+            self.assertEqual(len(session["launches"]), 1)
+            status = extension_place.status(folder)
+            self.assertEqual(status["launch_count"], 1)
+            self.assertIn("Work — Profile 1", status["diagnostics"])
+            self.assertIn("--profile-directory=Profile 1",
+                          status["diagnostics"])
+            self.assertNotIn("@", status["diagnostics"])
+            # A second explicit click opens exactly once more.
+            extension_place.open_manage_extensions(
+                folder, opener=lambda c: None, explicit=True)
+            self.assertEqual(helper.open_extensions_page.call_count, 2)
 
     def test_invalid_profile_never_reaches_chrome(self):
         from unittest import mock
@@ -330,7 +389,7 @@ class GuidedPlace(unittest.TestCase):
                 mock.patch.object(extension_place, "_helper",
                                   return_value=helper):
             result = extension_place.place(
-                Path(tmp), opener=lambda c: None,
+                Path(tmp),
                 profile_directory="Default --user-data-dir=/tmp/evil")
         self.assertFalse(result["opened"])
         helper.open_extensions_page.assert_not_called()
@@ -371,15 +430,63 @@ class GuidedPlace(unittest.TestCase):
                       "Allow Visaly on employer sites",
                       "Chrome cannot tell Visaly about this click",
                       "useReducedMotion", "data-guide-step",
-                      "already_open", "3000"):
+                      "Open Manage extensions in my Chrome",
+                      "explicit_open", "Manage extensions",
+                      "top right corner", "chrome://extensions",
+                      "This is not an upload", "no file to pick",
+                      "Select ONCE", "Do not double-click",
+                      "Copy folder path again", "copy-path",
+                      "Copy diagnostics to send for help",
+                      "Do not sign in", "data-route-frame",
+                      "data-folder-frame", "3000"):
             self.assertIn(words, ui)
         for banned in ("you only click Yes / Allow",
                        "write your name and email",
-                       "three clicks and it is in"):
+                       "three clicks and it is in",
+                       "force_open", "Open my Chrome and start",
+                       "Chrome page not open? Open it again"):
             self.assertNotIn(banned, ui)
         guide = (ROOT / "src/ja/setupguide.py").read_text("utf-8")
         self.assertNotIn("you click Allow", guide)
         self.assertIn("Load unpacked", guide)
+
+
+class StorePack(unittest.TestCase):
+    def test_pack_script_and_copy_exist_and_verify(self):
+        import importlib.util as iu
+        spec = iu.spec_from_file_location(
+            "package_store_extension",
+            ROOT / "scripts" / "package_store_extension.py")
+        pack = iu.module_from_spec(spec)
+        spec.loader.exec_module(pack)
+        with tempfile.TemporaryDirectory() as tmp:
+            import zipfile
+            good = Path(tmp) / "good.zip"
+            with zipfile.ZipFile(good, "w") as bundle:
+                for name in pack.EXPECTED:
+                    bundle.writestr(name, (ROOT / "extension" / name)
+                                    .read_bytes())
+            self.assertEqual(pack.verify(good), [])
+            bad = Path(tmp) / "bad.zip"
+            with zipfile.ZipFile(bad, "w") as bundle:
+                bundle.writestr("manifest.json", json.dumps(
+                    {"manifest_version": 2, "name": "X",
+                     "version": "1", "description": "d",
+                     "host_permissions": ["https://*/*"]}))
+            problems = pack.verify(bad)
+            self.assertTrue(any("manifest_version" in p for p in problems))
+            self.assertTrue(any("localhost-only" in p for p in problems))
+        for name in ("listing.md", "privacy-policy.md",
+                     "reviewer-notes.md", "screenshot-checklist.md"):
+            text = (ROOT / "extension" / "store" / name).read_text("utf-8")
+            self.assertGreater(len(text), 200, name)
+        listing = (ROOT / "extension" / "store" / "listing.md").read_text("utf-8")
+        self.assertIn("Unlisted", listing)
+        self.assertIn("never presses Submit", listing)
+        pack_doc = (ROOT / "docs" / "CHROME-WEB-STORE-PACK.md").read_text("utf-8")
+        self.assertIn("developer account", pack_doc)
+        self.assertIn("one-time", pack_doc)
+        self.assertIn("Unlisted", pack_doc)
 
 
 class PreProfilePairing(unittest.TestCase):

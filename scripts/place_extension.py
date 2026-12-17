@@ -135,13 +135,13 @@ def copy_to_clipboard(text, system=None, runner=None, which=None):
     return False
 
 
-def open_extensions_page(chrome, profile_directory=None, runner=None,
-                         url="chrome://extensions"):
-    """Open the person's own Chrome at its extensions page.
+def launch_command(chrome, profile_directory=None,
+                   url="chrome://extensions"):
+    """The exact command that opens one existing Chrome profile.
 
-    With a validated profile directory, Chrome opens that exact profile
-    (reusing the running Chrome when there is one) instead of showing
-    its "which profile?" picker or opening the wrong profile. Callers
+    The profile switch comes before the page address, on Mac and
+    Windows alike, so a running Chrome is told which of its profiles
+    the page belongs to instead of asking the person to pick. Callers
     must validate profile_directory against chrome_profiles() first;
     this function never invents one.
     """
@@ -149,7 +149,19 @@ def open_extensions_page(chrome, profile_directory=None, runner=None,
     if profile_directory:
         command.append(f"--profile-directory={profile_directory}")
     command.append(url)
-    (runner or subprocess.Popen)(command)
+    return command
+
+
+def open_extensions_page(chrome, profile_directory=None, runner=None,
+                         url="chrome://extensions"):
+    """Open the person's own Chrome at Manage extensions.
+
+    Only ever called from one explicit user action (the portal's
+    "Open Manage extensions in my Chrome" button, or a person running
+    this script themselves) — never from polling or a status check.
+    """
+    (runner or subprocess.Popen)(
+        launch_command(chrome, profile_directory, url))
     return True
 
 
@@ -315,21 +327,35 @@ def steps(staged, copied, system=None, profile_name=None):
     """
     system = system or system_name()
     if system == "mac":
-        paste = ("In the folder window, press Cmd+Shift+G, paste the "
-                 "copied path, press Return, then click Select."
+        paste = ("This is not an upload and there is no file to pick. "
+                 "In the folder window, press Cmd+Shift+G, paste the "
+                 "copied path, press Return so the Visaly-extension "
+                 "folder is highlighted, then click Select ONCE. Do not "
+                 "double-click the folder and do not look inside it."
                  if copied else
+                 "This is not an upload and there is no file to pick. "
                  f"In the folder window, press Cmd+Shift+G, type {staged}, "
-                 "press Return, then click Select.")
+                 "press Return so the Visaly-extension folder is "
+                 "highlighted, then click Select ONCE. Do not "
+                 "double-click the folder and do not look inside it.")
     elif system == "windows":
-        paste = ("In the folder window, paste the copied path into the "
-                 "folder box at the bottom, then click Select Folder."
+        paste = ("This is not an upload and there is no file to pick. "
+                 "In the folder window, paste the copied path into the "
+                 "folder box at the bottom, then click Select Folder "
+                 "ONCE. Do not double-click the folder and do not look "
+                 "inside it."
                  if copied else
+                 "This is not an upload and there is no file to pick. "
                  f"In the folder window, type {staged} into the folder "
-                 "box at the bottom, then click Select Folder.")
+                 "box at the bottom, then click Select Folder ONCE. Do "
+                 "not double-click the folder and do not look inside it.")
     else:
-        paste = ("Choose the Visaly-extension folder"
+        paste = ("This is not an upload and there is no file to pick. "
+                 "Choose the one folder called Visaly-extension"
                  + (" — its path is already copied, just paste it."
-                    if copied else f" — it is at {staged}."))
+                    if copied else f" — it is at {staged}.")
+                 + " Click Select ONCE; do not double-click it or look "
+                   "inside it.")
     where = (f" in your “{profile_name}” Chrome profile"
              if profile_name else " in your own Chrome")
     return [
@@ -340,11 +366,15 @@ def steps(staged, copied, system=None, profile_name=None):
         "    itself; that is Chrome protecting",
         "    you. Everything else is already done for you.",
         "",
-        "  1. Turn ON “Developer mode” — the switch at the top right of",
-        "     the Chrome page that opened. It is just a switch Chrome",
+        "  1. In Chrome, click the ⋮ menu at the top right, then",
+        "     Extensions, then Manage extensions. (Or click the address",
+        "     bar, type chrome://extensions, and press Return.) On the",
+        "     Manage extensions page, turn ON “Developer mode” — the",
+        "     switch in the top right corner. It is just a switch Chrome",
         "     asks for until Visaly is in the Chrome Web Store. You can",
         "     turn it off again afterwards.",
-        "  2. Click “Load unpacked” (it appears at the top left).",
+        "  2. Click “Load unpacked” (it appears at the top left of the",
+        "     Manage extensions page).",
         f"  3. {paste}",
         "  4. Visaly appears in Chrome and opens its set-up page. Paste",
         "     the pairing code Visaly shows you, then click Save.",

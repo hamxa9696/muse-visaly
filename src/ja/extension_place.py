@@ -18,9 +18,11 @@ Profile names are read from Chrome's Local State so the person can
 recognise their profile; email addresses are never read out or stored,
 and cookies/history/passwords are never touched. The only profile
 value ever passed to Chrome is one validated against that enumerated
-list. One click opens Chrome once: a short guard makes repeat calls
-(polling, re-renders, double clicks) report "already open" instead of
-reopening Chrome or its picker.
+list. Chrome opens ONLY from one explicit button — "Open Manage extensions
+in my Chrome" — exactly once per click on it. Preparing, polling,
+checking again, auto-advance, re-entering the screen and server
+restarts never open Chrome; the launch record is kept on disk so that
+stays true across restarts, and doubles as safe diagnostics.
 """
 import importlib.util
 import json
@@ -28,7 +30,7 @@ import os
 import re
 import subprocess
 import threading
-import time
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -36,8 +38,6 @@ ROOT = Path(__file__).resolve().parents[2]
 STORE_HOSTS = {"chromewebstore.google.com"}
 _STORE_PATH = re.compile(r"^/detail/[a-z0-9-]+/[a-z]{32}/?$")
 _OPEN_LOCK = threading.Lock()
-_LAST_OPEN = {"at": 0.0, "profile": None, "url": None}
-OPEN_GUARD_SECONDS = 15
 
 
 def _helper():
@@ -102,6 +102,73 @@ def remember_profile(folder, profile):
         pass  # remembering is a kindness, never a blocker
 
 
+def _session_path(folder=None):
+    if folder is not None:
+        return Path(folder) / "chrome-extension-install-session.json"
+    from .db import data_root
+    return data_root() / "chrome-extension-install-session.json"
+
+
+def _load_session(folder=None):
+    """Install-session record kept on disk: chosen profile + every
+    explicit Chrome launch. Survives portal and server restarts, so
+    re-entering the guide can never look like a fresh start that
+    reopens Chrome. Profile names/directories and launch arguments
+    only — never emails, cookies or history."""
+    try:
+        data = json.loads(_session_path(folder).read_text("utf-8"))
+        if isinstance(data, dict):
+            data.setdefault("launches", [])
+            return data
+    except Exception:
+        pass
+    return {"launches": []}
+
+
+def _save_session(folder, session):
+    try:
+        path = _session_path(folder)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(session, indent=1) + "\n", "utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except Exception:
+        pass  # the record is evidence, never a blocker
+
+
+def diagnostics(folder=None, profiles=None, chosen=None, helper=None):
+    """Safe text the person can copy and send if Chrome still asks
+    them to pick a profile: profile names/directories, the chosen
+    one, every launch Visaly made (time + exact arguments) and the
+    system. No emails, cookies, history or page addresses."""
+    helper = helper or _helper()
+    profiles = helper.chrome_profiles() if profiles is None else profiles
+    chosen = choose_profile(folder, profiles) if chosen is None else chosen
+    session = _load_session(folder)
+    lines = [
+        "Visaly Chrome extension install — diagnostics",
+        f"System: {helper.system_name()}",
+        f"Chrome found: {bool(helper.find_chrome())}",
+        "Chrome profiles Visaly can see (name — directory):",
+    ]
+    lines += [f"  {p['name']} — {p['directory']}" for p in profiles] \
+        or ["  (none found)"]
+    lines.append("Chosen profile: " + (
+        f"{chosen['name']} — {chosen['directory']}" if chosen
+        else "not chosen yet"))
+    launches = session.get("launches") or []
+    lines.append(f"Times Visaly opened Chrome: {len(launches)}")
+    for launch in launches[-10:]:
+        lines.append(
+            f"  {launch.get('at')} profile="
+            f"{launch.get('profile_directory')} page={launch.get('url')} "
+            f"arguments={' '.join(launch.get('args') or [])}")
+    lines.append("No email addresses, cookies or history are in this text.")
+    return "\n".join(lines)
+
+
 def choose_profile(folder, profiles, requested=None):
     """Resolve which profile to open, or None when the person must pick.
 
@@ -158,6 +225,11 @@ def status(folder=None):
                         "extension; the guided clicks finish it. The "
                         "Chrome Web Store is the only one-click route.",
     }
+    session = _load_session(folder)
+    launches = session.get("launches") or []
+    value["launch_count"] = len(launches)
+    value["last_launch"] = launches[-1] if launches else None
+    value["diagnostics"] = diagnostics(folder, profiles, chosen, helper)
     value["guide"] = guide_state(value)
     return value
 
@@ -208,33 +280,74 @@ def guide_state(value, manual=()):
             "complete": done["done"]}
 
 
-def _open_once(helper, chrome, chosen, url, opener=None, force=False):
-    """Open Chrome once. Repeat calls inside the guard window for the
-    same profile+page report already-open instead of reopening Chrome
-    (and its profile picker) on every poll, re-render or double click."""
-    now = time.monotonic()
-    with _OPEN_LOCK:
-        if (not force and chrome
-                and _LAST_OPEN["profile"] == (chosen or {}).get("directory")
-                and _LAST_OPEN["url"] == url
-                and now - _LAST_OPEN["at"] < OPEN_GUARD_SECONDS):
-            return False, True
-        if chrome:
-            helper.open_extensions_page(
-                chrome, (chosen or {}).get("directory"),
-                runner=opener, url=url)
-            _LAST_OPEN.update(at=now,
-                              profile=(chosen or {}).get("directory"),
-                              url=url)
-            return True, False
-    return False, False
+def _pairing(folder):
+    try:
+        from .web import handoff  # pairing code, profile or no profile
+
+        return {"port": handoff.PORT, "code": handoff.token(folder)}
+    except Exception:
+        return None
 
 
-def place(folder, opener=None, profile_directory=None, force_open=False):
-    """Stage/build, clipboard the folder path, open the chosen profile.
+def _steps(system, staged, copied):
+    """The one truthful sequence, naming every place to click."""
+    if system == "mac":
+        folder_step = (
+            "This is not an upload and there is no file to pick. In the "
+            "folder window, press Cmd+Shift+G, paste the copied path, "
+            "press Return so the Visaly-extension folder is highlighted, "
+            "then click Select ONCE. Do not double-click the folder and "
+            "do not look inside it." if copied else
+            "This is not an upload and there is no file to pick. In the "
+            f"folder window, press Cmd+Shift+G, type {staged}, press "
+            "Return so the Visaly-extension folder is highlighted, then "
+            "click Select ONCE. Do not double-click the folder and do "
+            "not look inside it.")
+    elif system == "windows":
+        folder_step = (
+            "This is not an upload and there is no file to pick. In the "
+            "folder window, paste the copied path into the folder box "
+            "at the bottom, then click Select Folder ONCE. Do not "
+            "double-click the folder and do not look inside it."
+            if copied else
+            "This is not an upload and there is no file to pick. In the "
+            f"folder window, type {staged} into the folder box at the "
+            "bottom, then click Select Folder ONCE. Do not double-click "
+            "the folder and do not look inside it.")
+    else:
+        folder_step = (
+            "This is not an upload and there is no file to pick. Choose "
+            "the one folder called Visaly-extension"
+            + (" — its path is already copied, just paste it."
+               if copied else f" — it is at {staged}.")
+            + " Click Select ONCE; do not double-click it or look "
+              "inside it.")
+    return [
+        "Click “Open Manage extensions in my Chrome” in Visaly. Or, in "
+        "Chrome itself: click the ⋮ menu at the top right, then "
+        "Extensions, then Manage extensions. (Or click the address bar, "
+        "type chrome://extensions, and press Return.)",
+        "On the Manage extensions page, turn ON “Developer mode” — the "
+        "switch in the top right corner. It is just a switch Chrome "
+        "asks for until Visaly is in the Chrome Web Store; you are not "
+        "becoming a developer, and you can turn it off again after.",
+        "Click “Load unpacked” — it appears at the top left of the "
+        "Manage extensions page.",
+        folder_step,
+        "Visaly opens its set-up page in Chrome: paste the pairing code "
+        "below and click Save.",
+        "Click “Allow Visaly on employer sites”, then Allow when Chrome "
+        "asks. You can turn this off any time.",
+    ]
 
-    With several profiles and no choice yet, nothing opens: the result
-    asks the portal to show the profile cards first.
+
+def prepare(folder, profile_directory=None):
+    """Stage/build, copy the folder path, hand back the pairing code.
+
+    This NEVER opens Chrome. It is safe to call from the start button,
+    the profile cards, the pairing step and the folder step, as often
+    as needed — the browser only opens from open_manage_extensions(),
+    behind the one explicit button.
     """
     helper = _helper()
     profiles = helper.chrome_profiles()
@@ -247,6 +360,9 @@ def place(folder, opener=None, profile_directory=None, force_open=False):
                     "error": "That profile was not recognised. "
                              "Choose one of these."}
         remember_profile(folder, chosen)
+        session = _load_session(folder)
+        session["chosen_directory"] = chosen["directory"]
+        _save_session(folder, session)
     else:
         chosen = choose_profile(folder, profiles)
     if chosen is None and len(profiles) > 1:
@@ -256,63 +372,98 @@ def place(folder, opener=None, profile_directory=None, force_open=False):
     url = store_url(folder)
     chrome = helper.find_chrome()
     if url:
-        opened, already = _open_once(helper, chrome, chosen, url,
-                                     opener=opener, force=force_open)
-        return {"mode": "store", "store_url": url, "opened": opened,
-                "already_open": already, "chosen_profile": chosen,
-                "steps": ["Click “Add to Chrome”.",
+        return {"mode": "store", "store_url": url, "opened": False,
+                "chosen_profile": chosen,
+                "steps": ["Click “Open Manage extensions in my Chrome” "
+                          "in Visaly to open Visaly's Chrome Web Store "
+                          "page.",
+                          "Click “Add to Chrome”.",
                           "Click “Add extension” when Chrome asks.",
                           "Visaly opens its set-up page: paste the "
                           "pairing code, then click “Allow Visaly on "
-                          "employer sites” and Allow."]}
+                          "employer sites” and Allow."],
+                "pairing": _pairing(folder)}
     staged = helper.stage()
     copied = helper.copy_to_clipboard(str(staged))
-    opened, already = _open_once(helper, chrome, chosen,
-                                 "chrome://extensions", opener=opener,
-                                 force=force_open)
-    pairing = None
-    try:
-        from .web import handoff  # pairing code, profile or no profile
-
-        pairing = {"port": handoff.PORT, "code": handoff.token(folder)}
-    except Exception:
-        pairing = None
     system = helper.system_name()
-    if system == "mac":
-        folder_step = ("Press Cmd+Shift+G, paste the copied path, "
-                       "press Return, then click Select."
-                       if copied else
-                       f"Press Cmd+Shift+G, type {staged}, press "
-                       "Return, then click Select.")
-    elif system == "windows":
-        folder_step = ("Paste the copied path into the folder box at "
-                       "the bottom, then click Select Folder."
-                       if copied else
-                       f"Type {staged} into the folder box at the "
-                       "bottom, then click Select Folder.")
-    else:
-        folder_step = ("Choose the Visaly-extension folder"
-                       + (" — its path is already copied, just paste it."
-                          if copied else f" — it is at {staged}."))
     return {
-        "mode": "unpacked", "opened": opened, "already_open": already,
+        "mode": "unpacked", "opened": False,
         "chrome_found": bool(chrome), "chosen_profile": chosen,
         "chrome_profiles": profiles, "system": system,
         "staged_folder": str(staged), "path_copied": copied,
-        "pairing": pairing,
-        "steps": [
-            "Turn ON “Developer mode” — the switch at the top right. "
-            "It is just a switch Chrome asks for until Visaly is in "
-            "the Chrome Web Store; you can turn it off again after.",
-            "Click “Load unpacked” (top left).",
-            folder_step,
-            "Visaly opens its set-up page in Chrome: paste the "
-            "pairing code below and click Save.",
-            "Click “Allow Visaly on employer sites”, then Allow "
-            "when Chrome asks. You can turn this off any time.",
-        ],
+        "pairing": _pairing(folder),
+        "steps": _steps(system, staged, copied),
         "honest_limit": "Chrome cannot silently install an unpacked "
                         "extension; these clicks are yours, everything "
                         "else is done for you. The Chrome Web Store "
                         "listing is the only one-click route.",
     }
+
+
+def place(folder, profile_directory=None, **_ignored):
+    """Backwards-compatible name for prepare(). It used to open
+    Chrome, which is exactly what kept popping the profile picker up
+    again and again; now it never opens anything."""
+    return prepare(folder, profile_directory=profile_directory)
+
+
+def open_manage_extensions(folder, opener=None, explicit=False):
+    """Open Manage extensions in the chosen profile — once.
+
+    The ONLY portal path that launches Chrome, and only when the
+    person clicked the one explicit button (explicit=True, set by
+    that button's endpoint and nothing else). Each such click opens
+    Chrome exactly once, targeted at the validated chosen profile so
+    a running Chrome needs no picker and no sign-in. Every launch is
+    recorded on disk for diagnostics.
+    """
+    if not explicit:
+        return {"opened": False,
+                "error": "Chrome opens only from the “Open Manage "
+                         "extensions in my Chrome” button."}
+    helper = _helper()
+    profiles = helper.chrome_profiles()
+    chosen = choose_profile(folder, profiles)
+    if chosen is None and len(profiles) > 1:
+        return {"mode": "choose-profile", "opened": False,
+                "needs_profile_choice": True,
+                "chrome_profiles": profiles}
+    chrome = helper.find_chrome()
+    if not chrome:
+        return {"opened": False, "chrome_found": False,
+                "error": "Google Chrome was not found on this computer "
+                         "yet. Install Chrome first."}
+    url = store_url(folder) or "chrome://extensions"
+    if not store_url(folder):
+        staged = helper.stage()
+        helper.copy_to_clipboard(str(staged))
+    directory = (chosen or {}).get("directory")
+    args = helper.launch_command(chrome, directory, url)
+    with _OPEN_LOCK:
+        helper.open_extensions_page(chrome, directory, runner=opener,
+                                    url=url)
+        session = _load_session(folder)
+        session["chosen_directory"] = directory
+        launch = {
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "profile_directory": directory,
+            "profile_name": (chosen or {}).get("name"),
+            "url": url, "args": args[1:], "system": helper.system_name(),
+        }
+        session.setdefault("launches", []).append(launch)
+        _save_session(folder, session)
+    return {"opened": True, "chosen_profile": chosen, "url": url,
+            "launch": launch,
+            "launch_count": len(session["launches"])}
+
+
+def copy_folder_path(folder=None):
+    """Re-copy the staged folder path (the clipboard may have been
+    overwritten since prepare). Never opens Chrome or a file window:
+    revealing the folder in Finder/Explorer would add exactly the
+    popup chaos the person complained about, and the animated picture
+    plus this copy button already prove the folder exists."""
+    helper = _helper()
+    staged = helper.stage()
+    copied = helper.copy_to_clipboard(str(staged))
+    return {"copied": copied, "staged_folder": str(staged), "opened": False}

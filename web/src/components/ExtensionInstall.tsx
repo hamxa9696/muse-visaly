@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Chrome, FolderOpen, MousePointerClick, Puzzle, RefreshCw } from "lucide-react";
+import { ArrowLeft, Check, Chrome, Copy, FolderOpen, MousePointerClick, Puzzle, RefreshCw } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, useApi } from "../api";
@@ -12,6 +12,7 @@ type Status = {
   paired: boolean; permission_state: string | null;
   system: "mac" | "windows" | "other"; store_url: string | null;
   staged_folder: string; chrome_found: boolean; honest_limit: string;
+  launch_count?: number; diagnostics?: string;
   guide: { current: string | null; complete: boolean;
     steps: { key: string; state: string }[] };
 };
@@ -31,12 +32,13 @@ const LABELS: Record<string, string> = {
 /** Guided Chrome-extension install: one click at a time, with an animated
  * picture of the exact Chrome control, in the person's own profile.
  *
- * Visaly opens that exact profile (validated --profile-directory), so
- * Chrome never shows its "which profile?" picker and never opens a test
- * browser. Polling only reads status; Chrome opens once per explicit
- * click here, never on a re-render. Steps advance on real proof where
- * Chrome exposes it; the one click Chrome cannot report (Load unpacked)
- * is confirmed by the person and labelled as such. */
+ * Chrome opens ONLY from the one explicit button "Open Manage extensions
+ * in my Chrome", exactly once per click on it, targeted at the chosen
+ * profile (validated --profile-directory) so a running Chrome needs no
+ * picker and no sign-in. Preparing, polling, auto-advance, check-again
+ * and re-entering this screen never open Chrome. Steps advance on real
+ * proof where Chrome exposes it; the one click Chrome cannot report
+ * (Load unpacked) is confirmed by the person and labelled as such. */
 export default function ExtensionInstall({ onChange }: { onChange?: () => void } = {}) {
   const { data, error, loading, reload } = useApi<Status>("/setup/extension", 3000);
   const toast = useToast();
@@ -46,7 +48,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   const [started, setStarted] = useState(false);
   const [manual, setManual] = useState<Set<string>>(new Set());
   const [view, setView] = useState<string | null>(null);
-  const openedOnce = useRef(false);
+  const copiedForFolder = useRef(false);
 
   const store = Boolean(data?.store_url);
   const order = useMemo(() => store
@@ -90,6 +92,15 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
     wasDone.current = Boolean(done[current]);
   }, [done, current, view, reduce]);
 
+  // Entering the folder step re-copies the path (the clipboard may have
+  // been overwritten). Copying opens nothing — no Chrome, no file window.
+  useEffect(() => {
+    if (current !== "folder") { copiedForFolder.current = false; return; }
+    if (copiedForFolder.current) return;
+    copiedForFolder.current = true;
+    api("/setup/extension/copy-path", {}).catch(() => undefined);
+  }, [current]);
+
   if (!data) return (
     <section aria-label="Add Visaly to Chrome" className="card mb-4 p-5">
       <h2 className="flex items-center gap-2 text-lg font-semibold">
@@ -104,28 +115,59 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
 
   const complete = Boolean(done.done);
   const showGuide = started || complete || data.needs_profile_choice
-    || (data.installed && !complete);
+    || (data.installed && !complete) || (data.launch_count ?? 0) > 0
+    || data.developer_mode === true;
 
-  const place = async (body: Record<string, unknown>, reopen = false, fetchOnly = false) => {
+
+  // Prepare only: stage, copy the folder path, remember the profile,
+  // fetch the pairing code. This never opens Chrome.
+  const prepare = async (body: Record<string, unknown>) => {
     if (busy) return;
-    if (openedOnce.current && !reopen && !fetchOnly && !body.profile_directory) {
-      setStarted(true); return; // one click = one open; never reopen on poll/render
-    }
     setBusy(true);
     try {
-      const result = await api<Placed>("/setup/extension/place",
-        reopen ? { ...body, force_open: true } : body);
+      const result = await api<Placed>("/setup/extension/place", body);
       setPlaced(result); setStarted(true); setView(null);
-      if (result.opened) openedOnce.current = true;
       onChange?.(); await reload();
       toast(result.mode === "choose-profile"
         ? "Pick your Chrome profile first — nothing has opened yet"
-        : result.already_open
-          ? "Chrome is already open at the right page"
-          : store ? "Chrome opened at Visaly's page — click Add to Chrome"
-            : `Chrome opened${result.chosen_profile ? ` in your “${result.chosen_profile.name}” profile` : ""} — follow the one click below`, "ok");
+        : "Ready. Chrome has not opened yet — the next step shows the one button that opens it", "ok");
     } catch (e) { toast((e as Error).message, "error"); }
     finally { setBusy(false); }
+  };
+
+  // The ONE explicit button that opens Chrome, once per click.
+  const openChrome = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await api<{ opened: boolean; chosen_profile?: Profile | null;
+        error?: string }>("/setup/extension/open", { explicit_open: true });
+      setStarted(true);
+      onChange?.(); await reload();
+      toast(result.opened
+        ? `Chrome opened at Manage extensions${result.chosen_profile ? ` in your “${result.chosen_profile.name}” profile` : ""} — follow the picture below`
+        : result.error ?? "Chrome did not open", result.opened ? "ok" : "error");
+    } catch (e) { toast((e as Error).message, "error"); }
+    finally { setBusy(false); }
+  };
+
+  const copyPath = async () => {
+    try {
+      const result = await api<{ copied: boolean; staged_folder: string }>(
+        "/setup/extension/copy-path", {});
+      if (!result.copied && navigator.clipboard) {
+        await navigator.clipboard.writeText(result.staged_folder);
+      }
+      toast("Folder path copied again — paste it in the folder window", "ok");
+    } catch (e) { toast((e as Error).message, "error"); }
+  };
+
+  const copyDiagnostics = async () => {
+    const text = data.diagnostics ?? "No diagnostics yet.";
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Diagnostics copied — paste them to whoever is helping you. No emails or history are in them.", "ok");
+    } catch { toast(text, "ok"); }
   };
 
   const checkAgain = async () => { await reload(); onChange?.(); };
@@ -138,10 +180,11 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         <Puzzle className="size-5 text-teal" />Add Visaly to your Chrome</h2>
       <p className="mt-1 text-sm text-muted">
         This lets Visaly fill forms in your own Chrome, where you are already
-        signed in. Visaly opens your Chrome profile for you — no new browser,
-        no “which profile?” question from Chrome. Chrome then asks for a few
-        clicks only you can make; Visaly shows <strong>one at a time</strong>,
-        with a picture of exactly where to click.
+        signed in. Chrome opens only when you click the one button that
+        says so, in the profile you already use — no new browser, no
+        “which profile?” question. Chrome then asks for a few clicks only
+        you can make; Visaly shows <strong>one at a time</strong>, with an
+        animated picture of exactly where to go and what to click.
       </p>
 
       {complete ? (
@@ -154,17 +197,18 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         <>
           {data.chosen_profile && (
             <p className="mt-3 rounded-xl bg-canvas p-3 text-sm">
-              Visaly will open your <strong>“{data.chosen_profile.name}”</strong> Chrome
-              profile — the one you already use.
+              Visaly will use your <strong>“{data.chosen_profile.name}”</strong> Chrome
+              profile — the one you already use. Nothing opens until you
+              click the button that says so.
             </p>)}
           {!data.chrome_found && (
             <p className="mt-2 text-sm text-rose-700">
               Google Chrome was not found on this computer yet. Install Chrome first.</p>)}
           <div className="mt-4 flex flex-wrap gap-2">
             <button className="btn btn-primary" disabled={busy || !data.chrome_found}
-              onClick={() => place({})}>
-              {busy ? <><Spinner className="size-4" />Getting Chrome ready…</>
-                : <><Chrome className="size-4" />Open my Chrome and start</>}
+              onClick={() => prepare({})}>
+              {busy ? <><Spinner className="size-4" />Getting ready…</>
+                : <><Chrome className="size-4" />Start — show me the clicks</>}
             </button>
             <button className="btn btn-ghost" onClick={checkAgain}>Check again</button>
           </div>
@@ -208,10 +252,10 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
               exit={reduce ? undefined : { opacity: 0, x: -24 }}
               transition={{ duration: reduce ? 0 : 0.25, ease: "easeOut" }}>
               <GuideStep step={current} data={data} placed={placed} busy={busy}
-                onPickProfile={(p) => place({ profile_directory: p.directory })}
+                onPickProfile={(p) => prepare({ profile_directory: p.directory })}
                 onConfirm={confirm} onCheck={checkAgain}
-                onGetPairing={() => place({}, false, true)}
-                onReopen={() => place({}, true)} />
+                onGetPairing={() => prepare({})}
+                onOpenChrome={openChrome} onCopyPath={copyPath} />
             </motion.div>
           </AnimatePresence>
 
@@ -226,6 +270,17 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
               <button className="btn btn-ghost text-sm" onClick={() => setView("profile")}>
                 Use a different Chrome profile</button>)}
           </div>
+          <div className="mt-4 rounded-xl bg-canvas p-3 text-sm">
+            <p><strong>If Chrome asks which profile to use, or asks you to
+              sign in:</strong> close that window. Do not sign in. Come back
+              to this Visaly page — your chosen profile is already running,
+              and the button above opens Manage extensions in it.</p>
+            <button className="btn btn-ghost mt-2 text-sm" onClick={copyDiagnostics}>
+              <Copy className="size-4" />Copy diagnostics to send for help</button>
+            <span className="ml-2 text-xs text-muted">
+              Profile names and the times Visaly opened Chrome only — no
+              emails, cookies or history.</span>
+          </div>
           <p className="mt-3 text-xs text-muted">{data.honest_limit}</p>
         </div>
       )}
@@ -234,18 +289,20 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
 }
 
 function GuideStep({ step, data, placed, busy, onPickProfile, onConfirm,
-  onCheck, onGetPairing, onReopen }: {
+  onCheck, onGetPairing, onOpenChrome, onCopyPath }: {
   step: string; data: Status; placed: Placed | null; busy: boolean;
   onPickProfile: (p: Profile) => void; onConfirm: (k: string) => void;
-  onCheck: () => void; onGetPairing: () => void; onReopen: () => void;
+  onCheck: () => void; onGetPairing: () => void;
+  onOpenChrome: () => void; onCopyPath: () => void;
 }) {
   const profileName = data.chosen_profile?.name;
   if (step === "profile") return (
     <div className="mt-4">
       <h3 className="text-base font-semibold">Which Chrome profile do you use for job sites?</h3>
       <p className="mt-1 text-sm text-muted">
-        Pick it once. Nothing has opened yet — Visaly will open exactly this
-        profile, so Chrome will not ask you to choose. Visaly remembers it.</p>
+        Pick it once. Nothing opens when you pick — the next step has the
+        one button that opens Manage extensions in exactly this profile,
+        so Chrome will not ask you to choose. Visaly remembers it.</p>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {data.chrome_profiles.map((p) => (
           <button key={p.directory} type="button" disabled={busy}
@@ -257,8 +314,8 @@ function GuideStep({ step, data, placed, busy, onPickProfile, onConfirm,
               <span className="block truncate font-semibold">{p.name}</span>
               <span className="block text-xs text-muted">
                 {data.chosen_profile?.directory === p.directory
-                  ? "Chosen last time — click to open this one"
-                  : "Click to open this profile in Chrome"}</span>
+                  ? "Chosen last time — click to keep using this one"
+                  : "Click to choose this profile"}</span>
             </span>
           </button>))}
       </div>
@@ -270,48 +327,68 @@ function GuideStep({ step, data, placed, busy, onPickProfile, onConfirm,
   );
 
   if (step === "developer") return (
-    <StepShell title="Turn ON “Developer mode”"
-      body={<>In the Chrome page that opened{profileName ? <> in your <strong>“{profileName}”</strong> profile</> : null},
-        click the switch at the <strong>top right</strong>, next to the words
-        “Developer mode”. It is just a switch Chrome asks for until Visaly is
-        in the Chrome Web Store — you are not becoming a developer, and you
+    <StepShell title="Go to Manage extensions, turn ON “Developer mode”"
+      body={<>First, get to the right page. Click the button below and
+        Visaly opens it for you{profileName ? <> in your <strong>“{profileName}”</strong> profile</> : null}.
+        Or do it yourself in Chrome: click the <strong>⋮ menu at the top
+        right</strong>, then <strong>Extensions</strong>, then
+        <strong> Manage extensions</strong>. (Or click the address bar, type
+        <strong> chrome://extensions</strong>, and press Return.)
+        On the <strong>Manage extensions</strong> page, turn ON the
+        <strong> “Developer mode” switch in the top right corner</strong>.
+        Watch the animated picture: frame 1 is the route there, frame 2 is
+        the switch. It is just a switch Chrome asks for until Visaly is in
+        the Chrome Web Store — you are not becoming a developer, and you
         can turn it off again afterwards.</>}
-      picture={<ChromePicture highlight="developer" />}>
+      picture={<RoutePicture />}>
+      <OpenChromeButton busy={busy} onOpenChrome={onOpenChrome} />
       <Waiting text="Visaly is watching for the switch…" />
       {data.developer_mode === null && (
         <ManualConfirm label="I turned it on"
           note="Chrome does not always tell Visaly about this switch, so you can confirm it yourself."
           onConfirm={() => onConfirm("developer")} />)}
-      <Reopen busy={busy} onReopen={onReopen} />
     </StepShell>
   );
 
   if (step === "load") return (
     <StepShell title="Click “Load unpacked”"
-      body={<>Three buttons appeared at the <strong>top left</strong> of the
-        Chrome page. Click the first one: <strong>“Load unpacked”</strong>.</>}
+      body={<>You are on the <strong>Manage extensions</strong> page, and
+        three buttons appeared at its <strong>top left</strong> when you
+        turned Developer mode on. Click the first one:
+        <strong> “Load unpacked”</strong>. A folder window opens next —
+        that is expected, and the next step shows exactly what to do in it.</>}
       picture={<ChromePicture highlight="load" />}>
       <ManualConfirm label="I clicked “Load unpacked”"
         note="Chrome cannot tell Visaly about this click, so confirm it here and Visaly shows the next one."
         onConfirm={() => onConfirm("load")} />
-      <Reopen busy={busy} onReopen={onReopen} />
+      <OpenChromeButton busy={busy} onOpenChrome={onOpenChrome} />
     </StepShell>
   );
 
   if (step === "folder") return (
-    <StepShell title="Choose the Visaly-extension folder"
-      body={data.system === "mac"
-        ? <>A folder window opened. Press <strong>⌘ Cmd + Shift + G</strong>,
-            paste the path Visaly already copied for you, press
-            <strong> Return</strong>, then click <strong>Select</strong>.</>
-        : data.system === "windows"
-          ? <>A folder window opened. Paste the path Visaly already copied
-              for you into the <strong>folder box at the bottom</strong>,
-              then click <strong>Select Folder</strong>.</>
-          : <>Choose the <strong>Visaly-extension</strong> folder. Its path
-              is already copied — just paste it.</>}
-      picture={<FolderPicture system={data.system}
+    <StepShell title="Choose the one folder called Visaly-extension"
+      body={<><strong>This is not an upload. There is no file to pick, and
+        nothing to look for inside the window.</strong> You are choosing
+        <strong> one folder called Visaly-extension</strong>, and Visaly
+        has already copied where it lives.
+        {data.system === "mac"
+          ? <> In the folder window: press <strong>⌘ Cmd + Shift + G</strong>,
+              paste, press <strong>Return</strong> so the
+              Visaly-extension folder is highlighted, then click
+              <strong> Select ONCE</strong>. Do not double-click the folder
+              and do not look inside it.</>
+          : data.system === "windows"
+            ? <> In the folder window: paste into the
+                <strong> folder box at the bottom</strong>, then click
+                <strong> Select Folder ONCE</strong>. Do not double-click
+                the folder and do not look inside it.</>
+            : <> Paste the copied path, then click <strong>Select ONCE</strong>.
+                Do not double-click the folder and do not look inside it.</>}
+        {" "}Watch the animated picture — it shows each moment in order.</>}
+      picture={<FolderSequence system={data.system}
         path={placed?.staged_folder ?? data.staged_folder} />}>
+      <button className="btn btn-primary" onClick={onCopyPath}>
+        <Copy className="size-4" />Copy folder path again</button>
       <Waiting text="Visaly is watching for itself to appear in Chrome…" />
       <button className="btn btn-ghost" onClick={onCheck}>Check again</button>
     </StepShell>
@@ -319,11 +396,13 @@ function GuideStep({ step, data, placed, busy, onPickProfile, onConfirm,
 
   if (step === "add") return (
     <StepShell title="Click “Add to Chrome”"
-      body={<>Chrome opened Visaly's page{profileName ? <> in your <strong>“{profileName}”</strong> profile</> : null}.
-        Click <strong>“Add to Chrome”</strong>, then <strong>“Add extension”</strong> when Chrome asks.</>}
+      body={<>Click the button below to open Visaly's Chrome Web Store
+        page{profileName ? <> in your <strong>“{profileName}”</strong> profile</> : null},
+        then click <strong>“Add to Chrome”</strong>, then
+        <strong> “Add extension”</strong> when Chrome asks.</>}
       picture={<ChromePicture highlight="add" />}>
+      <OpenChromeButton busy={busy} onOpenChrome={onOpenChrome} />
       <Waiting text="Visaly is watching for itself to appear in Chrome…" />
-      <Reopen busy={busy} onReopen={onReopen} />
     </StepShell>
   );
 
@@ -396,9 +475,99 @@ function ManualConfirm({ label, note, onConfirm }: {
   );
 }
 
-function Reopen({ busy, onReopen }: { busy: boolean; onReopen: () => void }) {
-  return <button className="btn btn-ghost text-sm" disabled={busy} onClick={onReopen}>
-    Chrome page not open? Open it again</button>;
+/** The one explicit button that opens Chrome. Nothing else in this
+ * guide launches the browser. */
+function OpenChromeButton({ busy, onOpenChrome }: {
+  busy: boolean; onOpenChrome: () => void;
+}) {
+  return (
+    <button className="btn btn-primary" disabled={busy} onClick={onOpenChrome}>
+      {busy ? <Spinner className="size-4" /> : <Chrome className="size-4" />}
+      Open Manage extensions in my Chrome</button>
+  );
+}
+
+/** Cycles animated frames; reduced motion shows frame controls only. */
+function useFrame(count: number, ms = 3000) {
+  const reduce = useReducedMotion();
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    if (reduce) return;
+    const t = setInterval(() => setFrame((f) => (f + 1) % count), ms);
+    return () => clearInterval(t);
+  }, [count, ms, reduce]);
+  return { frame, setFrame, reduce };
+}
+
+function FrameTabs({ labels, frame, setFrame }: {
+  labels: string[]; frame: number; setFrame: (n: number) => void;
+}) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5" role="tablist"
+      aria-label="Animated picture frames">
+      {labels.map((label, i) => (
+        <button key={label} type="button" role="tab"
+          aria-selected={frame === i} onClick={() => setFrame(i)}
+          className={`chip h-7 px-2.5 text-xs ${frame === i
+            ? "bg-teal-600 text-white" : "bg-white text-muted ring-1 ring-line"}`}>
+          {i + 1}. {label}</button>))}
+    </div>
+  );
+}
+
+/** Frame 1: the route — ⋮ menu → Extensions → Manage extensions.
+ * Frame 2: Manage extensions page, Developer mode top right corner. */
+function RoutePicture() {
+  const { frame, setFrame, reduce } = useFrame(2);
+  return (
+    <div data-route-frame={frame}>
+      <motion.div key={frame}
+          initial={reduce ? false : { opacity: 0, x: 18 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: reduce ? 0 : 0.3 }}>
+          {frame === 0 ? (
+            <WindowFrame title="Any Chrome page" url="Click the address bar, type chrome://extensions, press Return">
+              <div className="relative min-h-72 rounded-xl bg-white p-4 ring-1 ring-[#e8eaed]">
+                <p className="text-sm text-[#5f6368]">
+                  In Chrome, look at the <strong>top right corner</strong>:</p>
+                <div className="absolute right-3 top-3 flex items-center gap-2">
+                  <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full bg-teal-600 text-[10px] font-bold text-white">You</span>
+                  <Highlight><span className="flex size-8 items-center justify-center rounded-full text-lg text-[#3c4043] ring-1 ring-[#dadce0]">⋮</span></Highlight>
+                </div>
+                <div className="absolute right-3 top-14 w-60 rounded-xl bg-white p-2 shadow-lg ring-1 ring-[#dadce0]">
+                  <p className="px-2 py-1.5 text-sm text-[#80868b]">New tab</p>
+                  <p className="px-2 py-1.5 text-sm text-[#80868b]">History</p>
+                  <Highlight className="w-full">
+                    <span className="block w-full rounded-lg bg-[#e8f0fe] px-2 py-1.5 text-left text-sm font-medium text-[#202124]">
+                      Extensions&nbsp;&nbsp;›</span>
+                  </Highlight>
+                  <div className="ml-4 mt-1 rounded-lg bg-[#f8f9fa] p-1 ring-1 ring-[#e8eaed]">
+                    <Highlight className="w-full">
+                      <span className="block w-full rounded-md bg-white px-2 py-1.5 text-left text-sm font-semibold text-[#1a73e8]">
+                        Manage extensions</span>
+                    </Highlight>
+                  </div>
+                  <p className="px-2 py-1.5 text-sm text-[#80868b]">Settings</p>
+                </div>
+                <p className="mt-16 max-w-52 text-sm text-[#3c4043]">
+                  Click <strong>⋮</strong>, then <strong>Extensions</strong>,
+                  then <strong>Manage extensions</strong>.</p>
+              </div>
+            </WindowFrame>
+          ) : (
+            <div>
+              <p className="mb-2 text-sm text-muted">
+                Now you are on the <strong>Manage extensions</strong> page.
+                The switch is in its <strong>top right corner</strong>:</p>
+              <ChromePicture highlight="developer" />
+            </div>
+          )}
+      </motion.div>
+      <FrameTabs labels={["⋮ menu → Extensions → Manage extensions",
+        "Developer mode, top right corner"]}
+        frame={frame} setFrame={setFrame} />
+    </div>
+  );
 }
 
 /** Pulsing ring + moving cursor on the exact control. Reduced motion
@@ -497,38 +666,82 @@ function ChromePicture({ highlight }: { highlight: "developer" | "load" | "add" 
   );
 }
 
-function FolderPicture({ system, path }: { system: string; path: string }) {
+/** Animated folder sequence that kills the "upload" misunderstanding:
+ * frame 1 the window (nothing to upload), frame 2 paste the copied
+ * path, frame 3 the one folder highlighted, Select clicked ONCE. */
+function FolderSequence({ system, path }: { system: string; path: string }) {
   const mac = system === "mac";
+  const { frame, setFrame, reduce } = useFrame(3);
+  const selectLabel = mac ? "Select" : "Select Folder";
   return (
-    <figure aria-label="Picture of the folder window"
-      className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-line">
-      <div className="flex items-center gap-2 bg-[#dee1e6] px-3 py-2 text-xs text-[#3c4043]">
-        <FolderOpen className="size-4" />{mac ? "Select the extension directory" : "Select Folder"}
-      </div>
-      <div className="bg-[#f8f9fa] p-4">
-        {mac ? (
-          <div className="rounded-xl bg-white p-3 ring-1 ring-[#e8eaed]">
-            <p className="text-xs text-[#5f6368]">Go to the folder: <strong>⌘ Cmd + Shift + G</strong>, then paste</p>
-            <Highlight className="mt-2 w-full">
-              <span className="block w-full truncate rounded-lg bg-[#f1f3f4] px-3 py-2 text-left text-sm text-[#202124]">{path}</span>
-            </Highlight>
-            <p className="mt-3 text-right text-sm">
-              <span className="mr-2 rounded-md px-3 py-1.5 ring-1 ring-[#dadce0]">Cancel</span>
-              <span className="rounded-md bg-[#1a73e8] px-3 py-1.5 font-medium text-white">Select</span></p>
-          </div>
-        ) : (
-          <div className="rounded-xl bg-white p-3 ring-1 ring-[#e8eaed]">
-            <p className="text-xs text-[#5f6368]">Folder:</p>
-            <Highlight className="mt-1 w-full">
-              <span className="block w-full truncate rounded-lg bg-[#f1f3f4] px-3 py-2 text-left text-sm text-[#202124]">{path}</span>
-            </Highlight>
-            <p className="mt-3 text-right text-sm">
-              <span className="mr-2 rounded-md px-3 py-1.5 ring-1 ring-[#dadce0]">Cancel</span>
-              <span className="rounded-md bg-[#1a73e8] px-3 py-1.5 font-medium text-white">Select Folder</span></p>
-          </div>
-        )}
-      </div>
-    </figure>
+    <div data-folder-frame={frame}>
+      <motion.div key={frame}
+          initial={reduce ? false : { opacity: 0, x: 18 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: reduce ? 0 : 0.3 }}>
+          <figure aria-label="Animated picture of the folder window"
+            className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-line">
+            <div className="flex items-center gap-2 bg-[#dee1e6] px-3 py-2 text-xs text-[#3c4043]">
+              <FolderOpen className="size-4" />
+              {mac ? "Select the extension directory" : "Select Folder"}
+              <span className="ml-auto font-semibold text-teal-800">
+                Not an upload — no file to pick</span>
+            </div>
+            <div className="bg-[#f8f9fa] p-4">
+              {frame === 0 && (
+                <div className="rounded-xl bg-white p-4 ring-1 ring-[#e8eaed]">
+                  <p className="text-sm text-[#3c4043]">
+                    This window looks empty because it is waiting for a
+                    <strong> folder</strong>, not a file. There is nothing
+                    to upload and nothing to find inside it.</p>
+                  <p className="mt-2 text-sm text-[#3c4043]">
+                    {mac
+                      ? <>Press <strong>⌘ Cmd + Shift + G</strong> on your
+                          keyboard. A small box appears.</>
+                      : <>Look at the <strong>folder box at the bottom</strong>
+                          of the window.</>}</p>
+                  {mac && (
+                    <p className="mt-3 flex gap-1.5" aria-hidden="true">
+                      {["⌘ Cmd", "Shift", "G"].map((key) => (
+                        <span key={key} className="rounded-md bg-[#f1f3f4] px-2.5 py-1.5 text-sm font-medium text-[#202124] ring-1 ring-[#dadce0]">{key}</span>))}
+                    </p>)}
+                </div>)}
+              {frame === 1 && (
+                <div className="rounded-xl bg-white p-3 ring-1 ring-[#e8eaed]">
+                  <p className="text-xs text-[#5f6368]">
+                    {mac ? <>Paste — Visaly already copied this. Then press <strong>Return</strong>.</>
+                      : <>Paste — Visaly already copied this into the folder box.</>}</p>
+                  <Highlight className="mt-2 w-full">
+                    <span className="block w-full truncate rounded-lg bg-[#f1f3f4] px-3 py-2 text-left text-sm text-[#202124]">{path}</span>
+                  </Highlight>
+                  <p className="mt-2 text-xs text-muted">
+                    Clipboard overwritten? Use “Copy folder path again” below.</p>
+                </div>)}
+              {frame === 2 && (
+                <div className="rounded-xl bg-white p-3 ring-1 ring-[#e8eaed]">
+                  <Highlight className="w-full">
+                    <span className="flex w-full items-center gap-2 rounded-lg bg-[#e8f0fe] px-3 py-2 text-left text-sm font-semibold text-[#202124]">
+                      <FolderOpen className="size-5 text-[#1a73e8]" />
+                      Visaly-extension
+                      <span className="ml-auto text-xs font-normal text-[#5f6368]">highlighted — this one folder</span>
+                    </span>
+                  </Highlight>
+                  <p className="mt-3 text-sm text-[#3c4043]">
+                    Click <strong>{selectLabel} ONCE</strong>. Do not
+                    double-click the folder. Do not open it or look inside it.</p>
+                  <p className="mt-3 text-right text-sm">
+                    <span className="mr-2 rounded-md px-3 py-1.5 ring-1 ring-[#dadce0]">Cancel</span>
+                    <Highlight><span className="rounded-md bg-[#1a73e8] px-3 py-1.5 font-medium text-white">{selectLabel}</span></Highlight>
+                  </p>
+                </div>)}
+            </div>
+          </figure>
+      </motion.div>
+      <FrameTabs labels={["The window — not an upload",
+        mac ? "Cmd+Shift+G, paste, Return" : "Paste in the folder box",
+        `Folder highlighted — ${selectLabel} once`]}
+        frame={frame} setFrame={setFrame} />
+    </div>
   );
 }
 

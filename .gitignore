@@ -7,3 +7,4 @@ build/
 dist/
 web/node_modules/
 web/dist/
+extension/visaly-extension.zip

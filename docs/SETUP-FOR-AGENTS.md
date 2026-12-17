@@ -44,11 +44,19 @@ person can copy to you if anything stops.
    asks once which Chrome profile the person uses for job sites (only when
    there are several, before opening anything), opens that exact profile —
    never a test browser, never Chrome's profile picker — and shows one
-   click at a time with a picture of where it is: Developer mode on
-   (top right; explain it is just a switch Chrome requires until Visaly is
-   in the Chrome Web Store, and reversible), Load unpacked, choose the
-   Visaly-extension folder (path already copied; Mac Cmd+Shift+G then
-   paste, Windows paste into the folder box), paste the pairing code, then
+   click at a time with an animated picture of where it is. Chrome opens
+   only from the one explicit button "Open Manage extensions in my
+   Chrome", once per click — never from polling, check-again or
+   re-entering the screen. Teach the route explicitly: ⋮ menu top right
+   → Extensions → Manage extensions (or chrome://extensions), Developer
+   mode switch in the top right corner of that page (explain it is just
+   a switch Chrome requires until Visaly is in the Chrome Web Store, and
+   reversible), Load unpacked at the top left, then the folder window:
+   it is not an upload, there is no file to pick, choose the one
+   Visaly-extension folder (path already copied and re-copied on that
+   step; Mac Cmd+Shift+G, paste, Return, Select ONCE — never
+   double-click or look inside; Windows paste into the folder box,
+   Select Folder ONCE), paste the pairing code, then
    Allow on employer sites. Do every technical part yourself (build/stage,
    `ja forms extension-pairing`); never describe this as "just click
    Allow" — each click above is real and only the person can make it.
@@ -82,8 +90,8 @@ of the Chrome-extension guide — never compress the whole sequence into
       ↓  one click at a time, pictures show where
 📝  Forms fill as they open
 
-1. Look at the top right of the Chrome page.
-2. Turn ON the “Developer mode” switch.
+1. In Chrome: ⋮ menu (top right) → Extensions → Manage extensions.
+2. On that page, turn ON “Developer mode” in the top right corner.
 3. Visaly shows the next click by itself.
 ```
 

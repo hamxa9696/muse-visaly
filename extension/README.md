@@ -152,16 +152,30 @@ pair → Allow on employer sites → done. Visaly rebuilds/stages the
 extension, copies the folder path to the clipboard, and opens the person's
 own already-used profile at `chrome://extensions` via a validated
 `--profile-directory`, so Chrome never shows its "which profile?" picker
-and no test browser opens in the normal flow. Profile names come from
+and no test browser opens in the normal flow. Chrome opens ONLY from the
+one explicit button "Open Manage extensions in my Chrome", exactly once
+per click: preparing, polling, auto-advance, check-again and re-entering
+the screen never launch it, and the launch record is kept on disk (the
+guide's "Copy diagnostics" button shares profile names/directories and
+launch times/arguments only — no emails, cookies or history). The
+Developer-mode step teaches the route with animated frames (⋮ menu →
+Extensions → Manage extensions, then the switch in the top right
+corner), and the folder step says plainly that it is not an upload,
+there is no file to pick, Select is clicked ONCE and the folder is
+never double-clicked or opened; the path is re-copied when that step is
+entered and from a "Copy folder path again" button. The staged folder
+is deliberately not revealed in Finder/Explorer — another popup window
+is exactly what confused people. Profile names come from
 Chrome's Local State so the person can recognise theirs; email addresses
 are never read out or stored, and cookies/history/passwords are never
 touched. Steps auto-advance on real proof (Developer-mode switch,
 extension present in the chosen profile, paired hello, Allow granted);
 "Load unpacked" has no readable proof, so it is confirmed by the person
-and labelled as such. One click opens Chrome once — polling and
-re-renders never reopen it. The endpoint's only input is an optional
+and labelled as such. The prepare endpoint's only input is an optional
 profile directory, validated against the enumerated profiles before it
-can reach a command, behind the dashboard's `x-visaly-app` CSRF header.
+can reach a command, behind the dashboard's `x-visaly-app` CSRF header;
+the separate open endpoint additionally requires the explicit flag only
+that one button sends.
 
 When the extension is published, set `VISALY_EXTENSION_STORE_URL`
 (or `extension.store_url` in `policy.json`) to the Chrome Web Store
@@ -212,10 +226,15 @@ silently install an unpacked extension, and it must never pretend
 otherwise. This checklist is preparation only: do not publish or create
 accounts without the owner's explicit go-ahead.
 
+- [x] Submission pack prepared: `python3
+      scripts/package_store_extension.py` builds and verifies
+      `extension/visaly-extension.zip`; paste-ready listing copy,
+      privacy-policy draft, reviewer notes and screenshot checklist in
+      `extension/store/`; owner steps in `docs/CHROME-WEB-STORE-PACK.md`.
 - [ ] Owner decision: publish unlisted; developer account, one-time fee,
       identity verification (owner's own account and payment).
-- [ ] `python3 extension/build.py --zip`; upload `visaly-extension.zip`
-      as an unlisted item; keep the listing URL for
+- [ ] Upload `visaly-extension.zip` as an unlisted item; keep the
+      listing URL for
       `VISALY_EXTENSION_STORE_URL` / policy.json `extension.store_url`
       (the portal then opens the listing in the chosen profile and the
       guide collapses to Add → pair → Allow).
