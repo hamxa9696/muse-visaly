@@ -60,6 +60,160 @@ globalThis.VisalyExtCore = (() => {
             recommended: !(https && tabs)};
   };
 
+  // What the Allow step should LOOK like for each permission state. The
+  // bug this fixes: granted showed "Done" above three greyed-out Allow
+  // buttons and a live "Not now" — a dead end with no way forward. Every
+  // state now has exactly one obvious next click: granted collapses the
+  // choices and offers Continue; a partial grant enables only the choice
+  // that is still missing (the rest say why they are off); declined and
+  // revoked keep "Fill this tab" plus Continue, with Allow re-enabled.
+  // A disabled button always carries its why and the next action.
+  const permissionUx = (permission, opts) => {
+    const p = permission || {};
+    const paired = Boolean(opts && opts.paired && opts.reachable);
+    const on = (why) => ({enabled: true, why: why || ""});
+    const off = (why) => ({enabled: false, why});
+    const cont = (show, label, action) => ({
+      show, enabled: show, label: label || "Continue",
+      action: action || (paired ? "summary" : "code"),
+      why: show ? "" : "Continue appears once you choose Allow or " +
+                        "“Not now” above."});
+    const base = {state: p.state || "not-asked", showChoices: true,
+                  showDecline: true, autoAdvance: false};
+    switch (p.state) {
+      case "granted":
+        return Object.assign(base, {
+          tone: "success", showChoices: false, showDecline: false,
+          autoAdvance: true,
+          title: "✓ Done. Allow is on.",
+          detail: "Visaly can work on employer sites and see tab " +
+                  "names, so forms fill as they open. There is " +
+                  "nothing left to allow.",
+          next: paired
+            ? "Next click: “Continue” below."
+            : "Next click: “Continue” below — it takes you to the " +
+              "code step, the one thing still missing.",
+          choices: {
+            recommended: off("Already allowed — nothing to click."),
+            all: off("Employer sites are already allowed."),
+            tabs: off("Tab names are already allowed."),
+            decline: off("Allow is already on, so “Not now” no " +
+                         "longer applies. “Turn Allow off” below " +
+                         "explains how to undo it.")},
+          continue: cont(true, paired ? "Continue" :
+                                      "Continue to the code step"),
+          summary: {title: "✓ You are set up.",
+                    detail: "Code saved and checked, Allow on: forms " +
+                            "fill as they open. You check every " +
+                            "answer and press Submit yourself."}});
+      case "partial-https":
+        return Object.assign(base, {
+          tone: "success", autoAdvance: true,
+          title: "✓ Allow is on. Forms fill as they open.",
+          detail: "Only tab names are off. That part is optional — " +
+                  "it just helps Visaly know which form is where.",
+          next: "Next click: “Continue” below. Or click “Allow tab " +
+                "names only” first if you want that too.",
+          choices: {
+            recommended: off("Employer sites are already allowed; " +
+                             "only tab names remain, below."),
+            all: off("Employer sites are already allowed."),
+            tabs: on("The one choice still missing."),
+            decline: off("Allow is already on, so “Not now” no " +
+                         "longer applies.")},
+          showDecline: false,
+          continue: cont(true, paired ? "Continue" :
+                                      "Continue to the code step"),
+          summary: {title: "✓ You are set up.",
+                    detail: "Code saved and checked, Allow on: forms " +
+                            "fill as they open. Tab names are off, " +
+                            "which is fine."}});
+      case "partial-tabs":
+        return Object.assign(base, {
+          tone: "failure",
+          title: "Tab names are on. Allow is still off.",
+          detail: "Visaly cannot fill a form as it opens until " +
+                  "employer sites are allowed. “Fill this tab” " +
+                  "works meanwhile, one click at a time.",
+          next: "Next click: “Allow Visaly on employer sites”, " +
+                "then click Allow.",
+          choices: {
+            recommended: on("The one choice still missing."),
+            all: on("Employer sites without tab names."),
+            tabs: off("Tab names are already allowed."),
+            decline: on("Skip Allow and use “Fill this tab”.")},
+          continue: cont(true, "Continue with “Fill this tab”"),
+          summary: {title: "✓ You are set up — with “Fill this tab”.",
+                    detail: "Allow is off, so Visaly fills a form " +
+                            "only when you click “Fill this tab” in " +
+                            "the Visaly popup. You can turn Allow on " +
+                            "here any time."}});
+      case "declined":
+        return Object.assign(base, {
+          tone: "info", showDecline: false,
+          title: "Allow is off. That is OK.",
+          detail: "Visaly fills a form only when you click “Fill " +
+                  "this tab” in the Visaly popup, one click at a " +
+                  "time. You can turn Allow on here any time.",
+          next: "Next click: “Continue” below. Or click “Allow " +
+                "Visaly on employer sites” if you changed your mind.",
+          choices: {
+            recommended: on("Turn Allow on after all."),
+            all: on("Employer sites without tab names."),
+            tabs: on("Tab names without employer sites."),
+            decline: off("You already chose “Not now”.")},
+          continue: cont(true, paired ? "Continue" :
+                                      "Continue to the code step"),
+          summary: {title: "✓ You are set up — with “Fill this tab”.",
+                    detail: "Allow is off, so Visaly fills a form " +
+                            "only when you click “Fill this tab” in " +
+                            "the Visaly popup. You can turn Allow on " +
+                            "here any time."}});
+      case "revoked":
+        return Object.assign(base, {
+          tone: "failure",
+          title: "Allow was turned off.",
+          detail: "Forms no longer fill as they open. “Fill this " +
+                  "tab” still works, one click at a time — or turn " +
+                  "Allow back on below.",
+          next: "Next click: “Allow Visaly on employer sites”, " +
+                "then click Allow. Or “Continue” to keep using " +
+                "“Fill this tab”.",
+          choices: {
+            recommended: on("Turn Allow back on."),
+            all: on("Employer sites without tab names."),
+            tabs: on("Tab names without employer sites."),
+            decline: on("Keep Allow off and use “Fill this tab”.")},
+          continue: cont(true, "Continue with “Fill this tab”"),
+          summary: {title: "✓ You are set up — with “Fill this tab”.",
+                    detail: "Allow is off, so Visaly fills a form " +
+                            "only when you click “Fill this tab” in " +
+                            "the Visaly popup. You can turn Allow on " +
+                            "here any time."}});
+      default:  // not-asked
+        return Object.assign(base, {
+          tone: "info",
+          title: "Allow is not on yet.",
+          detail: "Click the big button, then click Allow. Forms " +
+                  "then fill as they open. You can turn this off " +
+                  "any time; without it, “Fill this tab” fills one " +
+                  "form at a time.",
+          next: "Next click: “Allow Visaly on employer sites”, " +
+                "then click Allow. Or “Not now” to use “Fill " +
+                "this tab” instead.",
+          choices: {
+            recommended: on("Employer sites and tab names together."),
+            all: on("Employer sites without tab names."),
+            tabs: on("Tab names without employer sites."),
+            decline: on("Skip Allow and use “Fill this tab”.")},
+          continue: cont(false),
+          summary: {title: "✓ You are set up.",
+                    detail: "Open an employer's form and Visaly " +
+                            "fills it. You check every answer and " +
+                            "press Submit yourself."}});
+    }
+  };
+
   // Truthful server state for popup/options: never claim "paired" is the
   // same as "answering", and tell a wrong/rotated code apart from the app
   // simply not running.
@@ -67,24 +221,130 @@ globalThis.VisalyExtCore = (() => {
     const paired = Boolean(input && input.paired);
     const status = input && input.status;
     if (!paired) {
-      return {state: "unpaired",
+      return {state: "unpaired", tone: "failure",
               label: "Your code is not in yet. The code is in the " +
                      "Visaly app, on the ‘Add Visaly to Chrome’ " +
-                     "screen. Copy it there. Paste it here."};
+                     "screen. Copy it there. Paste it here.",
+              next: "Next click: “Code and Allow…”, paste the code, " +
+                    "then click “Check and save code”."};
     }
     if (status === 200) {
-      return {state: "ok",
-              label: "✓ Done. Visaly is answering on this computer."};
+      return {state: "ok", tone: "success",
+              label: "✓ Done. Visaly is answering on this computer.",
+              next: ""};
     }
     if (status === 401 || status === 403) {
-      return {state: "wrong-code",
+      return {state: "wrong-code", tone: "failure",
               label: "That code did not work. Copy the code in the " +
                      "Visaly app, on the ‘Add Visaly to Chrome’ " +
-                     "screen. Paste it here."};
+                     "screen. Paste it here.",
+              next: "Next click: “Code and Allow…”, paste the fresh " +
+                    "code, then click “Check and save code”."};
     }
-    return {state: "down",
+    return {state: "down", tone: "failure",
             label: "Visaly is not answering. Is Visaly open on " +
-                   "this computer? Open Visaly, then try again."};
+                   "this computer? Open Visaly, then try again.",
+            next: "Next: open Visaly on this computer, wait for its " +
+                  "screen, then click “Code and Allow…” and “Check " +
+                  "and save code”."};
+  };
+
+  // --- pairing: clean the pasted code, pick the numbers to try, and say
+  // exactly what happened. A code copied out of chat, a note or a PDF often
+  // arrives with spaces, line breaks or quotes around it; none of those are
+  // part of the code, so they all come off before anything is checked.
+  const cleanCode = (value) => String(value == null ? "" : value)
+    .replace(/[\s\u200b-\u200d\ufeff"'`‘’“”«»]/g, "");
+
+  // The number on the page first, then the two numbers Visaly itself uses
+  // (8765, and 8766 for a second copy) — a stale number on the page must
+  // not strand pairing when Visaly is answering on its usual number.
+  const pairingPorts = (entered) => {
+    const ports = [];
+    for (const port of [Number(entered), 8765, 8766]) {
+      if (Number.isInteger(port) && port >= 1024 && port <= 65535 &&
+          !ports.includes(port)) ports.push(port);
+    }
+    return ports;
+  };
+
+  // Is this page Visaly's own front page? The pairing probe reads the front
+  // page WITHOUT the code first, so the code is only ever sent to a service
+  // that has shown itself to be Visaly — never to whatever else happens to
+  // be listening on a number.
+  const isVisalyPage = (text) =>
+    /<title>\s*Visaly\s*<\/title>/i.test(String(text || ""));
+
+  // One truthful result for every pairing outcome, with the reason and the
+  // next click in plain words. `keptSaved`: an older saved code is still
+  // saved untouched (a failed check never overwrites a working code).
+  const pairingResult = (state, opts) => {
+    const o = opts || {};
+    const kept = o.keptSaved
+      ? " Your older saved code is still saved — nothing was changed."
+      : "";
+    const results = {
+      "checking": {ok: false, tone: "checking",
+        title: "Checking your code…",
+        detail: "Visaly is asking the Visaly app on this computer. " +
+                "This takes a moment.",
+        next: "Wait for the green “Code saved” message. Do not " +
+              "click again yet."},
+      "saved": {ok: true, tone: "success",
+        title: "✓ Code saved. Visaly is answering.",
+        detail: (o.moved
+          ? "Visaly was answering on number " + o.port + ", so that " +
+            "number is saved too. "
+          : "") + "Your code was checked with the Visaly app and " +
+          "only then saved.",
+        next: o.allowDone
+          ? "You are done. Open an employer's form and Visaly " +
+            "fills it as it opens."
+          : "Next click: “Allow Visaly on employer sites” below, " +
+            "then click Allow."},
+      "no-code": {ok: false, tone: "failure",
+        title: "No code yet.",
+        detail: "The code box is empty, so there was nothing to check.",
+        next: "Paste the code in the box above, then click “Check " +
+              "and save code”."},
+      "wrong-code": {ok: false, tone: "failure",
+        title: "That code did not work.",
+        detail: "Visaly is open on this computer, but it said no to " +
+                "that code. The code may be old, or a letter may be " +
+                "missing." + kept,
+        next: "In the Visaly app, on the ‘Add Visaly to Chrome’ " +
+              "screen, click “Copy the code”. Paste it above, then " +
+              "click “Check and save code”."},
+      "not-found": {ok: false, tone: "failure",
+        title: "Visaly was not found on this computer.",
+        detail: "Nothing answered on the numbers Visaly uses. " +
+                "Visaly may not be open yet." + kept,
+        next: "Open Visaly on this computer and wait for its " +
+              "screen. Then click “Check and save code” again."},
+      "not-visaly": {ok: false, tone: "failure",
+        title: "That number is not Visaly.",
+        detail: "Something else on this computer answered, so your " +
+                "code was not sent there. Visaly itself was not " +
+                "found." + kept,
+        next: "Open Visaly on this computer and wait for its " +
+              "screen. Leave the number as 8765, then click “Check " +
+              "and save code” again."},
+      "bad-port": {ok: false, tone: "failure",
+        title: "That number is wrong.",
+        detail: "The number must be between 1024 and 65535. " +
+                "Visaly normally uses 8765.",
+        next: "Put the number back to 8765, then click “Check and " +
+              "save code”."},
+      "error": {ok: false, tone: "failure",
+        title: "Visaly answered, but something went wrong.",
+        detail: "The check did not finish, so nothing new was " +
+                "saved." + kept,
+        next: "Wait a moment, then click “Check and save code” " +
+              "again. If it keeps failing, close Visaly, open it " +
+              "again, and retry."},
+    };
+    const found = results[state] || results.error;
+    return Object.assign({state: results[state] ? state : "error"}, found);
   };
 
   // Bounded injection retry: a tab mid-navigation or a frame being replaced
@@ -142,6 +402,7 @@ globalThis.VisalyExtCore = (() => {
     .replace(/\b(token|password|passwd|code|secret|authorization)\b\s*[:=]\s*\S+/gi,
              "$1=[removed]")
     .replace(/\bAPP-[0-9a-f]{6,40}\b/gi, "APP-[removed]")
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, "[removed]")
     .slice(0, LOG_DETAIL);
   const logEntry = (kind, detail, at) => ({
     at: typeof at === "number" ? at : Date.now(),
@@ -163,6 +424,8 @@ globalThis.VisalyExtCore = (() => {
            now - last.at >= 0 && now - last.at < 3000;
   };
 
-  return {HTTPS, LOG_CAP, permissionState, serverState, retryDelay,
+  return {HTTPS, LOG_CAP, permissionState, permissionUx, serverState,
+          cleanCode,
+          pairingPorts, isVisalyPage, pairingResult, retryDelay,
           reconnectDelay, classifyInjectError, logEntry, capLog, isDuplicate};
 })();

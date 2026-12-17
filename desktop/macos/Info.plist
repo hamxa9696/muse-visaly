@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: ja.desktop_app fills in __VISALY_EXECUTABLE__ and
+     __VISALY_ICON_FILE__ when it builds ~/Applications/Visaly.app.
+     Do not copy this file into a bundle by hand. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Visaly</string>
+	<key>CFBundleDisplayName</key>
+	<string>Visaly</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.visaly.app</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleExecutable</key>
+	<string>__VISALY_EXECUTABLE__</string>
+	<key>CFBundleIconFile</key>
+	<string>__VISALY_ICON_FILE__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- The dashboard is plain http on this computer only;
+		     the app refuses every non-localhost navigation. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

@@ -65,6 +65,20 @@ for path in ${targets[@]+"${targets[@]}"}; do
   mkdir -p "$(dirname -- "$path")"
   if [[ ! -L "$path" ]]; then ln -s "$root/skill" "$path"; fi
 done
+# Mac: build/update ~/Applications/Visaly.app, Visaly's own window (not a browser
+# tab). Only the bundle is replaced; your Visaly data folder is never touched, so
+# re-running this installer to update preserves everything. Without swiftc the
+# app still builds with a fallback launcher and says so plainly.
+visaly_app=""
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  visaly_app="$HOME/Applications/Visaly.app"
+  if ! "$venv/bin/python" -m ja.desktop_app build-mac \
+      --app "$visaly_app" --repo "$root" --python "$venv/bin/python" \
+      --port "${VISALY_PORT:-8765}"; then
+    printf 'Visaly.app could not be built; Visaly itself is installed. Start it with: %s/visaly\n' "$bin_dir" >&2
+    visaly_app=""
+  fi
+fi
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) printf 'Add %s to PATH to run ja and visaly by name (or use the full path below).\n' "$bin_dir" ;;
@@ -83,4 +97,9 @@ if [[ "$writers" == 3 && -t 0 && -z "${CI:-}" ]]; then
   fi
 fi
 printf '\nRolecraft and Visaly are installed.\n'
-printf '  Start Visaly:   %s/visaly   (opens http://127.0.0.1:8765 in your browser)\n' "$bin_dir"
+if [[ -n "$visaly_app" ]]; then
+  printf '  Start Visaly:   open %s   (Visaly in its own window, not a browser tab)\n' "$visaly_app"
+  printf '                  or double-click Visaly.app in your Applications folder.\n'
+else
+  printf '  Start Visaly:   %s/visaly   (opens Visaly in its own window at http://127.0.0.1:%s)\n' "$bin_dir" "${VISALY_PORT:-8765}"
+fi

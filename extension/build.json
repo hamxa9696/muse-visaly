@@ -1,9 +1,9 @@
 {
- "build": "bit35-1",
+ "build": "bit35-2",
  "sources": {
   "agent.js": "aba7093b2b60db7cce1ce2b2fd53839fa8c799475ac97b36c55a501e9abae7e5",
   "fill.js": "a1376f973118e1c3d7d4412043c75508d92b1609fee30cc02230b33e191b8aed",
-  "panel.html": "7654a694e9f7394b729fbf40592392a1cac968ba67d87b38d6e7aa995eb03b1d",
+  "panel.html": "9f4266fef2e9f64501093d44681bb355512280d04de4ef8995d8d369bf6c66f2",
   "panel.js": "e44e0d4f01407d3f790c596762407453b0ae9fa309d13a0e87590094100e6e35"
  }
 }

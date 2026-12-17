@@ -166,7 +166,14 @@ foreach ($path in $targets) {
     }
 }
 
-# --- a "Visaly" shortcut on the desktop: starts the dashboard and opens it in the browser
+# --- a "Visaly" shortcut on the desktop: starts the dashboard and opens it in
+# Visaly's own app-mode window (Chrome/Edge --app), not a browser tab.
+# The shortcut icon is Visaly's real icon: Visaly.ico embeds web\public\icon-512.png.
+$iconPath = Join-Path $venv 'Visaly.ico'
+try {
+    & (Join-Path $venv 'Scripts\python.exe') -m ja.desktop_app windows-icon --out $iconPath --repo $root | Out-Host
+    if ($LASTEXITCODE -ne 0) { $iconPath = $null }
+} catch { $iconPath = $null }
 $starter = Join-Path $venv 'Start Visaly.cmd'
 $visaly = Join-Path $venv 'Scripts\visaly.exe'
 $starterText = "@echo off`r`n$marker`r`ntitle Visaly - keep this window open while you use Visaly`r`n" +
@@ -177,9 +184,10 @@ try {
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut((Join-Path $desktop 'Visaly.lnk'))
     # Official launcher: starts the server once, records the launch,
-    # opens the dashboard once in the chosen Chrome profile (no
-    # profile chooser). A hand-made local launcher bypasses the
-    # launch record and is not supported.
+    # opens the dashboard once in its own app-mode window in the
+    # chosen Chrome profile (Edge only when Chrome is absent; no
+    # profile chooser, never a bare browser launch). A hand-made
+    # local launcher bypasses the launch record and is not supported.
     $pythonw = Join-Path $venv 'Scripts\pythonw.exe'
     $launcher = Join-Path $root 'scripts\launch_desktop.pyw'
     $official = $false
@@ -193,6 +201,9 @@ try {
     }
     $link.WorkingDirectory = $root
     $link.Description = 'Start Visaly'
+    if ($iconPath -and (Test-Path -LiteralPath $iconPath)) {
+        $link.IconLocation = "$iconPath,0"
+    }
     $link.Save()
     # Read the shortcut back and prove it: pythonw target, official
     # launcher argument, Visaly folder as working directory. The
@@ -205,6 +216,9 @@ try {
         $check.WorkingDirectory -eq $root -and
         (Test-Path -LiteralPath $check.TargetPath)) {
         Write-Host 'PASS: desktop button points at the official launcher.'
+        if ($iconPath -and $check.IconLocation -like "$iconPath*") {
+            Write-Host 'PASS: desktop button uses the Visaly icon.'
+        }
     } else {
         Write-Host 'The desktop button was made, but could not be proved right. Run Fix and Start Visaly.' -ForegroundColor Yellow
     }
@@ -291,10 +305,10 @@ if (-not @($writers.ready).Count -and -not $env:CI -and $pick -ne 'none') {
 $port = if ($env:VISALY_PORT) { $env:VISALY_PORT } else { '8765' }
 $running = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
 if ($NoStart -or $env:CI) {
-    Write-Host 'Rolecraft is installed. Double-click Visaly on your desktop to start it.' -ForegroundColor Green
+    Write-Host 'Rolecraft is installed. Double-click Visaly on your desktop to start it in its own window.' -ForegroundColor Green
 } elseif ($running) {
     Write-Host "Rolecraft is installed. Visaly is already running at http://127.0.0.1:$port (close its window and double-click Visaly to use this update)." -ForegroundColor Green
 } else {
     Start-Process -FilePath $starter -WorkingDirectory $root -WindowStyle Hidden
-    Write-Host "Rolecraft is installed. Visaly is starting and opens at http://127.0.0.1:$port ; next time double-click Visaly on your desktop." -ForegroundColor Green
+    Write-Host "Rolecraft is installed. Visaly is starting in its own window (not a browser tab); next time double-click Visaly on your desktop." -ForegroundColor Green
 }

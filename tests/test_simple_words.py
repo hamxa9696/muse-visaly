@@ -218,7 +218,7 @@ class SimpleWords(unittest.TestCase):
         for line in ("Paste the code from the Visaly app here",
                      "The code is in the Visaly app, on the ‘Add Visaly to Chrome’",
                      "screen. Copy it there. Paste it here.",
-                     ">Save</button>",
+                     ">Check and save code</button>",
                      "Allow Visaly on employer sites",
                      "Then click Allow."):
             self.assertIn(line, options)

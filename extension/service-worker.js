@@ -16,7 +16,7 @@
 // detect granted/partial/revoked, never grant it silently.
 importScripts("core.js");
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit35-1";
+const BUILD = "bit35-2";
 const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
@@ -104,7 +104,109 @@ const hello = async () => {
     {paired: Boolean(token), status: reply ? reply.status : null});
   return {paired: Boolean(token), port: port,
           reachable: server.state === "ok", server: server.state,
-          serverLabel: server.label, build: BUILD};
+          serverLabel: server.label, serverNext: server.next,
+          serverTone: server.tone, build: BUILD};
+};
+
+// --- pairing: check first, save only on proof. The old flow saved whatever
+// was pasted, then reported a tiny generic failure — a wrong code silently
+// replaced a working one. Now: clean the code, probe each candidate number
+// (the one on the page, then 8765, then 8766) by reading its front page
+// WITHOUT the code, and only send the code to a service that shows itself
+// to be Visaly. Storage is written only after Visaly accepts the code
+// (200), so a failed check never overwrites a good pairing. The code is
+// never logged; the log gets the outcome and the number only.
+const timedFetch = async (url, options, ms) => {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), ms);
+  try {
+    return await fetch(url, Object.assign({}, options, {signal: stop.signal}));
+  } finally { clearTimeout(timer); }
+};
+const probe = async (port) => {
+  try {
+    const reply = await timedFetch("http://127.0.0.1:" + port + "/",
+                                   {method: "GET"}, 2500);
+    const text = await reply.text().catch(() => "");
+    return core.isVisalyPage(text) ? "visaly" : "other";
+  } catch (error) {
+    return "down";  // nothing listening, or it never answered
+  }
+};
+const pair = async (message) => {
+  const saved = await pairing();
+  const entered = Number(message && message.port);
+  const enteredValid = Number.isInteger(entered) &&
+    entered >= 1024 && entered <= 65535;
+  let code = core.cleanCode(message && message.code);
+  if (!code && saved.token) code = saved.token;  // empty box: re-check saved
+  const finish = (state, extra) => {
+    const result = Object.assign(
+      core.pairingResult(state, Object.assign(
+        {keptSaved: Boolean(saved.token) && state !== "saved"}, extra)),
+      extra || {});
+    note("pairing-" + result.state,
+         result.title + (result.port ? " Number " + result.port + "." : ""));
+    return result;
+  };
+  if (!code) return finish("no-code", {port: enteredValid ? entered : saved.port});
+  if (message && message.port !== undefined && message.port !== null &&
+      message.port !== "" && !enteredValid) {
+    return finish("bad-port", {port: saved.port});
+  }
+  const permission = await permissionNow().catch(() => null);
+  let sawOther = false;
+  let sawWrongCode = false;
+  let sawError = false;
+  for (const port of core.pairingPorts(enteredValid ? entered : saved.port)) {
+    const found = await probe(port);
+    if (found === "down") continue;
+    if (found === "other") { sawOther = true; continue; }  // never send code
+    let status = null;
+    try {
+      const reply = await timedFetch(
+        "http://127.0.0.1:" + port + "/api/filler/hello" +
+          "?home=extension&build=" + BUILD,
+        {method: "POST",
+         headers: {"X-Visaly": code, "Content-Type": "application/json"},
+         body: JSON.stringify({permission})},
+        4000);
+      status = reply.status;
+      await reply.text().catch(() => "");
+    } catch (error) {
+      sawError = true;  // Visaly's page answered, then it vanished
+      continue;
+    }
+    if (status === 200) {
+      // Proof first, save second — then verify the saved pairing end to
+      // end with a hello that carries the permission state, so the app's
+      // setup screen sees the same proof the candidate just saw.
+      await chrome.storage.local.set({port: port, token: code});
+      sawServer("ok");
+      const verified = await hello();
+      if (!verified.reachable) return finish("error", {port: port});
+      return finish("saved", {port: port, moved: port !== entered,
+        allowDone: Boolean(permission && permission.state === "granted")});
+    }
+    // Visaly itself refused: 401/403, or 404 from builds that answer a
+    // wrong code with "Unknown." Either way it is the code, not the app
+    // being down — but keep trying other numbers in case a second copy
+    // of Visaly there holds this code.
+    if (status === 401 || status === 403 || status === 404) {
+      sawWrongCode = true;
+    } else {
+      sawError = true;
+    }
+  }
+  if (sawWrongCode) {
+    sawServer("wrong-code");
+    return finish("wrong-code", {port: enteredValid ? entered : saved.port});
+  }
+  if (sawError) return finish("error", {port: enteredValid ? entered : saved.port});
+  if (sawOther) return finish("not-visaly",
+                              {port: enteredValid ? entered : saved.port});
+  sawServer(saved.token ? "down" : "unpaired");
+  return finish("not-found", {port: enteredValid ? entered : saved.port});
 };
 
 // --- employer-site permission: detect granted / partial / revoked / declined
@@ -243,9 +345,9 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   }
 });
 
-// Token rotation / re-pair: options writes storage.local; a changed port or
-// code is re-tested at once so popup status is truthful without a restart.
-// The code itself is never logged.
+// Token rotation / re-pair: pair() writes storage.local only after Visaly
+// accepts the code; a changed port or code is re-tested at once so popup
+// status is truthful without a restart. The code itself is never logged.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && (changes.token || changes.port)) {
     note("pairing-changed", "Pairing port/code changed; re-testing.");
@@ -259,6 +361,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!fromExtension) return false;
   if (message.op === "call") {
     call(message.path, message.body).then(respond);
+    return true;
+  }
+  if (message.op === "pair") {  // options: check the code, save only on 200
+    pair(message).then(respond).catch(() =>
+      respond(core.pairingResult("error", {})));
     return true;
   }
   if (message.op === "panel" && sender.tab) {

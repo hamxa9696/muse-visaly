@@ -24,8 +24,12 @@ The pieces:
   state, one-click recommended grant, "Fill this tab", open the panel.
 - **Panel** — the same side panel as in Visaly's browser: what was
   filled, what is left for you, waiting forms.
-- **Options** — first-run onboarding: pairing (port + code), the
-  recommended employer-site grant, revoke instructions, local log.
+- **Options** — first-run onboarding: check-first pairing ("Check and
+  save code": the worker probes the entered port, then 8765/8766, for
+  Visaly's front page without the code, sends the code only to Visaly,
+  and saves only after a 200 — a wrong code never overwrites a working
+  one), the recommended employer-site grant with a Continue/success
+  summary per permission state, revoke instructions, local log.
 - **core.js** — shared pure logic (permission state machine, bounded
   retry timing, plain failure words, local-log rules) used by the
   worker, popup and options so they never disagree; tested in Node
@@ -246,8 +250,9 @@ accounts without the owner's explicit go-ahead.
       no collection, no sale, no remote code.
 - [ ] Permission justifications (table above); single-purpose statement:
       fill application forms the local Visaly app prepared.
-- [ ] Screenshots (popup, panel, options), 128px icon (generated mark —
-      replace with the real logo file when supplied; never redrawn).
+- [ ] Screenshots (popup, panel, options). Icons are the app's real
+      logo (`web/public/icon-512.png`) resized by `build.py` in pure
+      Python — never redrawn.
 - [ ] Test instructions for reviewers: install Visaly locally, pair,
       open a sample form; note the localhost dependency up front.
 - [ ] Expect review questions on optional broad host access — the

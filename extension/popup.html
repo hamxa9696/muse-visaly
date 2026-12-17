@@ -2,12 +2,18 @@
 <html lang="en"><head><meta charset="utf-8"><title>Visaly</title>
 <link rel="stylesheet" href="extension.css"></head>
 <body class="popup">
-<header><b>Visaly</b><span id="build"></span></header>
-<p id="status" aria-live="polite">Checking…</p>
+<header class="brand">
+  <img src="icons/icon128.png" alt="">
+  <span class="wordmark"><b>Visaly</b><span class="sub">Work abroad, applied well</span></span>
+  <span id="build"></span>
+</header>
+<div id="status" class="banner checking" role="status" aria-live="polite">
+  <p class="banner-title">Checking…</p>
+</div>
 <p id="perm" aria-live="polite"></p>
-<button id="fill" type="button">Fill this tab</button>
 <button id="grant" type="button" hidden>Allow Visaly on employer sites</button>
-<button id="panel" type="button">Open Visaly panel</button>
+<button id="fill" type="button">Fill this tab</button>
+<button id="panel" type="button" class="quiet">Open Visaly panel</button>
 <button id="options" type="button" class="quiet">Code and Allow…</button>
 <p class="tip">Visaly fills the form for you. It never presses
 Submit. You check every answer. You press Submit yourself.</p>

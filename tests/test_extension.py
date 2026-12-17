@@ -109,6 +109,8 @@ class ExtensionTests(unittest.TestCase):
         self.assertIn("manifest.json", names)
         self.assertIn("fill.js", names)
         self.assertIn("core.js", names)
+        self.assertIn("icons/icon128.png", names)
+        self.assertIn("panel.html", names)
         self.assertNotIn("build.py", names)
         self.assertTrue(all(not n.startswith("/") and ".." not in n for n in names))
 
@@ -157,6 +159,78 @@ class ExtensionTests(unittest.TestCase):
         for page in ("popup.html", "options.html"):
             self.assertIn('<script src="core.js"></script>',
                           (EXT / page).read_text("utf-8"))
+
+    def test_pairing_checks_before_saving_and_says_the_next_click(self):
+        # Bit 35: the old Save wrote whatever was pasted, cleared the box,
+        # then showed a tiny generic failure — a wrong code replaced a
+        # working one. Now the worker probes for Visaly without the code,
+        # sends the code only to Visaly, and saves only after a 200.
+        options = (EXT / "options.html").read_text("utf-8")
+        options_js = (EXT / "options.js").read_text("utf-8")
+        worker = (EXT / "service-worker.js").read_text("utf-8")
+        core = (EXT / "core.js").read_text("utf-8")
+        self.assertIn('placeholder="Paste the code here"', options)
+        self.assertNotIn("Paste the code in the box there", options)
+        self.assertIn("Check and save code", options)
+        self.assertIn('id="result" class="banner"', options)
+        self.assertIn('op: "pair"', options_js)
+        self.assertNotIn("storage.local.set", options_js)  # worker saves
+        # code cleared only on success, kept on failure for fixing
+        self.assertIn('if (result.ok) {\n    $("token").value = "";',
+                      options_js)
+        self.assertIn('message.op === "pair"', worker)
+        self.assertIn("core.cleanCode", worker)
+        self.assertIn("core.pairingPorts", worker)  # entered, then 8765/8766
+        self.assertLess(worker.index("const probe ="),
+                        worker.index("const pair ="))
+        self.assertIn("status === 200", worker)
+        self.assertIn("cleanCode", core)
+        for state in ("checking", "saved", "no-code", "wrong-code",
+                      "not-found", "not-visaly"):
+            self.assertIn(f'"{state}"', core)
+
+    def test_allow_step_never_dead_ends_when_granted(self):
+        # Live screenshot bug: "Done, permission granted" above three
+        # grey Allow buttons and a live "Not now", no way forward.
+        options = (EXT / "options.html").read_text("utf-8")
+        options_js = (EXT / "options.js").read_text("utf-8")
+        popup_js = (EXT / "popup.js").read_text("utf-8")
+        core = (EXT / "core.js").read_text("utf-8")
+        for marker in ('id="allow-choices"', 'id="allow-why"',
+                       'id="continue"', 'id="step-done"',
+                       'id="done-proof"', 'id="done-close"'):
+            self.assertIn(marker, options)
+        self.assertIn("permissionUx", core)
+        self.assertIn("core.permissionUx", options_js)
+        self.assertIn("core.permissionUx", popup_js)
+        self.assertIn("showSummary", options_js)   # proof summary
+        self.assertIn("autoAdvance", options_js)   # grant moves on itself
+        self.assertIn("Allow tab names only", popup_js)  # partial grant
+        for state in ("granted", "partial-https", "partial-tabs",
+                      "declined", "revoked", "not-asked"):
+            self.assertIn(state, core)
+
+    def test_brand_matches_the_app_and_logo_is_the_real_one(self):
+        css = (EXT / "extension.css").read_text("utf-8")
+        for token in ("Plus Jakarta Sans", "#06283a", "#10b981",
+                      "#14b8a6", "#2563eb", "border-radius: 18px",
+                      ".banner.success", ".banner.failure",
+                      ".banner.checking"):
+            self.assertIn(token, css)
+        for page in ("options.html", "popup.html"):
+            html = (EXT / page).read_text("utf-8")
+            self.assertIn('<img src="icons/icon128.png"', html)
+            self.assertIn("<b>Visaly</b>", html)
+            self.assertIn('class="banner', html)
+        # Icons are web/public/icon-512.png resized by build.py, never a
+        # redrawn mark: regenerating from the source reproduces them.
+        build = _build_module()
+        for size in (16, 32, 48, 128):
+            self.assertEqual(build._icon(size),
+                             (EXT / "icons" / f"icon{size}.png").read_bytes())
+        width, height, _rows = build._decode_png(
+            (EXT.parent / "web" / "public" / "icon-512.png").read_bytes())
+        self.assertEqual((512, 512), (width, height))
 
     def test_pairing_code_rotation_kills_the_old_code(self):
         with tempfile.TemporaryDirectory() as root:

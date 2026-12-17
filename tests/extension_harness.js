@@ -56,9 +56,15 @@ function makeWorld(shared) {
     sidePanel: {open: async () => {}},
   };
   world.fetch = async (url, opts) => {
-    world.fetchCalls.push({url, headers: (opts && opts.headers) || {}});
+    world.fetchCalls.push({url, headers: (opts && opts.headers) || {},
+                           method: (opts && opts.method) || "GET",
+                           body: opts && opts.body});
     const reply = world.fetchBehaviour(url, opts);
     if (reply instanceof Error) throw reply;
+    if (!reply.text) {
+      reply.text = async () =>
+        "<!DOCTYPE html><html><head><title>Visaly</title></head></html>";
+    }
     return reply;
   };
   world.setTimeout = (fn, ms) => {
@@ -119,11 +125,89 @@ function makeWorld(shared) {
   check("perm_simple_wording",
         /allow is not on yet/i.test(core.permissionState({}).label) &&
         /then click allow/i.test(core.permissionState({}).detail));
+  // --- Allow-step UX per state + transitions (Bit 35 dead-end fix) ---
+  const ux = (input, opts) =>
+    core.permissionUx(core.permissionState(input),
+                      opts || {paired: true, reachable: true});
+  let u = ux({});
+  check("ux_not_asked", u.state === "not-asked" && u.showChoices &&
+        u.showDecline && u.choices.recommended.enabled &&
+        u.choices.decline.enabled && !u.continue.show &&
+        /continue appears/i.test(u.continue.why), u);
+  u = ux({asked: true, declined: true});  // not-asked -> declined
+  check("ux_declined_fallback_continue", u.state === "declined" &&
+        !u.showDecline && !u.choices.decline.enabled &&
+        /already chose/i.test(u.choices.decline.why) &&
+        u.choices.recommended.enabled && u.continue.show &&
+        u.continue.enabled && /fill this tab/i.test(u.detail), u);
+  u = ux({https: true, tabs: true});  // declined -> granted
+  check("ux_granted_continue_no_dead_end", u.state === "granted" &&
+        !u.showChoices && !u.showDecline && u.autoAdvance &&
+        u.continue.show && u.continue.enabled &&
+        u.continue.action === "summary" &&
+        Object.values(u.choices).every((c) => !c.enabled && c.why) &&
+        /nothing left to allow/i.test(u.detail), u);
+  u = ux({https: true, tabs: true}, {paired: false, reachable: false});
+  check("ux_granted_unpaired_continue_to_code",
+        u.continue.action === "code" &&
+        /code step/i.test(u.continue.label), u);
+  u = ux({https: true});  // partial: only tab names remain
+  check("ux_partial_https", u.state === "partial-https" &&
+        u.choices.tabs.enabled && !u.choices.all.enabled &&
+        /already allowed/i.test(u.choices.all.why) &&
+        !u.choices.recommended.enabled && !u.showDecline &&
+        u.continue.enabled && u.autoAdvance, u);
+  u = ux({tabs: true});  // partial: only employer sites remain
+  check("ux_partial_tabs", u.state === "partial-tabs" &&
+        u.choices.recommended.enabled && u.choices.all.enabled &&
+        !u.choices.tabs.enabled &&
+        /already allowed/i.test(u.choices.tabs.why) &&
+        u.showDecline && /fill this tab/i.test(u.continue.label), u);
+  u = ux({asked: true, everGranted: true});  // granted -> revoked mid-flow
+  check("ux_revoked_reenables", u.state === "revoked" && u.showChoices &&
+        u.showDecline && u.choices.recommended.enabled &&
+        u.choices.all.enabled && u.choices.tabs.enabled &&
+        u.choices.decline.enabled && u.continue.enabled &&
+        /turned off/i.test(u.title), u);
+  u = ux({https: true, tabs: true, asked: true, everGranted: true});
+  check("ux_revoked_then_regranted", u.state === "granted" &&
+        !u.showChoices && u.continue.enabled, u);
+  check("ux_every_disabled_says_why",
+        [{}, {asked: true, declined: true}, {https: true, tabs: true},
+         {https: true}, {tabs: true}, {asked: true, everGranted: true}]
+          .every((input) => {
+            const x = ux(input);
+            return Object.values(x.choices)
+              .every((c) => c.enabled || c.why.length > 0) &&
+              x.title && x.next && x.summary.title;
+          }));
   check("server_states",
         core.serverState({paired: false}).state === "unpaired" &&
         core.serverState({paired: true, status: 200}).state === "ok" &&
         core.serverState({paired: true, status: 401}).state === "wrong-code" &&
         core.serverState({paired: true, status: null}).state === "down");
+  check("clean_code",
+        core.cleanCode("  'abc def'\n“ghi\tjkl” `mno` ") === "abcdefghijklmno" &&
+        core.cleanCode(null) === "" && core.cleanCode("a_b-C9") === "a_b-C9");
+  check("pairing_ports",
+        core.pairingPorts(9000).join() === "9000,8765,8766" &&
+        core.pairingPorts(8766).join() === "8766,8765" &&
+        core.pairingPorts("junk").join() === "8765,8766");
+  check("visaly_page_marker",
+        core.isVisalyPage("<title>Visaly</title>") &&
+        !core.isVisalyPage("<title>Some other app</title>") &&
+        !core.isVisalyPage("Visaly was here"));
+  check("pairing_result_words",
+        /checking/i.test(core.pairingResult("checking").title) &&
+        /code saved/i.test(core.pairingResult("saved").title) &&
+        /allow visaly on employer sites/i.test(core.pairingResult("saved").next) &&
+        /did not work/i.test(core.pairingResult("wrong-code").title) &&
+        /not found/i.test(core.pairingResult("not-found").title) &&
+        /not visaly/i.test(core.pairingResult("not-visaly").title) &&
+        /no code/i.test(core.pairingResult("no-code").title) &&
+        core.pairingResult("saved").tone === "success" &&
+        core.pairingResult("wrong-code", {keptSaved: true})
+          .detail.includes("still saved"));
   check("retry_bounded", core.retryDelay(0) === 400 &&
         core.retryDelay(2) === 3000 && core.retryDelay(3) === null);
   check("reconnect_capped", core.reconnectDelay(99) === 60000);
@@ -153,7 +237,7 @@ function makeWorld(shared) {
   check("install_opens_onboarding", world.openedOptions === 1);
   let status = (await world.message({op: "status"})).reply;
   check("status_unpaired_not_asked", status.server === "unpaired" &&
-        status.permission.state === "not-asked" && status.build === "bit35-1",
+        status.permission.state === "not-asked" && status.build === "bit35-2",
         status);
 
   // --- declined, then granted (partial -> full), open tabs injected ---
@@ -284,6 +368,102 @@ function makeWorld(shared) {
   const escape = await updated.message({op: "call", path: "/../settings/x"});
   check("relay_guards", foreign.keep === false && escape.reply === null,
         {foreign, escape});
+
+  // --- pairing (Bit 35): probe without the code, save only on proof ---
+  const pairWorld = (local, behaviour) => {
+    const w = makeWorld({local: local || {}, session: {}}).load();
+    w.fetchBehaviour = behaviour;
+    return w;
+  };
+  const visalyAt = (ports, goodCode) => (url, opts) => {
+    const port = Number(url.match(/127\.0\.0\.1:(\d+)/)[1]);
+    if (!ports.includes(port)) return new Error("connection refused");
+    if (url.endsWith("/")) {
+      return {status: 200, json: async () => ({}),
+              text: async () => "<title>Visaly</title>"};
+    }
+    const ok = opts.headers["X-Visaly"] === goodCode;
+    return {status: ok ? 200 : 404, json: async () => ({}),
+            text: async () => ok ? '{"ok":true}' : "Unknown."};
+  };
+
+  // wrong number on the page: falls through to 8766, saves code AND number,
+  // the probe carries no code, and the pasted quotes/spaces are cleaned
+  let pw = pairWorld({port: 9999, token: "old-good-code"},
+                     visalyAt([8766], "fresh-code-123"));
+  let paired = (await pw.message(
+    {op: "pair", code: " 'fresh-code- 123'\n", port: 9999})).reply;
+  check("pair_finds_visaly_on_other_port", paired.ok === true &&
+        paired.state === "saved" && paired.port === 8766 &&
+        pw.shared.local.port === 8766 &&
+        pw.shared.local.token === "fresh-code-123", paired);
+  check("pair_probe_sends_no_code",
+        pw.fetchCalls.filter((c) => c.url.endsWith("/"))
+          .every((c) => !("X-Visaly" in c.headers)) &&
+        pw.fetchCalls.some((c) => c.url.includes("/api/filler/hello") &&
+          c.headers["X-Visaly"] === "fresh-code-123" &&
+          JSON.parse(c.body).permission.state === "not-asked"),
+        pw.fetchCalls);
+  check("pair_success_next_is_allow",
+        /allow visaly on employer sites/i.test(paired.next), paired);
+
+  // wrong code: Visaly found but refuses (404 "Unknown." today, 401 in
+  // other builds) — the good saved code is NOT overwritten
+  pw = pairWorld({port: 8765, token: "old-good-code"},
+                 visalyAt([8765], "the-real-code"));
+  paired = (await pw.message(
+    {op: "pair", code: "wrong-code", port: 8765})).reply;
+  check("pair_wrong_code_keeps_saved", paired.ok === false &&
+        paired.state === "wrong-code" &&
+        pw.shared.local.token === "old-good-code" &&
+        pw.shared.local.port === 8765 &&
+        /still saved/i.test(paired.detail), paired);
+  pw.fetchBehaviour = (url, opts) => url.endsWith("/")
+    ? {status: 200, text: async () => "<title>Visaly</title>"}
+    : {status: 401, text: async () => "no"};
+  paired = (await pw.message(
+    {op: "pair", code: "wrong-code", port: 8765})).reply;
+  check("pair_401_is_wrong_code", paired.state === "wrong-code" &&
+        pw.shared.local.token === "old-good-code", paired);
+
+  // nothing answering anywhere: down / wrong number, nothing saved
+  pw = pairWorld({}, () => new Error("connection refused"));
+  paired = (await pw.message(
+    {op: "pair", code: "some-code", port: 8765})).reply;
+  check("pair_not_found", paired.state === "not-found" &&
+        !pw.shared.local.token &&
+        pw.fetchCalls.every((c) => c.url.endsWith("/")), paired);
+
+  // something else answers: the code is never sent to it
+  pw = pairWorld({}, (url) => ({status: 200,
+    text: async () => "<title>Router admin</title>"}));
+  paired = (await pw.message(
+    {op: "pair", code: "secret-code-xyz", port: 8765})).reply;
+  check("pair_not_visaly_never_sends_code", paired.state === "not-visaly" &&
+        pw.fetchCalls.every((c) => !JSON.stringify(c).includes("secret-code-xyz")),
+        paired);
+
+  // no code and nothing saved: said plainly, no network at all
+  pw = pairWorld({}, visalyAt([8765], "x"));
+  paired = (await pw.message({op: "pair", code: "  ", port: 8765})).reply;
+  check("pair_no_code", paired.state === "no-code" &&
+        pw.fetchCalls.length === 0 && !pw.shared.local.token, paired);
+
+  // empty box with a saved code re-checks the saved code (and fixes a
+  // stale saved number when Visaly has moved to 8766)
+  pw = pairWorld({port: 8765, token: "saved-code"},
+                 visalyAt([8766], "saved-code"));
+  paired = (await pw.message({op: "pair", code: "", port: 8765})).reply;
+  check("pair_empty_rechecks_saved", paired.ok === true &&
+        paired.port === 8766 && pw.shared.local.port === 8766 &&
+        pw.shared.local.token === "saved-code", paired);
+
+  // the pairing log records outcomes, never the code
+  const pairLog = (await pw.message({op: "error-log"})).reply;
+  check("pair_log_has_no_code",
+        !JSON.stringify(pairLog.entries).includes("saved-code") &&
+        pairLog.entries.some((e) => e.kind === "pairing-saved"),
+        pairLog.entries);
 
   console.log(JSON.stringify(results, null, 1));
   if (Object.values(results).some((v) => v !== "pass")) process.exit(1);
