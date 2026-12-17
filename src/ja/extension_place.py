@@ -71,11 +71,33 @@ def store_url(folder=None, environ=None):
     return url
 
 
-def _choice_path(folder=None):
+def _record_root(folder=None):
+    """The ONE folder holding the profile choice + launch record.
+
+    Every entry point must agree on it — portal (candidate folder or
+    none before a profile exists), app start (no folder), walker
+    (candidate folder), the place_extension script and the desktop
+    launcher (JA_DATA_HOME or ~/job-apply-data). Candidate folders
+    live at <data root>/candidates/<slug>, so they map back up to
+    the data root; anything else passed explicitly (tests) is used
+    as-is. Before this, records were split between the candidate
+    folder and the data root, so diagnostics could honestly say
+    "0 launches, no record file" while launches sat elsewhere.
+    """
+    env = os.environ.get("JA_DATA_HOME")
+    if env:
+        return Path(env).expanduser()
     if folder is not None:
-        return Path(folder) / "chrome-profile-choice.json"
+        folder = Path(folder)
+        if folder.parent.name == "candidates":
+            return folder.parent.parent
+        return folder
     from .db import data_root
-    return data_root() / "chrome-profile-choice.json"
+    return data_root()
+
+
+def _choice_path(folder=None):
+    return _record_root(folder) / "chrome-profile-choice.json"
 
 
 def remembered_profile(folder, profiles):
@@ -106,10 +128,15 @@ def remember_profile(folder, profile):
 
 
 def _session_path(folder=None):
-    if folder is not None:
-        return Path(folder) / "chrome-extension-install-session.json"
-    from .db import data_root
-    return data_root() / "chrome-extension-install-session.json"
+    return _record_root(folder) / "chrome-extension-install-session.json"
+
+
+def _legacy_session_paths(folder=None):
+    """Where older versions kept the record (candidate folder)."""
+    if folder is None:
+        return []
+    legacy = Path(folder) / "chrome-extension-install-session.json"
+    return [legacy] if legacy != _session_path(folder) else []
 
 
 def _load_session(folder=None):
@@ -118,14 +145,48 @@ def _load_session(folder=None):
     re-entering the guide can never look like a fresh start that
     reopens Chrome. Profile names/directories and launch arguments
     only — never emails, cookies or history."""
-    try:
-        data = json.loads(_session_path(folder).read_text("utf-8"))
-        if isinstance(data, dict):
-            data.setdefault("launches", [])
-            return data
-    except Exception:
-        pass
-    return {"launches": []}
+    merged = {"launches": []}
+    seen = set()
+    for path in [_session_path(folder)] + _legacy_session_paths(folder):
+        try:
+            data = json.loads(path.read_text("utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        for key in ("created_at", "version", "chosen_directory"):
+            if merged.get(key) is None and data.get(key) is not None:
+                merged[key] = data[key]
+        for launch in data.get("launches") or []:
+            if not isinstance(launch, dict):
+                continue
+            marker = (launch.get("at"), launch.get("caller"),
+                      json.dumps(launch.get("args") or []))
+            if marker not in seen:
+                seen.add(marker)
+                merged["launches"].append(launch)
+    merged["launches"].sort(key=lambda item: item.get("at") or "")
+    return merged
+
+
+def ensure_session(folder=None):
+    """Create the launch record if it does not exist yet.
+
+    Returns (session, existed_before). Creating it on first sight —
+    status, diagnostics, prepare, any launch — means "0 launches"
+    always means "none recorded since <created_at>", never "the
+    file was missing so we cannot tell". Survives server stops.
+    """
+    path = _session_path(folder)
+    existed = path.is_file()
+    session = _load_session(folder)
+    if not existed or not session.get("created_at"):
+        session.setdefault(
+            "created_at",
+            datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        session.setdefault("version", 1)
+        _save_session(folder, session)
+    return session, existed
 
 
 def _save_session(folder, session):
@@ -149,7 +210,7 @@ def diagnostics(folder=None, profiles=None, chosen=None, helper=None):
     helper = helper or _helper()
     profiles = helper.chrome_profiles() if profiles is None else profiles
     chosen = choose_profile(folder, profiles) if chosen is None else chosen
-    session = _load_session(folder)
+    session, existed = ensure_session(folder)
     lines = [
         "Visaly Chrome extension install — diagnostics",
         f"System: {helper.system_name()}",
@@ -161,6 +222,36 @@ def diagnostics(folder=None, profiles=None, chosen=None, helper=None):
     lines.append("Chosen profile: " + (
         f"{chosen['name']} — {chosen['directory']}" if chosen
         else "not chosen yet"))
+    picker = {}
+    if hasattr(helper, "chrome_picker_info"):
+        try:
+            picker = helper.chrome_picker_info() or {}
+        except Exception:
+            picker = {}
+    if isinstance(picker, dict) and picker:
+        show = picker.get("show_picker_on_startup")
+        lines.append("Chrome profile chooser on startup: " + (
+            "on" if show is True else "off" if show is False
+            else "not recorded by Chrome"))
+        active = picker.get("last_active") or []
+        if active:
+            lines.append("Chrome last-active profiles: " + ", ".join(
+                f"{p['name']} — {p['directory']}" for p in active
+                if isinstance(p, dict)))
+        last_used = picker.get("last_used")
+        if isinstance(last_used, dict):
+            lines.append("Chrome last-used profile: "
+                         f"{last_used['name']} — "
+                         f"{last_used['directory']}")
+    lines.append(f"Launch record: {_session_path(folder)}")
+    if existed:
+        lines.append("Launch record kept since: "
+                     f"{session.get('created_at') or 'unknown'}")
+    else:
+        lines.append("Launch record was missing; created now. Launches "
+                     "before now — or by other programs or local "
+                     "launchers Visaly does not control — are not in "
+                     "this record.")
     launches = session.get("launches") or []
     lines.append(f"Times Visaly opened a browser: {len(launches)}")
     for launch in launches[-15:]:
@@ -198,7 +289,7 @@ def record_launch(folder, caller, args, url=None, profile_directory=None,
     Never blocks the launch it records."""
     try:
         with _OPEN_LOCK:
-            session = _load_session(folder)
+            session, _existed = ensure_session(folder)
             launch = {
                 "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "caller": caller,
@@ -280,7 +371,7 @@ def status(folder=None):
                         "extension; the guided clicks finish it. The "
                         "Chrome Web Store is the only one-click route.",
     }
-    session = _load_session(folder)
+    session, _existed = ensure_session(folder)
     launches = session.get("launches") or []
     value["launch_count"] = len(launches)
     value["last_launch"] = launches[-1] if launches else None
@@ -387,7 +478,8 @@ def _steps(system, staged, copied):
         "Click “Open Manage extensions in my Chrome” in Visaly. Or, in "
         "Chrome itself: click the ⋮ menu at the top right, then "
         "Extensions, then Manage extensions. (Or click the address bar, "
-        "type chrome://extensions, and press Return.)",
+        "type chrome://extensions, and press "
+        + ("Return" if system == "mac" else "Enter") + ".)",
         "On the Manage extensions page, turn ON “Developer mode” — the "
         "switch in the top right corner. It is just a switch Chrome "
         "asks for until Visaly is in the Chrome Web Store; you are not "

@@ -80,7 +80,9 @@ class PlaceExtension(unittest.TestCase):
         words = "\n".join(place.steps(Path("/tmp/Visaly-extension"), True))
         self.assertIn("Developer mode", words)
         self.assertIn("Load unpacked", words)
-        self.assertIn("already copied", words)
+        # Current truthful wording (Bit 40); the old "already copied"
+        # line is gone on every system.
+        self.assertIn("Path copied", words)
         self.assertIn("does not let any script install", words)
         self.assertIn("Allow Visaly on employer sites", words)
 
@@ -221,11 +223,22 @@ class ChromeProfiles(unittest.TestCase):
                                       "--profile-directory=Profile 1",
                                       "chrome://extensions"]])
         # Profile roots per system (Local State lives there).
+        # Path separators differ on the machine running the test
+        # (Windows uses backslashes even for Mac-shaped paths), so
+        # compare with separators normalised — and simulate the
+        # Windows shapes explicitly so Linux catches regressions.
+        from pathlib import PureWindowsPath
         mac = place.chrome_profile_roots("mac", home="/Users/test")
-        self.assertTrue(str(mac[0]).endswith("Google/Chrome"))
+        self.assertTrue(str(mac[0]).replace("\\", "/")
+                        .endswith("Google/Chrome"))
         win = place.chrome_profile_roots(
             "windows", environ={"LOCALAPPDATA": r"C:\Users\test\AppData\Local"})
-        self.assertTrue(str(win[0]).endswith("User Data"))
+        self.assertTrue(str(win[0]).replace("\\", "/")
+                        .endswith("User Data"))
+        self.assertEqual(
+            PureWindowsPath(r"C:\Users\test\AppData\Local")
+            .joinpath("Google/Chrome/User Data").parts[-3:],
+            ("Google", "Chrome", "User Data"))
 
     def test_installed_check_can_scope_to_chosen_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -261,8 +274,12 @@ class ChromeProfiles(unittest.TestCase):
         self.assertIn("✓ Folder ready: Visaly-extension", mac)
         self.assertIn("paste it in step 5", mac)
         self.assertIn("5. Choose the folder named Visaly-extension", mac)
+        self.assertIn("press Return", mac)
         win = "\n".join(place.steps(Path(r"C:\Users\t\Visaly-extension"),
                                     True, "windows", "Work"))
+        # Windows key wording: Enter, never Return.
+        self.assertIn("press Enter", win)
+        self.assertNotIn("Return", win)
         self.assertIn("Select Folder", win)
         self.assertIn("folder box at the bottom", win)
         self.assertIn("not an upload", win)
@@ -513,6 +530,70 @@ class GuidedPlace(unittest.TestCase):
             self.assertNotIn("employer.example", text)
             self.assertNotIn("secret", text)
             self.assertNotIn("/home/x", text)
+        # Canonical record: candidate folder, no folder and the
+        # script all land in the one data-root record; a legacy
+        # candidate-folder record is merged, not lost; a missing
+        # record is created and diagnostics say so plainly.
+        import os
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            candidate = root / "candidates" / "person"
+            candidate.mkdir(parents=True)
+            legacy = {"created_at": "2026-12-17T00:00:00+00:00",
+                      "launches": [{"at": "2026-12-17T01:00:00+00:00",
+                                    "caller": "legacy portal button",
+                                    "args": ["chrome://extensions"],
+                                    "url": "chrome://extensions",
+                                    "profile_directory": "Profile 2"}]}
+            (candidate / "chrome-extension-install-session.json").write_text(
+                json.dumps(legacy), "utf-8")
+            with mock.patch.dict(os.environ, {"JA_DATA_HOME": str(root)}):
+                text = extension_place.diagnostics(
+                    candidate, profiles=[], chosen=None)
+                self.assertIn("Launch record was missing; created now",
+                              text)
+                self.assertIn("caller=legacy portal button", text)
+                self.assertIn("chrome-extension-install-session.json", text)
+                self.assertTrue(
+                    (root / "chrome-extension-install-session.json")
+                    .is_file())
+                # Second look: record exists, kept-since is stated,
+                # and a launch recorded via the candidate folder is
+                # the same record the data root reads back.
+                extension_place.record_launch(
+                    candidate, "portal button: Open Manage extensions",
+                    ["--profile-directory=Profile 2",
+                     "chrome://extensions"],
+                    url="chrome://extensions",
+                    profile_directory="Profile 2")
+                again = extension_place.diagnostics(
+                    None, profiles=[], chosen=None)
+                self.assertIn("Launch record kept since:", again)
+                self.assertIn("Times Visaly opened a browser: 2", again)
+        # Picker evidence from Local State: names only, no emails.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _chrome_root(tmp, {"Default": ("Personal", {}),
+                                      "Profile 2": ("Work", {})})
+            state = json.loads((root / "Local State").read_text("utf-8"))
+            state["browser"] = {"show_profile_picker_on_startup": True}
+            state["profile"]["last_active_profiles"] = ["Profile 2",
+                                                        "Default"]
+            state["profile"]["last_used"] = "Profile 2"
+            (root / "Local State").write_text(json.dumps(state), "utf-8")
+            info = place.chrome_picker_info(roots=[root])
+            self.assertIs(info["show_picker_on_startup"], True)
+            self.assertEqual([p["name"] for p in info["last_active"]],
+                             ["Work", "Personal"])
+            self.assertEqual(info["last_used"]["directory"], "Profile 2")
+            self.assertNotIn("secret@example.com", json.dumps(info))
+        # Official desktop launcher ships in-repo and records itself;
+        # untracked local launchers bypass the record (documented).
+        launcher = (ROOT / "scripts" / "launch_desktop.pyw").read_text("utf-8")
+        self.assertIn("desktop_launch", launcher)
+        self.assertIn("not supported", launcher)
+        self.assertIn("desktop launcher: open Visaly dashboard",
+                      (ROOT / "src/ja/desktop_launch.py").read_text("utf-8"))
         # Every launch path in the codebase records itself.
         for rel, caller in (
                 ("src/ja/web/handoff.py", "walker: open filled form"),
@@ -533,8 +614,10 @@ class GuidedPlace(unittest.TestCase):
             self.assertEqual(result["folder_name"], "Visaly-extension")
             helper.stage.assert_called_once_with()
             helper.folder_ready.assert_called_once()
+            # str(Path(...)) uses backslashes on Windows; the staged
+            # folder value is the same either way.
             helper.copy_to_clipboard.assert_called_once_with(
-                "/tmp/Visaly-extension")
+                str(Path("/tmp/Visaly-extension")))
             helper.open_extensions_page.assert_not_called()
             # Failure: one short line, no traceback, nothing opened.
             helper.stage.side_effect = OSError("disk full at /home/x")

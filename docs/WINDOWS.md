@@ -29,9 +29,14 @@ ask once to allow Node.js, which Codex needs.)
    - the writer's sign-in: a second window opens and your browser shows the sign-in page.
      Sign in there; Visaly never sees your password;
    - a **Visaly** shortcut on your desktop. Then it starts Visaly.
-3. **Visaly opens** in your browser at <http://127.0.0.1:8765>. A black window stays open
-   behind it: keep it open while you use Visaly; closing it stops Visaly. Next time, double-click
-   **Visaly** on your desktop. If the page is not there yet, wait a few seconds and refresh it.
+3. **Visaly opens** in your browser at <http://127.0.0.1:8765>. Next time, double-click
+   **Visaly** on your desktop: the official launcher (`scripts/launch_desktop.pyw`) starts
+   Visaly once if it is not already running, records the launch in Visaly's diagnostics, and
+   opens the dashboard once in your chosen Chrome profile, so Chrome does not ask you to pick
+   a profile. If the page is not there yet, wait a few seconds and refresh it. A hand-made
+   local launcher or shortcut copy is not supported: it bypasses the launch record and may
+   open Chrome without naming a profile, which is what makes the profile chooser appear.
+   Supported start commands: the desktop shortcut, or `visaly` in a terminal.
 
 Running it again (double-click **Install Visaly**, or `bootstrap.ps1` again) updates Visaly and
 keeps your data. When an assistant such as Claude Code or Codex installs Visaly for you, it

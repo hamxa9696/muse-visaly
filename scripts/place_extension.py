@@ -214,6 +214,10 @@ def record_launch(caller, args, url="chrome://extensions",
                 session = {}
         except Exception:
             session = {}
+        session.setdefault(
+            "created_at",
+            datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        session.setdefault("version", 1)
         session.setdefault("launches", []).append({
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "caller": caller,
@@ -298,6 +302,49 @@ def chrome_profiles(roots=None):
                     found.setdefault(directory, {"directory": directory,
                                                  "name": directory})
     return [found[d] for d in sorted(found, key=_profile_sort_key)]
+
+
+def chrome_picker_info(roots=None):
+    """Why Chrome might show its profile chooser, from Local State.
+
+    Names and directories only — never emails. Chrome shows the
+    picker on startup when browser.show_profile_picker_on_startup is
+    on (the default with several active profiles) and a launch does
+    not name a profile; last_active_profiles / last_used say which
+    profiles Chrome itself considers current. Missing keys are
+    reported as None (unknown), never guessed.
+    """
+    info = {"show_picker_on_startup": None, "picker_availability": None,
+            "last_active": [], "last_used": None}
+    for root in (roots if roots is not None else chrome_profile_roots()):
+        try:
+            state = json.loads((Path(root) / "Local State").read_text(
+                "utf-8", errors="replace"))
+        except Exception:
+            continue
+        browser = state.get("browser") or {}
+        profile = state.get("profile") or {}
+        cache = profile.get("info_cache") or {}
+        def named(directory):
+            if not _safe_profile_dir(directory):
+                return None
+            name = str((cache.get(directory) or {}).get("name")
+                       or "").strip()[:60]
+            return {"directory": directory, "name": name or directory}
+        if isinstance(browser.get("show_profile_picker_on_startup"), bool):
+            info["show_picker_on_startup"] = \
+                browser["show_profile_picker_on_startup"]
+        if isinstance(browser.get("profile_picker_availability_on_startup"),
+                      int):
+            info["picker_availability"] = \
+                browser["profile_picker_availability_on_startup"]
+        info["last_active"] = [p for p in
+                               (named(d) for d in
+                                profile.get("last_active_profiles") or [])
+                               if p]
+        info["last_used"] = named(profile.get("last_used"))
+        break
+    return info
 
 
 def _safe_profile_dir(directory):
@@ -442,7 +489,7 @@ def steps(staged, copied, system=None, profile_name=None):
         f"  2. Open Manage extensions{where}: click the ⋮ menu at",
         "     the top right, then Extensions, then Manage extensions.",
         "     (Or click the address bar, type chrome://extensions, and",
-        "     press Return.)",
+        f"     press {'Return' if system == 'mac' else 'Enter'}.)",
         "  3. Turn ON “Developer mode” in the top right corner of",
         "     Manage extensions. It is just a switch Chrome",
         "     asks for until Visaly is in the Chrome Web Store. You can",

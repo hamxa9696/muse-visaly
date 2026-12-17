@@ -176,7 +176,19 @@ try {
     $desktop = [Environment]::GetFolderPath('Desktop')
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut((Join-Path $desktop 'Visaly.lnk'))
-    $link.TargetPath = $starter
+    # Official launcher: starts the server once, records the launch,
+    # opens the dashboard once in the chosen Chrome profile (no
+    # profile chooser). A hand-made local launcher bypasses the
+    # launch record and is not supported.
+    $pythonw = Join-Path $venv 'Scripts\pythonw.exe'
+    $launcher = Join-Path $root 'scripts\launch_desktop.pyw'
+    if ((Test-Path -LiteralPath $pythonw) -and
+        (Test-Path -LiteralPath $launcher)) {
+        $link.TargetPath = $pythonw
+        $link.Arguments = '"' + $launcher + '"'
+    } else {
+        $link.TargetPath = $starter
+    }
     $link.WorkingDirectory = $root
     $link.Description = 'Start Visaly'
     $link.Save()
