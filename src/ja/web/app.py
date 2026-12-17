@@ -1634,6 +1634,27 @@ def setup_guide_done(body: dict = Body(...)):
         fail(str(error))
 
 
+@app.get("/api/setup/inference")
+def setup_inference():
+    from .. import infer
+    return infer.state(state.folder())
+
+
+@app.post("/api/setup/inference/facts")
+def setup_inference_facts(body: dict = Body(...)):
+    from .. import infer
+    try:
+        return infer.record_facts(state.folder(), body)
+    except ValueError as error:
+        fail(str(error))
+
+
+@app.post("/api/setup/inference/confirm")
+def setup_inference_confirm(body: dict = Body(...)):
+    from .. import infer
+    return infer.confirm(state.folder(), body.get("keys") or [])
+
+
 @app.post("/api/setup/start")
 def setup_start(body: dict = Body(...)):
     return firstrun.start(body.get("name"), body.get("email"))

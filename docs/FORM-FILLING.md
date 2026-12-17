@@ -1381,3 +1381,19 @@ it is checksum-verified before import, subject to decay and quarantine,
 never re-exported, and the candidate's own verified learning always
 stands over it. `ja forms form-database status|update|opt-out|opt-in`
 controls it; opting out deletes the bundled lessons.
+
+## Minimal questions, safe inference (Bit 34)
+
+Onboarding asks only what cannot be worked out. From facts the candidate
+states — citizenships, country of residence, permits (with expiry), "no
+visa or work permit anywhere else", optional gender/religion, per-country
+driving licences — `ja.infer` derives nationality and a per-country
+work-authorisation/sponsorship matrix, each with plain-words reasoning,
+confidence and `inferred` provenance in screening and the trust check.
+Sensitive, legal and diversity inferences need one-tap confirmation before
+first use. Nothing is inferred from a name or photo; ethnicity, disability,
+veteran status and convictions are asked (with "prefer not to say"), never
+inferred; licences are asked per relevant country. Corrections recompute
+dependents and retract stale confirmations; overrides win permanently.
+`ja infer status|record|confirm|override`, `/api/setup/inference`, and
+simple cards on the set-up page.

@@ -40,6 +40,7 @@ PROVENANCE = {
     "candidate": "Your answer",
     "rule": "Visaly's rules, from your profile",
     "learned": "Learned from a form you answered before",
+    "inferred": "Worked out from facts you told Visaly — check it",
     "ai": "Written by the AI — check it",
     "best-guess": "AI best guess — check this carefully",
     "assisted": "Filled with your help (guided/vision)",
@@ -51,6 +52,7 @@ _SOURCE_MAP = {
     "candidate": "candidate", "bank": "candidate", "earlier": "candidate",
     "rules": "rule", "rule": "rule", "profile": "rule",
     "learned": "learned", "structure": "learned", "paraphrase": "learned",
+    "inferred": "inferred", "inference": "inferred",
     "model": "ai", "ai": "ai",
     "best-guess": "best-guess", "best_guess": "best-guess", "guessed": "best-guess",
     "assisted": "assisted", "guided": "assisted", "vision": "assisted",
@@ -417,7 +419,7 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
     by_provenance = {}
     for item in rest:
         by_provenance.setdefault(item["provenance"], []).append(item)
-    for provenance in ("candidate", "rule", "learned", "assisted", "ai",
+    for provenance in ("candidate", "rule", "inferred", "learned", "assisted", "ai",
                        "best-guess", "browser-autofill", "unknown"):
         rows = by_provenance.get(provenance)
         if rows:

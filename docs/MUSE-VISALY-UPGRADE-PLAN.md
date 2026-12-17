@@ -1102,3 +1102,35 @@ imports the newer version on next start. Proof: `tests/test_formdb.py`
 own wins, opt-out/opt-in, tampered/poisoned refusal, never exported,
 quarantine, version update, same file both systems). Bits 11/12 remain
 PENDING live proof; next Bit 34 minimal-question inference onboarding.
+
+### Bit 34 — DONE
+
+Minimal-question safe inference onboarding: `src/ja/infer.py` takes only
+facts the candidate stated (citizenships, residence, permits with expiry,
+"no visa or work permit anywhere else", optional gender/religion,
+per-country driving licences, target countries) and works out the rest —
+nationality, a per-country work-authorisation/sponsorship matrix, and the
+no-permits default (outside citizenship countries, sponsorship is needed).
+Every inference carries plain-words reasoning, confidence and provenance
+`inferred` through screening and the pre-submit trust check. Sensitive,
+legal and diversity inferences (nationality, work authorisation, gender,
+religion) need one-tap confirmation before first use; unconfirmed they park
+or fall back to "prefer not to say". Nothing is inferred from a name or
+photo; ethnicity, disability, veteran status, convictions and similar are
+asked grouped with "prefer not to say", never inferred; driving licences
+are asked per relevant country and never carried across borders; permit
+expiry is asked so an expired permit is never claimed. Contradictions
+(living somewhere with no citizenship, permit or visa) block use until
+corrected. Correcting a stated fact recomputes dependents and retracts
+confirmations whose value or reasoning changed; a candidate override wins
+permanently. Surfaces: simple cards on the set-up page (facts, worked-out
+answers with reasons, confirm buttons, questions left), `/api/setup/inference`
+endpoints, and `ja infer status|record|confirm|override`. Proof:
+`tests/test_infer.py` (the user's example end to end, screening + trust
+check marked inferred, unconfirmed sensitive, contradiction + correction
+cascade, permit expiry, override). Bits 11/12 remain PENDING live proof.
+
+**Four-bit summary (31–34):** agent-led setup with permission pop-ups and
+visual plain-words steps (31), Mac/Windows setup parity (32), form
+database bundled for every user (33), minimal-question inference
+onboarding (34). All done; Bits 11/12 live proof remains the only gate.

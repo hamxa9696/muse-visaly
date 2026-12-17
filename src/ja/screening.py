@@ -17,7 +17,7 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-from . import adjacent, desktop, fieldkind, hosts, stage, structure, understand, values
+from . import adjacent, desktop, fieldkind, hosts, infer, stage, structure, understand, values
 from . import questions
 from .db import transaction
 from .portal import input_key
@@ -69,6 +69,7 @@ RULES = [
         r"(authori[sz]ed|eligib|right|permit)\w* to work|work (authori[sz]ation|permit)",
     ),
     ("relocation", r"relocat|umzug|d[eé]m[eé]nagement|mudanza|verhuiz"),
+    ("driving_licence", r"driving licen[cs]e|driver'?s licen[cs]e|f[uü]hrerschein|permis de conduire"),
     ("nationality", r"^(what is )?(your )?(citizenship|nationality|country of citizenship)\b|"
                     r"staatsangeh|nationalit[eé]|nacionalidad|nationaliteit"),
     ("citizen", r"citi?zen|permanent residen"),
@@ -359,6 +360,10 @@ class Facts:
         extra = folder / "answers.json"
         self.standing = json.loads(extra.read_text("utf-8")) if extra.is_file() else {}
         self.settings = {}
+        try:
+            self.inferred = infer.usable(folder)
+        except Exception:
+            self.inferred = {}
         policy_file = folder / "policy.json"
         if policy_file.is_file():
             self.settings = json.loads(policy_file.read_text("utf-8"))
@@ -399,7 +404,8 @@ CITIZEN_WORDS = {
 def citizen_answer(field, facts, country):
     """"Are you a Canadian citizen or permanent resident?" and "This role requires Canadian
     citizenship": answered from the candidate's nationality, never guessed in their favour."""
-    nationality = facts.get("nationality")
+    nationality = facts.get("nationality") or (
+        getattr(facts, "inferred", {}).get("nationality") or {}).get("value")
     if not nationality:
         return None
     label = f" {fold_words(field.get('label', ''))} "
@@ -572,8 +578,15 @@ def rule_answer(category, field, facts):
     if category == "location":
         city = facts.profile.get("city") or facts.get("city", "")
         return pick_option(options, city) or values.country_option(options, city)
+    if category == "driving_licence":
+        item = getattr(facts, "inferred", {}).get(f"driving_licence.{country}")
+        if item is None:
+            return None  # licences do not carry across countries: ask, never guess
+        return yes_no(options, bool(item["value"])) if options else (
+            "Yes" if item["value"] else "No")
     if category == "nationality":
-        value = facts.get("nationality")
+        value = facts.get("nationality") or (
+            getattr(facts, "inferred", {}).get("nationality") or {}).get("value")
         return ((pick_option(options, value) or values.country_option(options, value))
                 if options else value) if value else None
     if category == "located_in":
@@ -601,6 +614,8 @@ def rule_answer(category, field, facts):
         needs = facts.get("needs_sponsorship", {})
         if isinstance(needs, dict):
             needs = needs.get(country, needs.get("default"))
+        if needs is None:
+            needs = infer.needs_sponsorship(facts.folder, country)
         if needs is None:
             return None
         return permit_answer(field, bool(needs), facts, country)
@@ -682,6 +697,9 @@ SAME_AS = {"male": ["man", "male"], "man": ["male", "man"], "female": ["woman", 
 def sensitive_answer(category, field, facts):
     options = field.get("options") or []
     standing = (facts.get("sensitive_answers") or {}).get(category)
+    if not standing:
+        item = getattr(facts, "inferred", {}).get(category)
+        standing = item["value"] if item else None
     if standing:
         chosen = pick_option(options, standing)
         for other in SAME_AS.get(input_key(standing), []) if not chosen else []:
@@ -1122,6 +1140,8 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
             if value:
                 answers[field["label"]] = value
                 report["rules"] += 1
+                if sensitive in getattr(facts, "inferred", {}):
+                    sources[field["label"]] = "inferred"
             elif field.get("required"):
                 report["parked"].append({"label": field["label"], "reason": "SENSITIVE_QUESTION"})
             continue
@@ -1186,6 +1206,14 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
             if value and (not tried or input_key(value) != tried):
                 answers[field["label"]] = value
                 report["rules"] += 1
+                inferred_keys = {"nationality": "nationality",
+                                 "driving_licence": f"driving_licence.{facts.job.get('country','').upper()}",
+                                 "sponsorship": "needs_sponsorship.default",
+                                 "work_authorisation": "needs_sponsorship.default"}
+                if inferred_keys.get(category) in getattr(facts, "inferred", {}) \
+                        and not facts.get("nationality" if category == "nationality"
+                                      else "needs_sponsorship"):
+                    sources[field["label"]] = "inferred"
                 if paraphrased:
                     report["paraphrase"] += 1
                 if learned:

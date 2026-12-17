@@ -156,6 +156,21 @@ def parser():
     guide_done.add_argument("step", choices=setupguide.KEYS)
     guide_undo = guide_steps.add_parser("undo", parents=[shared], help="mark a step not done")
     guide_undo.add_argument("step", choices=setupguide.KEYS)
+    infer_cmd = commands.add_parser("infer", parents=[shared],
+        help="minimal questions: safe answers worked out from facts you stated")
+    infer_steps = infer_cmd.add_subparsers(dest="infer_action", required=True)
+    infer_steps.add_parser("status", parents=[shared],
+        help="facts, worked-out answers with reasons, and questions left")
+    infer_record = infer_steps.add_parser("record", parents=[shared],
+        help="save stated facts from a JSON file")
+    infer_record.add_argument("file", type=Path)
+    infer_confirm = infer_steps.add_parser("confirm", parents=[shared],
+        help="confirm sensitive/legal worked-out answers before first use")
+    infer_confirm.add_argument("keys", nargs="+")
+    infer_override = infer_steps.add_parser("override", parents=[shared],
+        help="your correction wins over a worked-out answer")
+    infer_override.add_argument("key")
+    infer_override.add_argument("value")
     digest_cmd = commands.add_parser("digest", parents=[shared])
     digest_cmd.add_argument("--since", help="ISO date/time; default: since the last digest")
     digest_cmd.add_argument("--notify", action="store_true", help="also show a Mac notification")
@@ -602,6 +617,17 @@ def execute(args):
             return 0, {"backups": rel.list_backups(folder)}
         if args.action == "restore":
             return 0, rel.restore(folder, args.file)
+    if args.command == "infer":
+        from . import infer as infer_mod  # noqa: PLC0415
+        if args.infer_action == "status":
+            return 0, infer_mod.state(folder)
+        if args.infer_action == "record":
+            return 0, infer_mod.record_facts(
+                folder, json.loads(args.file.read_text("utf-8")))
+        if args.infer_action == "confirm":
+            return 0, infer_mod.confirm(folder, args.keys)
+        value = {"true": True, "false": False}.get(args.value.lower(), args.value)
+        return 0, infer_mod.override(folder, args.key, value)
     if args.command == "setup":
         return 0, setup.run(folder, candidate)
     if args.command == "onboard":

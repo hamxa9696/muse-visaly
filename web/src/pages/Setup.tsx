@@ -73,7 +73,7 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
         <div className="card p-6">
           {step === "start" && <Start reload={reload} />}
           {step === "documents" && <Documents reload={reload} />}
-          {step === "answers" && <Answers status={status} reload={reload} />}
+          {step === "answers" && <><Answers status={status} reload={reload} /><InferenceCards /></>}
           {step === "writer" && <Writer status={status} reload={reload} />}
           {step === "profile" && <ProfileStep status={status} reload={reload} />}
           {step === "knowledge" && <KnowledgeStep status={status} reload={reload} />}
@@ -84,6 +84,99 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
   );
 }
 
+
+type Inference = { key: string; value: any; reasoning: string; confidence: number;
+  sensitive: boolean; confirmed: boolean; needs_confirmation: boolean };
+type InferenceState = { facts: any; inferences: Inference[]; contradictions: string[];
+  questions: { key: string; group: string; words: string }[] };
+
+/** Bit 34: tell Visaly a few facts once; it works out the rest safely and
+ * only asks what cannot be worked out. Sensitive answers need one tap. */
+function InferenceCards() {
+  const { data, reload } = useApi<InferenceState>("/setup/inference");
+  const toast = useToast();
+  const [citizen, setCitizen] = useState("");
+  const [live, setLive] = useState("");
+  const [gender, setGender] = useState("");
+  const [religion, setReligion] = useState("");
+  const [noPermits, setNoPermits] = useState(false);
+  if (!data) return null;
+  const saveFacts = async () => {
+    try {
+      await api("/setup/inference/facts", {
+        citizenships: citizen ? [citizen.toUpperCase()] : undefined,
+        residence_country: live ? live.toUpperCase() : undefined,
+        gender: gender || undefined, religion: religion || undefined,
+        no_permits_elsewhere: noPermits,
+      });
+      reload(); toast("Saved. Visaly worked out what it safely can.", "ok");
+    } catch (e) { toast((e as Error).message, "error"); }
+  };
+  const confirm = async (keys: string[]) => {
+    try { await api("/setup/inference/confirm", { keys }); reload(); }
+    catch (e) { toast((e as Error).message, "error"); }
+  };
+  const pending = data.inferences.filter((i) => i.needs_confirmation);
+  return (
+    <section className="card mt-4 p-6" aria-label="Answers Visaly can work out">
+      <h2 className="text-lg font-semibold">Tell Visaly a few facts — it works out the rest</h2>
+      <p className="mb-4 mt-1 text-sm text-muted">
+        Only facts you state are used. Nothing is guessed from your name or photo.
+        Sensitive answers are shown to you for one tap before they are ever used.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Country you are a citizen of" hint="Two letters, for example PK">
+          <input className={input} maxLength={2} value={citizen}
+            onChange={(e) => setCitizen(e.target.value)} /></Field>
+        <Field label="Country you live in now" hint="Two letters, for example PK">
+          <input className={input} maxLength={2} value={live}
+            onChange={(e) => setLive(e.target.value)} /></Field>
+        <Field label="Your gender" hint="Optional — only used if you confirm below">
+          <input className={input} value={gender}
+            onChange={(e) => setGender(e.target.value)} /></Field>
+        <Field label="Your religion or belief" hint="Optional — only used if you confirm below">
+          <input className={input} value={religion}
+            onChange={(e) => setReligion(e.target.value)} /></Field>
+      </div>
+      <label className="mb-4 mt-3 flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={noPermits}
+          onChange={(e) => setNoPermits(e.target.checked)} />
+        I hold no visa or work permit for any other country
+      </label>
+      <button className="btn btn-primary" onClick={saveFacts}>Save these facts</button>
+      {data.contradictions.map((c) => (
+        <p key={c} className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{c}</p>))}
+      {data.inferences.length > 0 && (
+        <div className="mt-5">
+          <h3 className="font-medium">What Visaly worked out, and why</h3>
+          <ul className="mt-2 space-y-2">
+            {data.inferences.map((i) => (
+              <li key={i.key} className="rounded-xl bg-canvas p-3 text-sm">
+                <b>{i.key}</b>: {String(i.value)}
+                <span className="block text-muted">{i.reasoning}</span>
+                {i.needs_confirmation && (
+                  <button className="btn btn-ghost mt-2 h-8" onClick={() => confirm([i.key])}>
+                    Yes, use this answer</button>)}
+                {i.sensitive && i.confirmed && (
+                  <span className="mt-1 flex items-center gap-1 text-emerald-700">
+                    <Check className="size-3" />Confirmed by you</span>)}
+              </li>))}
+          </ul>
+          {pending.length > 1 && (
+            <button className="btn btn-primary mt-3"
+              onClick={() => confirm(pending.map((i) => i.key))}>
+              Yes, use all of these answers</button>)}
+        </div>)}
+      {data.questions.length > 0 && (
+        <div className="mt-5">
+          <h3 className="font-medium">Only you can say — Visaly never guesses these</h3>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted">
+            {data.questions.slice(0, 8).map((q) => <li key={q.key}>{q.words}</li>)}
+          </ul>
+        </div>)}
+    </section>
+  );
+}
 
 type GuideStep = { key: string; icon: string; title: string; plain: string; who: string;
   permission: string | null; visual: string[]; manual: string[]; prompt: string;
