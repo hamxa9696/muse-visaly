@@ -233,7 +233,7 @@ globalThis.VisalyExtCore = (() => {
               label: "✓ Done. Visaly is answering on this computer.",
               next: ""};
     }
-    if (status === 401 || status === 403) {
+    if (status === 401 || status === 403 || status === 404) {
       return {state: "wrong-code", tone: "failure",
               label: "That code did not work. Copy the code in the " +
                      "Visaly app, on the ‘Add Visaly to Chrome’ " +
@@ -274,6 +274,26 @@ globalThis.VisalyExtCore = (() => {
   // be listening on a number.
   const isVisalyPage = (text) =>
     /<title>\s*Visaly\s*<\/title>/i.test(String(text || ""));
+
+  // The identity answer (Bit 48): Visaly says who it is, which pairing
+  // protocol it speaks and which extension build it expects — before the
+  // code is sent anywhere. An older Visaly has no identity answer; its
+  // front page still proves it is Visaly, just a stale one.
+  const isVisalyIdentity = (json) =>
+    Boolean(json && json.app === "Visaly" &&
+            Number.isInteger(json.pairing_protocol));
+
+  // A short, safe diagnostic the person can read out or paste to support:
+  // stage, HTTP status, number and builds only — never the code.
+  const diagnostic = (stage, opts) => {
+    const o = opts || {};
+    const clean = (v) => String(v == null ? "" : v)
+      .replace(/[^a-z0-9-]/gi, "").slice(0, 24) || "-";
+    return "VIS-PAIR-" + clean(stage).toUpperCase() +
+      "-" + (Number.isInteger(o.status) ? o.status : "none") +
+      "-P" + (Number.isInteger(o.port) ? o.port : "-") +
+      "-E" + clean(o.build) + "-A" + clean(o.appBuild);
+  };
 
   // One truthful result for every pairing outcome, with the reason and the
   // next click in plain words. `keptSaved`: an older saved code is still
@@ -335,6 +355,52 @@ globalThis.VisalyExtCore = (() => {
                 "Visaly normally uses 8765.",
         next: "Put the number back to 8765, then click “Check and " +
               "save code”."},
+      "stale-extension": {ok: false, tone: "failure",
+        title: "This copy of Visaly in Chrome is out of date.",
+        detail: "The Visaly app is newer than the extension Chrome " +
+                "is running, so the code was not sent. This happens " +
+                "when the staged extension folder is old." + kept,
+        next: "In the Visaly app, on the ‘Add Visaly to Chrome’ " +
+              "screen, click “Get the folder ready”. Then in Chrome " +
+              "open Manage extensions, find Visaly and click its " +
+              "reload arrow. Come back here and click “Check and " +
+              "save code”. If there is no reload arrow, click “Load " +
+              "unpacked” and pick the Visaly-extension folder in " +
+              "Downloads."},
+      "stale-app": {ok: false, tone: "failure",
+        title: "The Visaly app that answered is out of date.",
+        detail: "An older Visaly is still running on this computer, " +
+                "so the code was not sent to it." + kept,
+        next: "Close Visaly completely, then open Visaly again and " +
+              "wait for its screen. Then click “Check and save " +
+              "code”. If it still says this, update Visaly first, " +
+              "then open it and retry."},
+      "server-error": {ok: false, tone: "failure",
+        title: "Visaly answered with an error" +
+               (o.status ? " (" + o.status + ")" : "") + ".",
+        detail: "Visaly is open, but its answer to the check was an " +
+                "error, so nothing new was saved. Visaly in Chrome " +
+                "tried twice." + kept,
+        next: "Close Visaly, open it again, wait for its screen, " +
+              "then click “Check and save code”. If it keeps " +
+              "failing, send the diagnostic code below to support — " +
+              "it contains no code or personal detail."},
+      "timeout": {ok: false, tone: "failure",
+        title: "Visaly took too long to answer.",
+        detail: "Visaly's page answered, but the check itself did " +
+                "not finish in time, twice. Visaly may still be " +
+                "starting, or the computer is very busy." + kept,
+        next: "Wait until the Visaly app screen is fully loaded, " +
+              "then click “Check and save code” again. If it keeps " +
+              "timing out, close Visaly, open it again, and retry."},
+      "saved-unverified": {ok: true, tone: "success",
+        title: "✓ Code saved. One last check is still running.",
+        detail: "Visaly accepted your code and it is saved. The " +
+                "final confirmation hello did not finish, which " +
+                "usually means Visaly was busy for a moment.",
+        next: "Click “Check and save code” once more (leave the " +
+              "box as it is) to see the full green confirmation. " +
+              "Then allow Visaly on employer sites below if asked."},
       "error": {ok: false, tone: "failure",
         title: "Visaly answered, but something went wrong.",
         detail: "The check did not finish, so nothing new was " +
@@ -426,6 +492,7 @@ globalThis.VisalyExtCore = (() => {
 
   return {HTTPS, LOG_CAP, permissionState, permissionUx, serverState,
           cleanCode,
-          pairingPorts, isVisalyPage, pairingResult, retryDelay,
+          pairingPorts, isVisalyPage, isVisalyIdentity, diagnostic,
+          pairingResult, retryDelay,
           reconnectDelay, classifyInjectError, logEntry, capLog, isDuplicate};
 })();

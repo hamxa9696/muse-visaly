@@ -94,6 +94,27 @@ def _filler_request(request):
         and handoff.known(request.headers.get("x-visaly"))
 
 
+def _extension_pairing_request(request):
+    """The pairing probe/hello from the candidate's own Chrome extension.
+
+    An extension fetch carries Origin: chrome-extension://<id> and
+    Sec-Fetch-Site: cross-site, which the cross-site guard below refused —
+    so the probe read "Cross-site request refused" instead of Visaly's
+    front page, pairing concluded Visaly was not Visaly, and a wrong code
+    got a misleading 403 instead of the route's plain refusal. These three
+    reads are safe to let through the guard (the Host check above still
+    applies, and no CORS is granted, so a web page still cannot read the
+    answer): the front page is public static files, the identity answer
+    carries no code or candidate detail, and hello itself is gated by the
+    pairing code in its handler."""
+    origin = request.headers.get("origin") or ""
+    if not origin.startswith("chrome-extension://"):
+        return False
+    path = request.url.path
+    return (request.method == "GET" and path in ("/", "/api/filler/identity")) \
+        or (request.method == "POST" and path == "/api/filler/hello")
+
+
 @app.middleware("http")
 async def local_only(request: Request, call_next):
     if request.headers.get("host") not in LOCAL_HOSTS:
@@ -105,7 +126,7 @@ async def local_only(request: Request, call_next):
     if length > MAX_BODY:
         return JSONResponse({"detail": "That request is too large."}, 413)
     path = request.url.path
-    filler = _filler_request(request)
+    filler = _filler_request(request) or _extension_pairing_request(request)
     origin = request.headers.get("origin")
     if origin and origin.split("//", 1)[-1] not in LOCAL_HOSTS and not filler:
         return JSONResponse({"detail": "Cross-site request refused."}, 403)
@@ -1093,13 +1114,23 @@ def filler_sent(request: Request, body: dict = Body(...)):
     return {"ok": True}
 
 
+@app.get("/api/filler/identity")
+def filler_identity():
+    """Pairing probe: who is answering, and which extension build this app
+    expects. No code is needed and none is revealed, so the extension can
+    check it is talking to a current Visaly before sending the code."""
+    return handoff.identity()
+
+
 @app.post("/api/filler/hello")
 def filler_hello(request: Request, home: str = "window", build: str = "",
                  body: dict = Body(default={})):
     if not handoff.hello(home, request.headers.get("x-visaly"), build,
                          permission=(body or {}).get("permission")):
         fail("Unknown.", 404)
-    return {"ok": True}
+    # Handshake back: the extension compares extension_build with its own
+    # stamp and names a stale staged folder instead of failing vaguely.
+    return {"ok": True, **handoff.identity()}
 
 
 @app.post("/api/handoff/{app_id}/fill")

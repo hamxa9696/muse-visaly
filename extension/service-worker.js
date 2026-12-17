@@ -16,7 +16,7 @@
 // detect granted/partial/revoked, never grant it silently.
 importScripts("core.js");
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit35-2";
+const BUILD = "bit48-1";
 const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
@@ -87,7 +87,7 @@ const call = async (path, body) => {
       signal: stop.signal,
     });
     sawServer(reply.status === 200 ? "ok"
-      : reply.status === 401 || reply.status === 403 ? "wrong-code" : "down");
+      : reply.status === 401 || reply.status === 403 || reply.status === 404 ? "wrong-code" : "down");
     return {status: reply.status, json: await reply.json().catch(() => null)};
   } catch (error) {
     sawServer("down");  // Visaly not running / restarting: reconnect is scheduled
@@ -124,13 +124,29 @@ const timedFetch = async (url, options, ms) => {
   } finally { clearTimeout(timer); }
 };
 const probe = async (port) => {
+  // Identity first (Bit 48): a current Visaly names itself, its pairing
+  // protocol and the extension build it expects — all before the code is
+  // sent. An older Visaly has no identity answer, so fall back to its
+  // front page title and report it as stale, not as a stranger.
   try {
-    const reply = await timedFetch("http://127.0.0.1:" + port + "/",
-                                   {method: "GET"}, 2500);
-    const text = await reply.text().catch(() => "");
-    return core.isVisalyPage(text) ? "visaly" : "other";
+    const reply = await timedFetch(
+      "http://127.0.0.1:" + port + "/api/filler/identity",
+      {method: "GET"}, 2500);
+    const json = await reply.json().catch(() => null);
+    if (reply.status === 200 && core.isVisalyIdentity(json)) {
+      return {kind: "visaly", identity: json};
+    }
+    if (reply.status === 404 || reply.status === 403) {
+      const page = await timedFetch("http://127.0.0.1:" + port + "/",
+                                     {method: "GET"}, 2500);
+      const text = await page.text().catch(() => "");
+      return core.isVisalyPage(text)
+        ? {kind: "stale-app", identity: null}
+        : {kind: "other", identity: null};
+    }
+    return {kind: "other", identity: null};
   } catch (error) {
-    return "down";  // nothing listening, or it never answered
+    return {kind: "down", identity: null};  // nothing listening / no answer
   }
 };
 const pair = async (message) => {
@@ -143,70 +159,121 @@ const pair = async (message) => {
   const finish = (state, extra) => {
     const result = Object.assign(
       core.pairingResult(state, Object.assign(
-        {keptSaved: Boolean(saved.token) && state !== "saved"}, extra)),
+        {keptSaved: Boolean(saved.token) && state !== "saved" &&
+                    state !== "saved-unverified"}, extra)),
       extra || {});
+    // Every failure carries a safe diagnostic (stage/status/number/builds,
+    // never the code) the person can send to support.
+    if (!result.ok && state !== "checking") {
+      result.diagnostic = core.diagnostic(
+        result.stage || state,
+        {status: result.status, port: result.port, build: BUILD,
+         appBuild: result.appBuild});
+    }
     note("pairing-" + result.state,
-         result.title + (result.port ? " Number " + result.port + "." : ""));
+         result.title + (result.port ? " Number " + result.port + "." : "") +
+         (result.diagnostic ? " " + result.diagnostic : ""));
     return result;
   };
-  if (!code) return finish("no-code", {port: enteredValid ? entered : saved.port});
+  if (!code) return finish("no-code", {port: enteredValid ? entered : saved.port,
+                                       stage: "code"});
   if (message && message.port !== undefined && message.port !== null &&
       message.port !== "" && !enteredValid) {
-    return finish("bad-port", {port: saved.port});
+    return finish("bad-port", {port: saved.port, stage: "port"});
   }
   const permission = await permissionNow().catch(() => null);
   let sawOther = false;
   let sawWrongCode = false;
-  let sawError = false;
+  let sawStaleApp = false;
+  let failure = null;  // {state, status, port, appBuild, stage}
   for (const port of core.pairingPorts(enteredValid ? entered : saved.port)) {
     const found = await probe(port);
-    if (found === "down") continue;
-    if (found === "other") { sawOther = true; continue; }  // never send code
-    let status = null;
-    try {
-      const reply = await timedFetch(
-        "http://127.0.0.1:" + port + "/api/filler/hello" +
-          "?home=extension&build=" + BUILD,
-        {method: "POST",
-         headers: {"X-Visaly": code, "Content-Type": "application/json"},
-         body: JSON.stringify({permission})},
-        4000);
-      status = reply.status;
-      await reply.text().catch(() => "");
-    } catch (error) {
-      sawError = true;  // Visaly's page answered, then it vanished
+    if (found.kind === "down") continue;
+    if (found.kind === "other") { sawOther = true; continue; }  // never send code
+    if (found.kind === "stale-app") { sawStaleApp = true; continue; }
+    const identity = found.identity;
+    if (identity.extension_build && identity.extension_build !== BUILD) {
+      // Stale staged folder: name it and the exact reload clicks; the
+      // code is not sent to a mismatched pairing.
+      return finish("stale-extension",
+                    {port: port, stage: "handshake",
+                     appBuild: identity.extension_build});
+    }
+    if (identity.pairing_ready === false) {
+      failure = {state: "server-error", status: 503, port: port,
+                 stage: "hello", appBuild: identity.extension_build};
       continue;
+    }
+    // Hello, with one retry: a busy/starting Visaly (the live failure
+    // behind Bit 48) gets a second, longer chance before any red banner.
+    let status = null;
+    let timedOut = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const reply = await timedFetch(
+          "http://127.0.0.1:" + port + "/api/filler/hello" +
+            "?home=extension&build=" + BUILD,
+          {method: "POST",
+           headers: {"X-Visaly": code, "Content-Type": "application/json"},
+           body: JSON.stringify({permission})},
+          8000);
+        status = reply.status;
+        await reply.text().catch(() => "");
+        timedOut = false;
+      } catch (error) {
+        status = null;
+        timedOut = true;  // Visaly's identity answered, then it stalled
+      }
+      if (status === 200 || status === 401 || status === 403 ||
+          status === 404) break;
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+      }
     }
     if (status === 200) {
       // Proof first, save second — then verify the saved pairing end to
       // end with a hello that carries the permission state, so the app's
-      // setup screen sees the same proof the candidate just saw.
+      // setup screen sees the same proof the candidate just saw. If only
+      // that confirmation stalls, the code IS saved: say so truthfully
+      // instead of the old generic error claiming nothing was saved.
       await chrome.storage.local.set({port: port, token: code});
       sawServer("ok");
       const verified = await hello();
-      if (!verified.reachable) return finish("error", {port: port});
+      if (!verified.reachable) {
+        return finish("saved-unverified", {port: port, stage: "verify",
+          moved: port !== entered,
+          allowDone: Boolean(permission && permission.state === "granted")});
+      }
       return finish("saved", {port: port, moved: port !== entered,
         allowDone: Boolean(permission && permission.state === "granted")});
     }
-    // Visaly itself refused: 401/403, or 404 from builds that answer a
-    // wrong code with "Unknown." Either way it is the code, not the app
-    // being down — but keep trying other numbers in case a second copy
-    // of Visaly there holds this code.
+    // Visaly itself refused: 401/403, or 404 "Unknown." Either way it is
+    // the code, not the app being down — but keep trying other numbers
+    // in case a second copy of Visaly there holds this code.
     if (status === 401 || status === 403 || status === 404) {
       sawWrongCode = true;
+    } else if (timedOut) {
+      failure = {state: "timeout", status: null, port: port,
+                 stage: "hello", appBuild: identity.extension_build};
     } else {
-      sawError = true;
+      failure = {state: "server-error", status: status, port: port,
+                 stage: "hello", appBuild: identity.extension_build};
     }
   }
+  const fallbackPort = enteredValid ? entered : saved.port;
   if (sawWrongCode) {
     sawServer("wrong-code");
-    return finish("wrong-code", {port: enteredValid ? entered : saved.port});
+    return finish("wrong-code", {port: fallbackPort, stage: "hello",
+                                 status: 404});
   }
-  if (sawError) return finish("error", {port: enteredValid ? entered : saved.port});
+  if (failure) return finish(failure.state, failure);
+  if (sawStaleApp) {
+    return finish("stale-app", {port: fallbackPort, stage: "probe"});
+  }
   if (sawOther) return finish("not-visaly",
-                              {port: enteredValid ? entered : saved.port});
+                              {port: fallbackPort, stage: "probe"});
   sawServer(saved.token ? "down" : "unpaired");
-  return finish("not-found", {port: enteredValid ? entered : saved.port});
+  return finish("not-found", {port: fallbackPort, stage: "probe"});
 };
 
 // --- employer-site permission: detect granted / partial / revoked / declined

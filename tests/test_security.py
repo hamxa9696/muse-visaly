@@ -113,6 +113,52 @@ class MiddlewareTests(unittest.TestCase):
             {**base, "content-length": "99000000"}).status_code)
 
 
+class ExtensionPairingMiddlewareTests(unittest.TestCase):
+    """Bit 48: the extension's pairing probe/hello carry a
+    chrome-extension:// origin; refusing them as cross-site made pairing
+    conclude Visaly was not Visaly and turned a wrong code into a
+    misleading 403. Only the three pairing reads are exempt, the Host
+    check still applies, and ordinary cross-site calls stay refused."""
+
+    def _call(self, method, path, headers):
+        return MiddlewareTests._call(self, method, path, headers)
+
+    def test_extension_pairing_reads_pass_the_guard(self):
+        base = {"host": "127.0.0.1:8765",
+                "origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+                "sec-fetch-site": "cross-site"}
+        for method, path in (("GET", "/"), ("GET", "/api/filler/identity"),
+                             ("POST", "/api/filler/hello")):
+            self.assertEqual(200, self._call(method, path, base).status_code,
+                             f"{method} {path}")
+        # ...but nothing else: dashboard APIs and other filler paths with
+        # an extension origin and no code stay refused.
+        for method, path in (("GET", "/api/overview"),
+                             ("POST", "/api/filler/done"),
+                             ("POST", "/api/run/start")):
+            self.assertEqual(403, self._call(method, path, base).status_code,
+                             f"{method} {path}")
+
+    def test_identity_handshake_carries_no_code(self):
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.object(handoff.state, "folder",
+                                   return_value=Path(root)):
+                identity = handoff.identity()
+                code = handoff.token()
+        self.assertEqual("Visaly", identity["app"])
+        self.assertEqual(handoff.EXTENSION_BUILD, identity["extension_build"])
+        self.assertEqual(handoff.PAIRING_PROTOCOL,
+                         identity["pairing_protocol"])
+        self.assertTrue(identity["pairing_ready"])
+        self.assertNotIn(code, str(identity))
+
+    def test_known_never_raises_on_unreadable_token(self):
+        with mock.patch.object(handoff, "token",
+                               side_effect=OSError("read-only")):
+            self.assertFalse(handoff.known("anything"))
+            self.assertFalse(handoff.identity()["pairing_ready"])
+
+
 class ExpansionGuardTests(unittest.TestCase):
     def test_feed_dtd_anywhere_refused(self):
         payload = ("<!-- padding -->\n" * 40) + \

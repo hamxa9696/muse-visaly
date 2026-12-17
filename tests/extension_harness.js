@@ -237,7 +237,7 @@ function makeWorld(shared) {
   check("install_opens_onboarding", world.openedOptions === 1);
   let status = (await world.message({op: "status"})).reply;
   check("status_unpaired_not_asked", status.server === "unpaired" &&
-        status.permission.state === "not-asked" && status.build === "bit35-2",
+        status.permission.state === "not-asked" && status.build === "bit48-1",
         status);
 
   // --- declined, then granted (partial -> full), open tabs injected ---
@@ -375,9 +375,15 @@ function makeWorld(shared) {
     w.fetchBehaviour = behaviour;
     return w;
   };
+  const identity = (build) => ({app: "Visaly", pairing_protocol: 2,
+    extension_build: build || "bit48-1", pairing_ready: true});
   const visalyAt = (ports, goodCode) => (url, opts) => {
     const port = Number(url.match(/127\.0\.0\.1:(\d+)/)[1]);
     if (!ports.includes(port)) return new Error("connection refused");
+    if (url.endsWith("/api/filler/identity")) {
+      return {status: 200, json: async () => identity(),
+              text: async () => JSON.stringify(identity())};
+    }
     if (url.endsWith("/")) {
       return {status: 200, json: async () => ({}),
               text: async () => "<title>Visaly</title>"};
@@ -398,7 +404,7 @@ function makeWorld(shared) {
         pw.shared.local.port === 8766 &&
         pw.shared.local.token === "fresh-code-123", paired);
   check("pair_probe_sends_no_code",
-        pw.fetchCalls.filter((c) => c.url.endsWith("/"))
+        pw.fetchCalls.filter((c) => c.url.endsWith("/api/filler/identity"))
           .every((c) => !("X-Visaly" in c.headers)) &&
         pw.fetchCalls.some((c) => c.url.includes("/api/filler/hello") &&
           c.headers["X-Visaly"] === "fresh-code-123" &&
@@ -418,8 +424,9 @@ function makeWorld(shared) {
         pw.shared.local.token === "old-good-code" &&
         pw.shared.local.port === 8765 &&
         /still saved/i.test(paired.detail), paired);
-  pw.fetchBehaviour = (url, opts) => url.endsWith("/")
-    ? {status: 200, text: async () => "<title>Visaly</title>"}
+  pw.fetchBehaviour = (url, opts) => url.endsWith("/api/filler/identity")
+    ? {status: 200, json: async () => identity(),
+       text: async () => JSON.stringify(identity())}
     : {status: 401, text: async () => "no"};
   paired = (await pw.message(
     {op: "pair", code: "wrong-code", port: 8765})).reply;
@@ -432,11 +439,13 @@ function makeWorld(shared) {
     {op: "pair", code: "some-code", port: 8765})).reply;
   check("pair_not_found", paired.state === "not-found" &&
         !pw.shared.local.token &&
-        pw.fetchCalls.every((c) => c.url.endsWith("/")), paired);
+        pw.fetchCalls.every((c) => c.url.endsWith("/api/filler/identity")),
+        paired);
 
   // something else answers: the code is never sent to it
-  pw = pairWorld({}, (url) => ({status: 200,
-    text: async () => "<title>Router admin</title>"}));
+  pw = pairWorld({}, (url) => url.endsWith("/api/filler/identity")
+    ? {status: 404, json: async () => ({}), text: async () => "no"}
+    : {status: 200, text: async () => "<title>Router admin</title>"});
   paired = (await pw.message(
     {op: "pair", code: "secret-code-xyz", port: 8765})).reply;
   check("pair_not_visaly_never_sends_code", paired.state === "not-visaly" &&
@@ -458,11 +467,95 @@ function makeWorld(shared) {
         paired.port === 8766 && pw.shared.local.port === 8766 &&
         pw.shared.local.token === "saved-code", paired);
 
+  // --- Bit 48: handshake, taxonomy, diagnostic ---
+  // stale staged extension: app expects a newer build; code never sent,
+  // exact reload clicks named, diagnostic carries no code
+  pw = pairWorld({port: 8765, token: "old-good-code"}, (url) =>
+    url.endsWith("/api/filler/identity")
+      ? {status: 200, json: async () => identity("bit99-1"),
+         text: async () => "{}"}
+      : {status: 200, text: async () => "{}"});
+  paired = (await pw.message(
+    {op: "pair", code: "secret-code-xyz", port: 8765})).reply;
+  check("pair_stale_extension_named", paired.state === "stale-extension" &&
+        /reload/i.test(paired.next) && /load unpacked/i.test(paired.next) &&
+        pw.fetchCalls.every((c) => !JSON.stringify(c).includes("secret-code-xyz")) &&
+        /^VIS-PAIR-HANDSHAKE-none-P8765-Ebit48-1-Abit99-1$/.test(paired.diagnostic),
+        paired);
+
+  // stale app: no identity answer but Visaly front page; code not sent
+  pw = pairWorld({}, (url) => url.endsWith("/api/filler/identity")
+    ? {status: 404, json: async () => ({}), text: async () => "no"}
+    : {status: 200, text: async () => "<title>Visaly</title>"});
+  paired = (await pw.message(
+    {op: "pair", code: "secret-code-xyz", port: 8765})).reply;
+  check("pair_stale_app_named", paired.state === "stale-app" &&
+        /close visaly/i.test(paired.next) &&
+        pw.fetchCalls.every((c) => !JSON.stringify(c).includes("secret-code-xyz")),
+        paired);
+
+  // server error: identity ok, hello 500 twice (one retry), taxonomy +
+  // status + diagnostic, saved code untouched
+  let helloHits = 0;
+  pw = pairWorld({port: 8765, token: "old-good-code"}, (url) => {
+    if (url.includes(":8766/")) return new Error("connection refused");
+    if (url.endsWith("/api/filler/identity")) {
+      return {status: 200, json: async () => identity(),
+              text: async () => "{}"};
+    }
+    helloHits += 1;
+    return {status: 500, text: async () => "boom"};
+  });
+  let pending = pw.messageAsync({op: "pair", code: "fresh-code", port: 8765});
+  await flush(); await pw.fireTimers(1000);  // the one retry's pause
+  paired = (await pending).reply;
+  check("pair_server_error_taxonomy", paired.state === "server-error" &&
+        paired.status === 500 && helloHits === 2 &&
+        pw.shared.local.token === "old-good-code" &&
+        paired.diagnostic === "VIS-PAIR-HELLO-500-P8765-Ebit48-1-Abit48-1" &&
+        !paired.diagnostic.includes("fresh-code"), paired);
+
+  // timeout: identity ok, hello never answers (fetch rejects), retried
+  helloHits = 0;
+  pw = pairWorld({}, (url) => {
+    if (url.includes(":8766/")) return new Error("connection refused");
+    if (url.endsWith("/api/filler/identity")) {
+      return {status: 200, json: async () => identity(),
+              text: async () => "{}"};
+    }
+    helloHits += 1;
+    return new Error("aborted");
+  });
+  pending = pw.messageAsync({op: "pair", code: "fresh-code", port: 8765});
+  await flush(); await pw.fireTimers(1000);
+  paired = (await pending).reply;
+  check("pair_timeout_taxonomy", paired.state === "timeout" &&
+        helloHits === 2 && /too long/i.test(paired.title), paired);
+
+  // saved-unverified: hello 200 saves, confirmation hello then fails —
+  // truthful success, not the old generic error
+  let hellos = 0;
+  pw = pairWorld({}, (url, opts) => {
+    if (url.endsWith("/api/filler/identity")) {
+      return {status: 200, json: async () => identity(),
+              text: async () => "{}"};
+    }
+    hellos += 1;
+    return hellos === 1
+      ? {status: 200, text: async () => '{"ok":true}'}
+      : new Error("aborted");
+  });
+  paired = (await pw.message(
+    {op: "pair", code: "fresh-code", port: 8765})).reply;
+  check("pair_saved_unverified_truthful", paired.ok === true &&
+        paired.state === "saved-unverified" &&
+        pw.shared.local.token === "fresh-code", paired);
+
   // the pairing log records outcomes, never the code
   const pairLog = (await pw.message({op: "error-log"})).reply;
   check("pair_log_has_no_code",
-        !JSON.stringify(pairLog.entries).includes("saved-code") &&
-        pairLog.entries.some((e) => e.kind === "pairing-saved"),
+        !JSON.stringify(pairLog.entries).includes("fresh-code") &&
+        pairLog.entries.some((e) => e.kind === "pairing-saved-unverified"),
         pairLog.entries);
 
   console.log(JSON.stringify(results, null, 1));

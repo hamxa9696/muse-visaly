@@ -49,6 +49,13 @@ PORT = 8765  # the dashboard's own port; app.py sets it
 WAIT = 150  # seconds for the page to load and the helper to fill it
 FOLDERS = {"window": "helper"}  # generated helper home: Visaly's browser
 HOMES = {"window", "extension"}  # + the packaged extension in the candidate's own browser (Bit 29)
+# Pairing handshake (Bit 48): the app and the packaged extension carry the
+# same build stamp, so a stale staged extension folder (or an old app still
+# running after an update) is named plainly instead of failing as a generic
+# "something went wrong". Bump both together: here, extension/service-worker.js,
+# extension/build.py and extension/manifest.json.
+EXTENSION_BUILD = "bit48-1"
+PAIRING_PROTOCOL = 2
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
 LOADER = """// Written by Visaly (handoff.py). A relay and nothing more, so that it never needs
@@ -450,11 +457,31 @@ def rotate_token(root=None):
     return path.read_text("utf-8").strip()
 
 
+def identity():
+    """Who is answering on this number, for the extension's pairing probe.
+    No code, no candidate detail — just enough for the extension to tell
+    Visaly from another local service, and a current Visaly from a stale
+    one, before it sends the pairing code anywhere."""
+    try:
+        token()
+        ready = True
+    except Exception:  # noqa: BLE001 - say not-ready, never 500 the probe
+        ready = False
+    return {"app": "Visaly", "pairing_protocol": PAIRING_PROTOCOL,
+            "extension_build": EXTENSION_BUILD, "pairing_ready": ready}
+
+
 def known(given):
     """Whether a request carries the helper's pass: the candidate's own,
-    or the pre-profile pass issued during Chrome set-up."""
+    or the pre-profile pass issued during Chrome set-up. A token file that
+    cannot be read or made is a plain "no", never a server error the
+    extension can only report as "something went wrong"."""
     given = str(given or "")
-    if secrets.compare_digest(given, token()):
+    try:
+        current = token()
+    except Exception:  # noqa: BLE001
+        current = ""
+    if current and secrets.compare_digest(given, current):
         return True
     try:
         from ..db import data_root

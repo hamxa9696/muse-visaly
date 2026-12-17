@@ -157,8 +157,27 @@ $("save").addEventListener("click", async () => {
   const reply = await ask({op: "pair", code: $("token").value, port: port});
   $("save").disabled = false;
   const result = reply && reply.title ? reply : core.pairingResult("error", {});
-  showBanner("result", result.tone, result.title, result.detail, result.next)
-    .scrollIntoView({block: "nearest"});
+  const banner = showBanner("result", result.tone, result.title,
+                            result.detail, result.next);
+  if (result.diagnostic) {
+    // Safe to send to support: stage/status/number/builds, never the code.
+    const line = document.createElement("p");
+    line.className = "banner-detail";
+    line.textContent = "Diagnostic code (safe to send to support): " +
+                       result.diagnostic;
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "secondary";
+    copy.textContent = "Copy diagnostic code";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(result.diagnostic);
+        copy.textContent = "Copied — paste it to support.";
+      } catch { copy.textContent = result.diagnostic; }
+    });
+    banner.append(line, copy);
+  }
+  banner.scrollIntoView({block: "nearest"});
   if (result.ok) {
     $("token").value = "";  // clear only on success; failure keeps the code
     if (result.port) $("port").value = result.port;
