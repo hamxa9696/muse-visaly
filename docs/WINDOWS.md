@@ -4,6 +4,16 @@ Visaly (Rolecraft) runs on Windows 10 and Windows 11. A PC with **8 GB of memory
 CVs and letters are written by Codex or Claude in the cloud, so very little runs on your own
 computer. 16 GB gives more room if you also keep many browser tabs open.
 
+## Something wrong? One double-click
+
+Double-click **"Fix and Start Visaly.cmd"** in the Visaly folder. It updates Visaly, runs the
+29 extension checks and says PASS or FAIL, retires any old hand-made launcher by renaming it
+to `.old` (it never deletes anything), points the desktop "Visaly" shortcut at the official
+launcher, starts Visaly once in your chosen Chrome profile, and saves a plain report,
+`Visaly-fix-log.txt`, on your Desktop. If it ends with "Done", follow Step 1 on screen; if
+not, send that report file for help. It is safe to run again, and it never closes programs or
+changes your Chrome profiles.
+
 ## Install (about 15 minutes, once)
 
 You do not need administrator rights: everything goes into your own user folder. (Windows may
