@@ -1315,3 +1315,26 @@ peak memory. Nothing is submitted and real candidate data is never
 touched. A longer run on your computer: `ja forms chaos --soak 500
 --out chaos-report.md`. A disk-full save parks in plain words and
 leaves no partial file.
+
+## Browser extension packaging (Bit 29)
+
+The helper is packaged as a Chrome MV3 extension in `extension/`, so it
+can live in the candidate's own Chrome — their profile, sign-ins and
+cookies — instead of only in Visaly's test browser. The service worker is
+a relay/injector only: it talks to Visaly on this computer
+(`127.0.0.1`, paired port + code from `ja forms extension-pairing`),
+relays only allowlisted filler paths, and injects the bundled
+fill.js/agent.js. Those files are copied from `src/ja/web/` by
+`extension/build.py` with a hash stamp; tests fail on drift. Permissions
+are minimal: `activeTab`/`scripting`/`storage`/`sidePanel`, standing host
+access to `127.0.0.1` only, employer-site access and `tabs` as optional
+grants the candidate chooses. Without a grant, filling is one explicit
+"Fill this tab" click; with it, forms fill as they load. No remote code,
+CSP `script-src 'self'`, popup status, options pairing, side panel
+reused. The server accepts the `extension` home under the same pairing
+token. Unpacked install, Web Store checklist and Firefox/Safari port
+notes: `extension/README.md`. Proof: `tests/test_extension.py` (manifest
+and permission audit, localhost-only relay, bundle freshness, zip
+contents, real-Chromium unpacked load). Limits: not yet published to the
+Web Store; live filling from the candidate's own Chrome is Bits 11/12
+evidence.

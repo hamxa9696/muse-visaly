@@ -81,6 +81,17 @@ are severity-ordered; every fix has a regression test in
   read only when needed, and API-key variables are stripped from writer
   CLI environments unless API billing is chosen.
 
+## Extension packaging (Bit 29)
+
+The packaged extension (`extension/`) keeps the same relay allowlist and
+pairing token, talks only to `127.0.0.1`, loads no remote code, and asks
+for minimal permissions (`activeTab`, `scripting`, `storage`,
+`sidePanel`; employer-site access and `tabs` are optional grants). The
+pairing code lives in extension storage on the candidate's computer;
+anyone with the candidate's unlocked browser profile could read it,
+which is the same boundary as the helper token file. Proof:
+`tests/test_extension.py`.
+
 ## Residual risks (documented, not hidden)
 
 - **Any local process can still call the dashboard API** if it sets the

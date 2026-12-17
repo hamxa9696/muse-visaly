@@ -949,3 +949,27 @@ interrupted-migration rollback, newer-data/corruption health
 refusal, tampered-backup refusal, manifest/verify, pruning),
 bench/zoo gate. Bits 11/12 remain PENDING live proof; next Bit 29
 browser extension packaging.
+
+### Bit 29 — DONE
+
+Browser extension packaging (`extension/`): Chrome MV3 package of the
+same helper, for the candidate's own Chrome instead of only Visaly's test
+browser. Service worker relays only allowlisted filler paths to
+`127.0.0.1` (paired port + code via `ja forms extension-pairing`) and
+injects fill.js/agent.js copied from `src/ja/web/` by
+`extension/build.py` with a hash stamp — tests fail on drift. Minimal
+permissions (`activeTab`, `scripting`, `storage`, `sidePanel`; standing
+host access localhost only; employer sites and `tabs` optional grants),
+no content scripts, no remote code, CSP `script-src 'self'`, popup
+status, options pairing/site-access, side panel reused, generated icon
+mark (not a redrawn logo). Server accepts the `extension` home under the
+pairing token. Unpacked install, Web Store checklist and Firefox/Safari
+notes in `extension/README.md`. Proof: `tests/test_extension.py`
+(manifest/permission audit, localhost-only relay, bundle freshness, zip,
+real-Chromium unpacked load + popup). Not yet Web Store published.
+
+**Bits 25–29 series complete** (CDP accessibility witness, chaos/soak,
+security audit, release/rollback, extension packaging; Japanese/RTL
+excluded by the user). Bits 11/12 remain PENDING live proof on the
+candidate's machine — now including filling from their own Chrome via
+the extension.

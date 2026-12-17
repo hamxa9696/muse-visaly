@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Visaly pairing</title>
+<link rel="stylesheet" href="extension.css"></head>
+<body class="options">
+<header><b>Visaly pairing</b></header>
+<p>This extension talks only to Visaly running on this computer
+(127.0.0.1). It loads no remote code and sends nothing anywhere else.</p>
+<label>Port <input id="port" type="number" min="1024" max="65535" value="8765"></label>
+<label>Pairing code <input id="token" type="password" autocomplete="off"
+  placeholder="Paste the code from: ja forms extension-pairing"></label>
+<button id="save" type="button">Save and test</button>
+<p id="result" aria-live="polite"></p>
+<h2>Site access</h2>
+<p>Without site access, Visaly fills only the tab you click
+“Fill this tab” on. Grant access and it fills employer forms by itself
+as they load, in this browser, with your own sign-ins. You can revoke
+access any time in the browser's extension settings.</p>
+<button id="grant-all" type="button">Allow Visaly on employer sites (https)</button>
+<button id="grant-tabs" type="button" class="quiet">Allow the panel to see tab titles</button>
+<p id="grant-result" aria-live="polite"></p>
+<script src="options.js"></script>
+</body></html>

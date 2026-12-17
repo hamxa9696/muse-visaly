@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Visaly form filler",
+  "version": "0.29.0",
+  "description": "Fills application forms Visaly opened, in your own browser, from Visaly on this computer. It never presses Submit.",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "scripting", "storage", "sidePanel"],
+  "optional_permissions": ["tabs"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": {"service_worker": "service-worker.js"},
+  "action": {"default_title": "Visaly", "default_popup": "popup.html",
+             "default_icon": {"16": "icons/icon16.png", "32": "icons/icon32.png"}},
+  "icons": {"16": "icons/icon16.png", "32": "icons/icon32.png",
+            "48": "icons/icon48.png", "128": "icons/icon128.png"},
+  "options_page": "options.html",
+  "side_panel": {"default_path": "panel.html"},
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; base-uri 'none'"
+  }
+}

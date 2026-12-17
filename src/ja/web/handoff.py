@@ -47,7 +47,8 @@ MAX_FILE = 900_000  # bytes; a larger CV is attached by hand
 APP_ID = re.compile(r"APP-[0-9a-f]{6,40}")
 PORT = 8765  # the dashboard's own port; app.py sets it
 WAIT = 150  # seconds for the page to load and the helper to fill it
-FOLDERS = {"window": "helper"}  # the helper's one home: Visaly's browser
+FOLDERS = {"window": "helper"}  # generated helper home: Visaly's browser
+HOMES = {"window", "extension"}  # + the packaged extension in the candidate's own browser (Bit 29)
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
 LOADER = """// Written by Visaly (handoff.py). A relay and nothing more, so that it never needs
@@ -389,10 +390,10 @@ def browser_binary():
                      "playwright install chromium")
 
 
-def token():
+def token(root=None):
     """The helper's pass for Visaly's own addresses. Kept, so an open browser still works
     after Visaly restarts."""
-    path = state.folder() / "browser" / "filler.token"
+    path = (root or state.folder()) / "browser" / "filler.token"
     try:
         value = path.read_text("utf-8").strip()
         # Tighten a folder/file created before these modes were set (Bit 27).
@@ -484,15 +485,16 @@ def _started_with():
 
 def hello(home, given, build=None):
     """From the helper when its browser starts."""
-    return bool(known(given) and home in FOLDERS)
+    return bool(known(given) and home in HOMES)
 
 
 def pending(home, given, build=None):
     """For the helper: the postings Visaly has just opened (addresses only). A helper with
     another loader than today's is given none."""
-    if not known(given) or home not in FOLDERS:
+    if not known(given) or home not in HOMES:
         return None
-    current = build == build_of(home)
+    # the packaged extension carries its own build stamp; pairing token is the gate
+    current = home == "extension" or build == build_of(home)
     with _lock:
         live = [{"app": app, "url": slot["data"]["url"]} for app, slot in _slots.items()
                 if slot["result"] is None and time.time() - slot["at"] < WAIT]

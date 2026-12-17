@@ -298,6 +298,10 @@ def parser():
                            help="forms in the soak (default 50)")
     chaos_cmd.add_argument("--out", type=Path,
                            help="write the markdown report here")
+    form_steps.add_parser(
+        "extension-pairing", parents=[shared],
+        help="show the port and pairing code for the Visaly browser "
+             "extension in your own Chrome (Bit 29)")
     # Non-web forms (Bit 14): PDF/DOCX filled copies, email drafts.
     # Nothing is submitted or sent; the candidate reviews and sends.
     document = form_steps.add_parser(
@@ -698,6 +702,12 @@ def execute(args):
                                 if args.questions else ""),
                 body=args.body.read_text("utf-8") if args.body else "",
                 attachments=args.attach, out_dir=out_dir, host=host)
+        if args.action == "extension-pairing":
+            from .web import handoff as _handoff  # noqa: PLC0415
+
+            return 0, {"port": _handoff.PORT, "pairing_code": _handoff.token(folder),
+                       "where": "paste both into the extension's Options page; "
+                                "the code never leaves this computer"}
         if args.action == "learn":
             return 0, formlearn.learn(folder)
         if args.action == "structure":
