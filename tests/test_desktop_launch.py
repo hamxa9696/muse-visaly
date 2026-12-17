@@ -280,6 +280,14 @@ class IdentityProof(LauncherCase):
             "http://127.0.0.1:8765", expected="bit51-1",
             fetch=lambda url, timeout=1.5: (None, ""))
         self.assertEqual(down["state"], "down")
+        foreign_copy = desktop_launch.probe_server(
+            "http://127.0.0.1:8765", expected="bit52-1",
+            fetch=self.fetch((200, json.dumps(
+                {"app": "Visaly", "pairing_protocol": 2,
+                 "extension_build": "bit52-1",
+                 "root_hash": "0" * 16}))))
+        self.assertEqual(foreign_copy["state"], "other")
+        self.assertTrue(foreign_copy["foreign_visaly"])
 
     def test_stale_own_server_restarted_and_proved(self):
         states = iter([
@@ -301,6 +309,7 @@ class IdentityProof(LauncherCase):
                 "/Users/x/Visaly/.venv/bin/python -m ja.web.app "
                 "--no-browser"),
             stopper=lambda pid: stopped.append(pid) or True,
+            root="/Users/x/Visaly",
             starter=lambda: started.append(1) or FakeProc(),
             sleeper=lambda _s: None)
         self.assertTrue(result["server_ready"])
@@ -418,7 +427,13 @@ class IdentityProof(LauncherCase):
             [4242])
         self.assertTrue(desktop_launch.is_own_server(
             r"C:\Users\x\Visaly\.venv\Scripts\python.exe "
-            r"-m ja.web.app --no-browser"))
+            r"-m ja.web.app --no-browser",
+            root=r"C:\Users\x\Visaly"))
+        # Bare module name from another copy is never proof (Bit 52).
+        self.assertFalse(desktop_launch.is_own_server(
+            r"C:\Other\Visaly\.venv\Scripts\python.exe "
+            r"-m ja.web.app --no-browser",
+            root=r"C:\Users\x\Visaly"))
         self.assertFalse(desktop_launch.is_own_server(
             r"C:\Windows\System32\svchost.exe -k netsvcs"))
 

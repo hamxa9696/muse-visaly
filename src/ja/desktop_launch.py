@@ -122,6 +122,13 @@ def expected_build(root=None):
         return ""
 
 
+def root_hash(root=None):
+    import hashlib
+    root = Path(root) if root else repo_root()
+    return hashlib.sha256(
+        str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+
+
 def _fetch(url, timeout=1.5):
     """(status, text); status None when nothing answered."""
     # Never through a proxy: a corporate/VPN proxy env would send the
@@ -167,9 +174,16 @@ def probe_server(url=None, fetch=None, expected=None):
     if (isinstance(identity, dict) and identity.get("app") == "Visaly"
             and isinstance(identity.get("pairing_protocol"), int)):
         build = str(identity.get("extension_build") or "")
+        seen_root = str(identity.get("root_hash") or "")
+        if seen_root and seen_root != root_hash():
+            # Another copy of Visaly (same stamp possible): never
+            # restart it; the spare-number fallback handles it.
+            return {"state": "other", "build": build,
+                    "status": status, "expected": expected,
+                    "root_hash": seen_root, "foreign_visaly": True}
         state = "current" if build and build == expected else "stale"
         return {"state": state, "build": build, "status": status,
-                "expected": expected}
+                "expected": expected, "root_hash": seen_root}
     # No identity answer: an older Visaly still shows its front page.
     _page_status, page = fetch(url + "/")
     if re.search(r"<title>\s*Visaly\s*</title>", page or "", re.I):
@@ -240,12 +254,15 @@ def is_own_server(command, root=None):
     text = str(command or "").replace("\\", "/").lower()
     if not text:
         return False
-    if "ja.web.app" in text or "ja.desktop_launch" in text:
-        return True
     root = Path(root) if root else repo_root()
     home = str(root).replace("\\", "/").lower().rstrip("/")
-    return bool(home) and home in text and (
-        "/visaly" in text or "python" in text)
+    if not home or home not in text:
+        # Bare "ja.web.app" anywhere is NOT proof: another install,
+        # a test copy, or an unrelated mention must never be killed.
+        # Unverifiable now falls back to a spare number instead.
+        return False
+    return ("ja.web.app" in text or "ja.desktop_launch" in text
+            or "/visaly" in text or "python" in text)
 
 
 def stop_pid(pid, platform=None, runner=None, killer=None):
@@ -760,6 +777,7 @@ def main(answering=None, starter=None, opener=None, helper=None,
     bundle = (Path(app_path) if app_path
               else desktop_app.mac_app_path())
     if (platform == "darwin" and helper is None
+            and not (ensured and ensured.get("alternate_port"))
             and not environ.get("VISALY_NO_MAC_APP")
             and (bundle / "Contents" / "Info.plist").is_file()):
         result = _open_mac_app(opener=opener, app_path=bundle, url=url)
@@ -829,7 +847,13 @@ def self_test(probe_url=None, url=None):
                      "build": seen.get("build") or "",
                      "status": seen.get("status")})
     current = [r for r in rows if r["state"] == "current"]
-    return {"ok": bool(current), "expected": expected_build(),
+    import ja as _ja
+    ja_file = str(Path(_ja.__file__).resolve())
+    provenance_ok = ja_file.startswith(
+        str((repo_root() / "src").resolve()))
+    return {"ok": bool(current) and provenance_ok,
+            "provenance_ok": provenance_ok, "ja_file": ja_file,
+            "expected": expected_build(),
             "root": str(repo_root()), "executable": sys.executable,
             "answering": current[0] if current else None,
             "ports": rows}
@@ -861,6 +885,9 @@ def cli(argv=None):
                          if row["status"] else ""))
         print(f"Visaly copy: {report['root']}")
         print(f"Python: {report['executable']}")
+        print(f"Code loaded from: {report['ja_file']}"
+              + ("" if report["provenance_ok"] else
+                 "  <-- NOT this copy's src (stale package shadowing)"))
         if report["ok"]:
             print("✓ Pairing handshake proof: build "
                   f"{report['answering']['build']} answering at "

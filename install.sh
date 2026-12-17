@@ -100,7 +100,7 @@ fi
 # must not keep the port. Refresh restarts only a verifiably-own stale
 # server and proves the new build by identity; if nothing is running
 # it starts nothing. A foreign program on the port is never closed.
-if ! "$venv/bin/python" -m ja.desktop_launch --refresh-server; then
+if ! PYTHONPATH="$root/src" "$venv/bin/python" -m ja.desktop_launch --refresh-server; then
   printf 'Visaly is installed, but the old copy still running could not be restarted for you. Close Visaly completely, then open it again.\n' >&2
 fi
 printf '\nRolecraft and Visaly are installed.\n'

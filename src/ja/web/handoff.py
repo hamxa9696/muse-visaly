@@ -467,9 +467,17 @@ def identity():
         ready = True
     except Exception:  # noqa: BLE001 - say not-ready, never 500 the probe
         ready = False
+    # Provenance without leaking the path: hash of this copy's root,
+    # so the launcher can tell THIS install from another copy with
+    # the same build stamp (Bit 52 audit).
+    import hashlib
+    root = Path(__file__).resolve().parents[3]
+    root_hash = hashlib.sha256(
+        str(root).encode("utf-8")).hexdigest()[:16]
     return {"app": "Visaly", "pairing_protocol": PAIRING_PROTOCOL,
             "extension_build": EXTENSION_BUILD,
-            "server_build": EXTENSION_BUILD, "pairing_ready": ready}
+            "server_build": EXTENSION_BUILD, "pairing_ready": ready,
+            "root_hash": root_hash}
 
 
 def known(given):

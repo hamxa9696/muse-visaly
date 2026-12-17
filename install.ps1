@@ -305,6 +305,7 @@ if (-not @($writers.ready).Count -and -not $env:CI -and $pick -ne 'none') {
 # proved by identity; an old own server is restarted for you, a
 # foreign program on the port is never closed.
 $port = if ($env:VISALY_PORT) { $env:VISALY_PORT } else { '8765' }
+$env:PYTHONPATH = Join-Path $root 'src'
 & $venvPython -m ja.desktop_launch --refresh-server | Out-Host
 $refreshed = ($LASTEXITCODE -eq 0)
 $running = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
