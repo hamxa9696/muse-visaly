@@ -926,3 +926,26 @@ Dependabot weekly. Residual risks documented in `docs/SECURITY.md`
 credential-free capped reads, installer integrity is Bit 28). Proof:
 `tests/test_security.py` (14 tests), bench/zoo gate. Bits 11/12 remain
 PENDING live proof; next Bit 28.
+
+### Bit 28 — DONE
+
+Release/rollback safety (`src/ja/release.py`, `docs/RELEASE.md`):
+a verified, owner-only, checksummed backup is taken before every
+schema migration and a failed backup refuses the upgrade;
+migrations remain one atomic transaction (interruption rolls back,
+backup is the second way back; newest five kept). Health gate in
+`visaly` start and `ja release health` refuses a broken start in
+plain words (data newer than code, corrupt database, missing
+files); older code never opens newer data. `ja release
+backups|restore` verifies checksum/integrity, keeps the current
+database as a pre-restore copy, refuses newer-format backups —
+safe downgrade path documented. `ja release manifest|verify`
+SHA-256 release checksums, generated and verified in CI;
+integrity against corruption, explicitly not publisher signing
+(no key infrastructure; PyPI hash lockfile remains future work,
+SECURITY.md residual updated). Proof: `tests/test_release.py`
+(8 tests: backup-before-migration, backup-failure refusal,
+interrupted-migration rollback, newer-data/corruption health
+refusal, tampered-backup refusal, manifest/verify, pruning),
+bench/zoo gate. Bits 11/12 remain PENDING live proof; next Bit 29
+browser extension packaging.

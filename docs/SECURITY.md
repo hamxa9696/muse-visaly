@@ -92,11 +92,14 @@ are severity-ordered; every fix has a regression test in
   connected by name. Responses are read as capped text/JSON with no
   credentials, which bounds the impact; pinning the checked address is
   future work if a fetcher ever sends anything sensitive.
-- **Installer/update integrity** (Bit 28): Python packages install from
-  PyPI by version range without a hash lockfile; Playwright downloads its
-  Chromium; the optional Claude Code install uses the vendor's
-  `curl | bash` / `irm | iex` after an explicit prompt. Signed, pinned,
-  rollback-safe updates are Bit 28's job.
+- **Installer/update integrity**: Bit 28 added verified
+  backup-before-migration, atomic upgrades, a health gate, safe
+  restore/downgrade and SHA-256 release manifests verified in CI
+  (`docs/RELEASE.md`). Still residual: checksums prove consistency,
+  not publisher origin (no signing keys); Python packages install
+  from PyPI by version range without a hash lockfile; Playwright
+  downloads its Chromium; the optional Claude Code install uses the
+  vendor's `curl | bash` / `irm | iex` after an explicit prompt.
 - **Parser risk remains** in pypdf/python-docx/Playwright/Chromium
   themselves; caps bound the blast radius, Dependabot keeps versions
   moving, and documents park instead of crashing on parse failure.

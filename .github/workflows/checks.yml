@@ -45,3 +45,9 @@ jobs:
         run: python -m ja.writer_check || [ $? -eq 3 ]
       - name: A brand-new user can start Visaly
         run: python tests/smoke_start.py
+      - name: Release checksums (integrity manifest for this tree)
+        shell: bash
+        run: |
+          PYTHONPATH=src python -m ja release manifest --root . --out SHA256SUMS.json
+          PYTHONPATH=src python -m ja release verify SHA256SUMS.json --root .
+          PYTHONPATH=src python -m ja release health

@@ -1745,6 +1745,26 @@ def main():
     rerun = desktop.utf8_rerun("ja.web.app", [*args, *(["--open"] if show else ["--no-browser"])])
     if rerun is not None:
         raise SystemExit(rerun)
+    # Bit 28: refuse a broken start with a plain reason (data newer
+    # than the code, corrupt database, missing files). Candidate
+    # folder is checked when one is current; first run passes.
+    from .. import release as _release  # noqa: PLC0415
+    from ..db import candidate_root as _candidate_root  # noqa: PLC0415
+    from ..db import data_root as _data_root  # noqa: PLC0415
+    _folder = None
+    _current = _data_root() / ".current"
+    if _current.is_file():
+        try:
+            _folder = _candidate_root(_current.read_text("utf-8").strip())
+        except (ValueError, OSError):
+            _folder = None
+    _checks = _release.health(_folder)
+    if not all(ok for ok, _ in _checks):
+        for ok, message in _checks:
+            print(("OK  " if ok else "STOP") + " " + message)
+        print("Visaly did not start, so nothing could be damaged. "
+              "Fix the STOP line above, then start Visaly again.")
+        raise SystemExit(2)
     url = f"http://127.0.0.1:{PORT}"
     if _running():
         print(f"Visaly is already running: {url}")

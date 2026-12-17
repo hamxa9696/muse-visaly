@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -8,6 +10,76 @@ from pathlib import Path
 from urllib.parse import quote
 
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+MIGRATIONS = (
+    "0001_init.sql", "0002_workflow.sql", "0003_role_family.sql",
+    "0004_submissions.sql", "0005_autonomy.sql", "0006_mail.sql",
+    "0007_web.sql", "0008_forms.sql", "0009_call_times.sql",
+    "0010_form_episodes.sql", "0011_fill_sessions.sql",
+    "0012_fill_ledger.sql", "0013_fill_steps.sql",
+    "0014_structure_learning.sql", "0015_live_proof.sql",
+    "0016_candidate_lessons.sql",
+)
+SCHEMA_VERSION = len(MIGRATIONS)
+BACKUPS_KEPT = 5
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def backup_database(connection, folder, from_version, to_version):
+    """Verified copy of profile.db before a migration (Bit 28).
+
+    Owner-only, integrity-checked, with a hash manifest beside it.
+    Raises plainly on any failure so the migration never starts
+    without a way back. Keeps the newest BACKUPS_KEPT backups."""
+    import datetime
+    backups = folder / "backups"
+    backups.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    name = f"profile-v{from_version}-before-v{to_version}-{stamp}.db"
+    target = backups / name
+    counter = 1
+    while target.exists():
+        counter += 1
+        target = backups / f"{name[:-3]}-{counter}.db"
+    try:
+        dest = sqlite3.connect(target)
+        try:
+            connection.backup(dest)
+        finally:
+            dest.close()
+        os.chmod(target, 0o600)
+        check = sqlite3.connect(f"file:{quote(target.resolve().as_posix())}?mode=ro", uri=True)
+        try:
+            ok = check.execute("PRAGMA integrity_check").fetchone()[0]
+            version = check.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            check.close()
+        if ok != "ok" or version != from_version:
+            raise ValueError("backup did not verify")
+        manifest = {"file": target.name, "schema_version": from_version,
+                    "before_schema_version": to_version,
+                    "sha256": _sha256(target), "bytes": target.stat().st_size}
+        sidecar = target.with_suffix(".json")
+        sidecar.write_text(json.dumps(manifest, indent=2), "utf-8")
+        os.chmod(sidecar, 0o600)
+    except Exception as error:
+        target.unlink(missing_ok=True)
+        raise ValueError(
+            "Visaly could not make a verified backup of your data, so it "
+            "did not upgrade anything. Free some disk space and try again; "
+            f"your data is unchanged. ({error})") from error
+    old = sorted(backups.glob("profile-v*.db"), key=lambda f: f.stat().st_mtime)
+    for stale in old[:-BACKUPS_KEPT]:
+        stale.unlink(missing_ok=True)
+        stale.with_suffix(".json").unlink(missing_ok=True)
+    return target
 
 
 def data_root():
@@ -42,29 +114,19 @@ def transaction(folder, *, create=False):
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute("BEGIN IMMEDIATE")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            migrations = (
-                "0001_init.sql",
-                "0002_workflow.sql",
-                "0003_role_family.sql",
-                "0004_submissions.sql",
-                "0005_autonomy.sql",
-                "0006_mail.sql",
-                "0007_web.sql",
-                "0008_forms.sql",
-                "0009_call_times.sql",
-                "0010_form_episodes.sql",
-                "0011_fill_sessions.sql",
-                "0012_fill_ledger.sql",
-                "0013_fill_steps.sql",
-                "0014_structure_learning.sql",
-                "0015_live_proof.sql",
-                "0016_candidate_lessons.sql",
-            )
-            if version > len(migrations):
-                raise ValueError(f"Unsupported database schema version {version}.")
-            for number, filename in enumerate(migrations[version:], start=version + 1):
+            if version > SCHEMA_VERSION:
+                raise ValueError(
+                    "Your Visaly data was made by a newer version of Visaly "
+                    f"(data format {version}, this copy understands "
+                    f"{SCHEMA_VERSION}). Nothing was changed. Update Visaly, "
+                    "or restore the backup taken before the upgrade with: "
+                    "ja release restore <backup file>")
+            if 0 < version < SCHEMA_VERSION:
+                # Bit 28: verified backup first; failure refuses migration.
+                backup_database(connection, folder, version, SCHEMA_VERSION)
+            connection.execute("BEGIN IMMEDIATE")
+            for number, filename in enumerate(MIGRATIONS[version:], start=version + 1):
                 migration = files("ja").joinpath("migrations", filename).read_text("utf-8")
                 for statement in migration.split(";"):
                     if statement.strip():

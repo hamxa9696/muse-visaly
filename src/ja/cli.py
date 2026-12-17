@@ -51,6 +51,28 @@ def parser():
     doctor.add_argument(
         "--render", action="store_true", help="Test Chromium and render dependencies."
     )
+    release_cmd = commands.add_parser(
+        "release", parents=[shared],
+        help="health check, data backups, restore and release checksums")
+    release_steps = release_cmd.add_subparsers(dest="action", required=True)
+    release_steps.add_parser("health", parents=[shared],
+                             help="refuse a broken start, in plain words")
+    release_steps.add_parser("backups", parents=[shared],
+                             help="list verified data backups")
+    rel_restore = release_steps.add_parser(
+        "restore", parents=[shared],
+        help="restore a backup (current data is kept first)")
+    rel_restore.add_argument("file", type=Path)
+    rel_manifest = release_steps.add_parser(
+        "manifest", parents=[shared],
+        help="write SHA-256 checksums for release files")
+    rel_manifest.add_argument("--root", type=Path, default=Path("."))
+    rel_manifest.add_argument("--out", type=Path)
+    rel_verify = release_steps.add_parser(
+        "verify", parents=[shared],
+        help="check release files against a checksum manifest")
+    rel_verify.add_argument("manifest", type=Path)
+    rel_verify.add_argument("--root", type=Path, default=Path("."))
     candidate = commands.add_parser("candidate", parents=[shared])
     candidates = candidate.add_subparsers(dest="action", required=True)
     stage = candidates.add_parser("stage", parents=[shared])
@@ -435,6 +457,34 @@ def _vision_bench(args):
 def execute(args):
     if args.command == "doctor":
         return doctor(args.render)
+    if args.command == "release" and args.action in ("health", "manifest", "verify"):
+        from . import release as rel  # noqa: PLC0415
+        if args.action == "health":
+            folder = None
+            candidate = getattr(args, "candidate", None) or os.environ.get("JA_CANDIDATE")
+            if not candidate:
+                current = data_root() / ".current"
+                if current.is_file():
+                    candidate = current.read_text("utf-8").strip()
+            if candidate:
+                try:
+                    folder = candidate_root(candidate)
+                except ValueError:
+                    folder = None
+            checks = rel.health(folder)
+            return (0 if all(ok for ok, _ in checks) else 2), {
+                "ok": all(ok for ok, _ in checks),
+                "checks": [{"ok": ok, "message": msg} for ok, msg in checks]}
+        if args.action == "manifest":
+            sums = rel.manifest(args.root)
+            if args.out:
+                args.out.write_text(json.dumps(sums, indent=2), encoding="utf-8")
+            return 0, {"files": len(sums), "manifest": sums,
+                       "file": str(args.out) if args.out else ""}
+        expected = json.loads(args.manifest.read_text("utf-8"))
+        problems = rel.verify(args.root, expected)
+        return (0 if not problems else 2), {"ok": not problems,
+                                            "problems": problems}
     if args.command == "formcheck":
         from . import formcheck as checker  # noqa: PLC0415 - loads the browser only when asked
 
@@ -514,6 +564,12 @@ def execute(args):
         or (args.command == "onboard" and args.action in ("ingest", "answers"))
     )
     folder = candidate_root(candidate, create=create)
+    if args.command == "release":
+        from . import release as rel  # noqa: PLC0415
+        if args.action == "backups":
+            return 0, {"backups": rel.list_backups(folder)}
+        if args.action == "restore":
+            return 0, rel.restore(folder, args.file)
     if args.command == "setup":
         return 0, setup.run(folder, candidate)
     if args.command == "onboard":
@@ -818,7 +874,7 @@ def execute(args):
 
 
 READ_ONLY = {"report", "status", "rank", "doctor", "usage", "ledger", "digest", "market"}
-READ_ONLY_ACTIONS = {"status", "lookup", "list", "resolve", "vacancy", "package", "report"}
+READ_ONLY_ACTIONS = {"status", "lookup", "list", "resolve", "vacancy", "package", "report", "health", "backups", "manifest", "verify"}
 
 
 def writes(args):
