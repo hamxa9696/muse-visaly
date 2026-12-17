@@ -1316,7 +1316,7 @@ touched. A longer run on your computer: `ja forms chaos --soak 500
 --out chaos-report.md`. A disk-full save parks in plain words and
 leaves no partial file.
 
-## Browser extension packaging (Bit 29)
+## Browser extension packaging (Bits 29-30)
 
 The helper is packaged as a Chrome MV3 extension in `extension/`, so it
 can live in the candidate's own Chrome — their profile, sign-ins and
@@ -1338,3 +1338,25 @@ and permission audit, localhost-only relay, bundle freshness, zip
 contents, real-Chromium unpacked load). Limits: not yet published to the
 Web Store; live filling from the candidate's own Chrome is Bits 11/12
 evidence.
+
+Bit 30 makes the granted flow the presented default without moving the
+trust boundary: first install opens onboarding (pair, then the
+recommended employer-site + tab-titles grant — Chrome requires the
+candidate to grant it, so the extension asks and says so plainly);
+granted/partial-https/partial-tabs/declined/revoked are detected and
+shown in popup and options, granting injects into already-open forms,
+revoking stops auto-fill at once, and declining keeps the activeTab
+"Fill this tab" fallback. Robustness: pairing/onboarding persist in
+`storage.local` across worker/browser restarts and extension updates
+(update re-injects open granted forms, never reopens onboarding);
+injection retries are bounded with backoff for navigation/SPA/frame
+replacement, duplicate injection is guarded, CSP/restricted failures
+are said plainly and logged; localhost down/wrong-code/answering are
+distinguished with bounded reconnect; `ja forms extension-pairing
+--rotate` kills the old pairing code for re-pairing; claims work
+across windows; the error log is local-only, capped, redacted, with
+no answers and no telemetry. Shared state logic lives in
+`extension/core.js`, exercised by `tests/extension_harness.js`.
+Wrapper assessment (Tauri/Electron/PWA vs localhost + extension) is in
+`extension/README.md`: stay as-is; Tauri is only a Bit 31 candidate if
+live proof shows install/update friction is the blocker.

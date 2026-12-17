@@ -409,6 +409,23 @@ def token(root=None):
         return path.read_text("utf-8").strip()
 
 
+def rotate_token(root=None):
+    """Replace the helper's pass (Bit 30): the old pairing code stops working
+    at once, for the extension and Visaly's own browser alike. Re-pair the
+    extension with the new code (`ja forms extension-pairing`); Visaly's own
+    browser picks the new pass up next time it opens a form. Returns the new
+    code. The code itself is never logged."""
+    path = (root or state.folder()) / "browser" / "filler.token"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _write(path, secrets.token_urlsafe(24))
+    for target, mode in ((path.parent, 0o700), (path, 0o600)):
+        try:
+            target.chmod(mode)
+        except OSError:
+            pass
+    return path.read_text("utf-8").strip()
+
+
 def known(given):
     """Whether a request carries the helper's pass."""
     return secrets.compare_digest(str(given or ""), token())

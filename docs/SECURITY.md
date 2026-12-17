@@ -81,16 +81,28 @@ are severity-ordered; every fix has a regression test in
   read only when needed, and API-key variables are stripped from writer
   CLI environments unless API billing is chosen.
 
-## Extension packaging (Bit 29)
+## Extension packaging (Bits 29-30)
 
 The packaged extension (`extension/`) keeps the same relay allowlist and
-pairing token, talks only to `127.0.0.1`, loads no remote code, and asks
-for minimal permissions (`activeTab`, `scripting`, `storage`,
-`sidePanel`; employer-site access and `tabs` are optional grants). The
-pairing code lives in extension storage on the candidate's computer;
-anyone with the candidate's unlocked browser profile could read it,
-which is the same boundary as the helper token file. Proof:
-`tests/test_extension.py`.
+pairing token, talks only to `127.0.0.1`, loads no remote code (the only
+`importScripts` is the bundled `core.js`), and asks for minimal
+permissions (`activeTab`, `scripting`, `storage`, `sidePanel`).
+Employer-site access (`https://*/*`) and `tabs` are **optional grants
+only** — Bit 30's onboarding presents granting them as the recommended
+default so forms fill as they load in the candidate's own Chrome, but
+Chrome requires the candidate to grant them; nothing is granted
+silently and the manifest's only standing host permission remains
+`http://127.0.0.1/*` (audit-tested). Granted/partial/declined/revoked
+states are detected and shown; revoking stops auto-fill at once and
+the activeTab per-click path remains. The pairing code lives in
+extension storage on the candidate's computer; anyone with the
+candidate's unlocked browser profile could read it, which is the same
+boundary as the helper token file. `ja forms extension-pairing
+--rotate` replaces the code server-side so a leaked/old code dies at
+once. The extension's error log is local-only, capped at 100 entries,
+with query strings, credential-shaped text and application ids
+redacted and no answers recorded; there is no telemetry. Proof:
+`tests/test_extension.py` + `tests/extension_harness.js`.
 
 ## Residual risks (documented, not hidden)
 

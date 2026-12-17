@@ -2,21 +2,59 @@
 <html lang="en"><head><meta charset="utf-8"><title>Visaly pairing</title>
 <link rel="stylesheet" href="extension.css"></head>
 <body class="options">
-<header><b>Visaly pairing</b></header>
+<header><b>Visaly in your own Chrome</b></header>
 <p>This extension talks only to Visaly running on this computer
-(127.0.0.1). It loads no remote code and sends nothing anywhere else.</p>
+(127.0.0.1). It loads no remote code and sends nothing anywhere else.
+It fills application forms Visaly prepared and never presses Submit —
+you check every answer and submit yourself.</p>
+
+<h2>Step 1 — Pair with Visaly on this computer</h2>
+<p>Run Visaly, then <code>ja forms extension-pairing</code> in a terminal
+and paste the port and code here. If the code is ever rotated
+(<code>ja forms extension-pairing --rotate</code>), paste the new code
+here to re-pair; the old code stops working at once.</p>
 <label>Port <input id="port" type="number" min="1024" max="65535" value="8765"></label>
 <label>Pairing code <input id="token" type="password" autocomplete="off"
   placeholder="Paste the code from: ja forms extension-pairing"></label>
 <button id="save" type="button">Save and test</button>
 <p id="result" aria-live="polite"></p>
-<h2>Site access</h2>
-<p>Without site access, Visaly fills only the tab you click
-“Fill this tab” on. Grant access and it fills employer forms by itself
-as they load, in this browser, with your own sign-ins. You can revoke
-access any time in the browser's extension settings.</p>
-<button id="grant-all" type="button">Allow Visaly on employer sites (https)</button>
-<button id="grant-tabs" type="button" class="quiet">Allow the panel to see tab titles</button>
+
+<h2>Step 2 — Allow Visaly on employer sites (recommended)</h2>
+<p><b>Recommended default: grant this.</b> With employer-site access,
+Visaly fills forms <b>as they load</b> in this, your own Chrome — your
+profile, your sign-ins, your cookies — instead of waiting for a click on
+every form. That is the whole point of the extension.</p>
+<p>Chrome requires <b>you</b> to grant this: no extension can grant
+itself site access silently, and Visaly does not try. One click below,
+Chrome shows its own confirmation, and you can revoke it any time (see
+below). Without it, nothing breaks — Visaly fills only the one tab you
+click “Fill this tab” on, one explicit click at a time.</p>
+<p id="perm-state" aria-live="polite">Checking site access…</p>
+<button id="grant-recommended" type="button">Allow Visaly on employer sites + tab titles (recommended)</button>
+<button id="grant-all" type="button" class="quiet">Allow employer sites only (https)</button>
+<button id="grant-tabs" type="button" class="quiet">Allow tab titles only</button>
+<button id="decline" type="button" class="quiet">Not now — I'll click “Fill this tab” each time</button>
 <p id="grant-result" aria-live="polite"></p>
+<p class="tip">What each grant means: <b>employer sites (https)</b> lets
+Visaly put its filler into employer form pages as they load; it still
+only fills forms Visaly on this computer prepared, and answers never
+leave this computer. <b>Tab titles</b> lets the side panel see which tab
+holds which form, across windows. Visaly asks for no cookies, history,
+downloads or web-request access, and its only standing host access is
+127.0.0.1.</p>
+<h3>Revoking access</h3>
+<p>Any time: Chrome menu → Extensions → Visaly form filler → Site
+access → choose “On click”, or remove the extension entirely. Visaly
+notices the change at once, stops auto-filling, and “Fill this tab”
+keeps working. Grant again here whenever you like.</p>
+
+<h2>When something does not work</h2>
+<p id="server-state" aria-live="polite"></p>
+<p class="tip">Visaly keeps a short log on this computer only (last 100
+events, no answers, no addresses with codes, nothing sent anywhere) so
+failures are said plainly instead of silently.</p>
+<button id="show-log" type="button" class="quiet">Show the local log</button>
+<pre id="log" hidden></pre>
+<script src="core.js"></script>
 <script src="options.js"></script>
 </body></html>

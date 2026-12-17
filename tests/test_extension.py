@@ -1,15 +1,22 @@
-"""Bit 29: the packaged browser extension for the candidate's own Chrome.
+"""Bits 29-30: the packaged browser extension for the candidate's own Chrome.
 
-Manifest/permissions audit, localhost-only relay, bundle freshness against
-the helper sources, server acceptance of the extension home, and (render
-gate) loading the unpacked extension in real Chromium.
+Manifest/permissions audit (no broad standing host permission; employer
+sites and tabs stay optional candidate grants), localhost-only relay,
+bundle freshness against the helper sources, server acceptance of the
+extension home, pairing-code rotation, the Bit 30 robustness harness in
+Node (permission state machine granted/partial/declined/revoked, worker
+restart/reconnect, injection retry/failure/duplicate guard, server
+down/up, token rotation, local-only capped log), and (render gate)
+loading the unpacked extension in real Chromium.
 """
 import hashlib
 import importlib.util
 import json
 import os
 import re
+import shutil
 import struct
+import subprocess
 import tempfile
 import time
 import unittest
@@ -59,12 +66,15 @@ class ExtensionTests(unittest.TestCase):
     def test_relay_is_localhost_only_allowlisted_and_loads_no_remote_code(self):
         worker = (EXT / "service-worker.js").read_text("utf-8")
         self.assertIn('"http://127.0.0.1:" + port + "/api/filler"', worker)
-        for text in (worker, (EXT / "popup.js").read_text("utf-8"),
+        for text in (worker, (EXT / "core.js").read_text("utf-8"),
+                     (EXT / "popup.js").read_text("utf-8"),
                      (EXT / "options.js").read_text("utf-8")):
             self.assertNotRegex(text, r"https?://(?!127\.0\.0\.1|\*/\*)")
             self.assertNotIn("eval(", text)
-            self.assertNotIn("importScripts", text)
             self.assertNotIn("submit()", text)
+        # the only import is the bundled shared logic — no remote code
+        self.assertEqual(['importScripts("core.js")'],
+                         re.findall(r'importScripts\([^)]*\)', worker))
         # the same allowlist the generated loader uses (Bit 27)
         for word in ("pending", "panel", "done", "hello", "sent", "typed",
                      "seen", "trace", "session", "answer", "guide", "choose",
@@ -88,7 +98,8 @@ class ExtensionTests(unittest.TestCase):
         build = _build_module()
         with tempfile.TemporaryDirectory() as root:
             with mock.patch.object(build, "ROOT", Path(root)):
-                for name in ("manifest.json", "service-worker.js", "popup.html",
+                for name in ("manifest.json", "service-worker.js", "core.js",
+                             "popup.html",
                              "popup.js", "options.html", "options.js",
                              "extension.css", "README.md"):
                     (Path(root) / name).write_text(
@@ -97,6 +108,7 @@ class ExtensionTests(unittest.TestCase):
                 names = zipfile.ZipFile(out).namelist()
         self.assertIn("manifest.json", names)
         self.assertIn("fill.js", names)
+        self.assertIn("core.js", names)
         self.assertNotIn("build.py", names)
         self.assertTrue(all(not n.startswith("/") and ".." not in n for n in names))
 
@@ -110,13 +122,62 @@ class ExtensionTests(unittest.TestCase):
                              "url": "https://jobs.example.com/apply"},
                     "at": time.time(), "result": None, "home": "window"}
                 try:
-                    self.assertTrue(handoff.hello("extension", good, "bit29-1"))
-                    self.assertFalse(handoff.hello("extension", "guess", "bit29-1"))
-                    forms = handoff.pending("extension", good, "bit29-1")["forms"]
+                    self.assertTrue(handoff.hello("extension", good, "bit30-1"))
+                    self.assertFalse(handoff.hello("extension", "guess", "bit30-1"))
+                    forms = handoff.pending("extension", good, "bit30-1")["forms"]
                     self.assertEqual(["APP-abc123"], [f["app"] for f in forms])
                     self.assertIsNone(handoff.pending("extension", "guess", "x"))
                 finally:
                     handoff._slots.clear()
+
+
+    def test_no_broad_standing_host_permission(self):
+        # Bit 30 audit: employer-site access must stay an optional,
+        # candidate-granted permission — never standing in the manifest.
+        m = self.manifest
+        self.assertEqual(["http://127.0.0.1/*"], m["host_permissions"])
+        self.assertNotIn("https://*/*", m["host_permissions"])
+        self.assertNotIn("tabs", m["permissions"])
+        self.assertNotIn("alarms", m["permissions"])  # no polling permission
+        for forbidden in ("cookies", "webRequest", "history", "downloads",
+                          "<all_urls>"):
+            self.assertNotIn(forbidden, str(m))
+
+    def test_onboarding_says_grant_is_candidates_and_recommended(self):
+        options = (EXT / "options.html").read_text("utf-8")
+        popup = (EXT / "popup.html").read_text("utf-8")
+        for words in ("Recommended", "no extension can grant", "Fill this tab",
+                      "Revoking access", "extension-pairing --rotate"):
+            self.assertIn(words, options)
+        self.assertIn("recommended", popup)
+        self.assertIn('id="perm"', popup)       # state visible in popup
+        self.assertIn('id="perm-state"', options)  # ... and in options
+        for page in ("popup.html", "options.html"):
+            self.assertIn('<script src="core.js"></script>',
+                          (EXT / page).read_text("utf-8"))
+
+    def test_pairing_code_rotation_kills_the_old_code(self):
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.object(handoff.state, "folder",
+                                   return_value=Path(root)):
+                old = handoff.token()
+                self.assertTrue(handoff.hello("extension", old, "bit30-1"))
+                new = handoff.rotate_token()
+                self.assertNotEqual(old, new)
+                self.assertFalse(handoff.hello("extension", old, "bit30-1"))
+                self.assertTrue(handoff.hello("extension", new, "bit30-1"))
+                self.assertEqual(new, handoff.token())  # kept, not re-rolled
+
+    @unittest.skipUnless(shutil.which("node"), "node not available")
+    def test_robustness_harness(self):
+        harness = Path(__file__).resolve().parent / "extension_harness.js"
+        done = subprocess.run(
+            ["node", str(harness), str(EXT)],
+            capture_output=True, text=True, timeout=120, check=False)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        verdicts = json.loads(done.stdout)
+        self.assertGreaterEqual(len(verdicts), 35)
+        self.assertTrue(all(v == "pass" for v in verdicts.values()), verdicts)
 
 
 @unittest.skipUnless(os.environ.get("JA_TEST_RENDER"),
@@ -141,8 +202,19 @@ class ExtensionBrowserTests(unittest.TestCase):
                 page.wait_for_function(
                     "document.getElementById('status').textContent.includes('Not paired')",
                     timeout=10000)
-                self.assertIn("bit29", page.inner_text("#build"))
+                self.assertIn("bit30", page.inner_text("#build"))
+                # permission state is visible in the popup, grant offered
+                page.wait_for_function(
+                    "document.getElementById('perm').textContent"
+                    ".includes('Employer-site access')", timeout=10000)
+                self.assertTrue(page.is_visible("#grant"))
                 page.goto(f"chrome-extension://{ext_id}/options.html")
-                self.assertIn("127.0.0.1", page.inner_text("body"))
+                body = page.inner_text("body")
+                self.assertIn("127.0.0.1", body)
+                self.assertIn("Recommended", body)
+                self.assertIn("no extension can grant", body)
+                page.wait_for_function(
+                    "document.getElementById('perm-state').textContent"
+                    ".includes('Employer-site access')", timeout=10000)
             finally:
                 context.close()

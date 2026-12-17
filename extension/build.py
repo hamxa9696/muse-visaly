@@ -82,7 +82,7 @@ def build():
     for size in (16, 32, 48, 128):
         (ROOT / "icons" / f"icon{size}.png").write_bytes(_png(size))
     stamp = {
-        "build": "bit29-1",
+        "build": "bit30-1",
         "sources": {name: hashlib.sha256(text.encode("utf-8")).hexdigest()
                     for name, text in sorted(files.items())},
     }
@@ -93,7 +93,8 @@ def build():
 def pack():
     build()
     out = ROOT / "visaly-extension.zip"
-    names = ["manifest.json", "service-worker.js", "popup.html", "popup.js",
+    names = ["manifest.json", "service-worker.js", "core.js",
+             "popup.html", "popup.js",
              "options.html", "options.js", "extension.css", "fill.js", "agent.js",
              "panel.html", "panel.js", "build.json", "README.md"] + \
             [f"icons/icon{s}.png" for s in (16, 32, 48, 128)]

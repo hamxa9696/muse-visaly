@@ -1,4 +1,4 @@
-# Visaly browser extension (Bit 29)
+# Visaly browser extension (Bits 29-30)
 
 ## How it works — and where it sits
 
@@ -20,10 +20,16 @@ The pieces:
   the copies drift. The agent asks Visaly whether the page is a form it
   opened, fills it, watches for your Submit confirmation, and never
   presses Submit itself.
-- **Popup** — pairing status, "Fill this tab", open the panel.
+- **Popup** — truthful pairing/server status, employer-site access
+  state, one-click recommended grant, "Fill this tab", open the panel.
 - **Panel** — the same side panel as in Visaly's browser: what was
   filled, what is left for you, waiting forms.
-- **Options** — pairing (port + code) and site-access grants.
+- **Options** — first-run onboarding: pairing (port + code), the
+  recommended employer-site grant, revoke instructions, local log.
+- **core.js** — shared pure logic (permission state machine, bounded
+  retry timing, plain failure words, local-log rules) used by the
+  worker, popup and options so they never disagree; tested in Node
+  (`tests/extension_harness.js`).
 
 Nothing leaves the computer: the only network the extension can reach is
 `127.0.0.1`. Answers travel from the local Visaly app into the page;
@@ -44,15 +50,107 @@ reports travel back the same way.
 There is deliberately no broad standing host permission, no `cookies`,
 no `webRequest`, no history, no downloads permission.
 
+## Employer-site permission: the granted flow (Bit 30)
+
+**Recommended default: grant employer-site access (`https://*/*`) plus
+`tabs`.** That is what makes forms fill as they load in the candidate's
+own Chrome. First install opens the Options onboarding (Step 1 pair,
+Step 2 grant); the popup also offers the same one-click grant whenever
+access is not fully in place.
+
+Chrome requires the candidate to grant optional access themselves —
+**no extension can grant itself site access silently, and Visaly does
+not try.** The button only triggers Chrome's own confirmation prompt.
+The manifest keeps standing host access at `http://127.0.0.1/*` only;
+employer sites and `tabs` stay in `optional_host_permissions` /
+`optional_permissions` (audit-tested, `tests/test_extension.py`).
+
+Every state is detected and said plainly in popup + options
+(`core.js: permissionState`, history remembered in `storage.local`):
+
+| State | Meaning | Behaviour |
+|---|---|---|
+| `not-asked` | first run | onboarding + recommended grant offered |
+| `granted` | https + tabs | forms fill as they load; panel sees tab titles |
+| `partial-https` | https, no tabs | auto-fill works; panel best on front tab |
+| `partial-tabs` | tabs, no https | panel sees titles; fill is per-click |
+| `declined` | asked, said no | "Fill this tab" (activeTab) per form; re-ask any time |
+| `revoked` | granted before, since removed | auto-fill stops at once; per-click fallback |
+
+Granting https immediately injects into employer forms already open
+(any window). Revoking (Chrome menu → Extensions → Visaly form filler
+→ Site access → "On click", or remove the extension) is noticed via
+`permissions.onRemoved`, logged locally, and reflected in popup/options
+without a restart. Declining breaks nothing: activeTab "Fill this tab"
+always works, one explicit click at a time.
+
+## Robustness (Bit 30)
+
+- **Service-worker restart / browser restart / extension update:**
+  pairing + onboarding history live in `storage.local`; claims and the
+  duplicate-injection guard in `storage.session`. On startup/update the
+  worker re-tests pairing (`/hello`) and re-injects into already-open
+  granted https tabs; first install opens onboarding, updates do not.
+  A missing pairing shows "not paired" — re-pair, never guess.
+- **Tab navigation / SPA / frame replacement:** injection retries are
+  bounded (400 ms, 1.2 s, 3 s) for frame-gone style failures, then stop
+  with plain words. SPA route changes re-inject to wake the agent
+  (Bit 22); the duplicate guard (in-flight map + session record,
+  serialised updates) stops navigation+SPA double-injection, while an
+  explicit "Fill this tab" always wakes the agent.
+- **CSP / restricted pages:** browser pages, the Web Store and
+  policy-blocked pages produce a plain message in the popup and a
+  local log entry — never a silent failure, never a retry loop.
+- **Localhost server down/restart:** status distinguishes unpaired /
+  answering / down / wrong-code (401, e.g. after rotation). A down
+  server schedules bounded reconnect (5 s → 60 s cap) while the worker
+  lives; popup open, tab load, browser start and update all re-check
+  at once. No `alarms` permission is taken just to poll a local app.
+- **Token rotation / re-pair:** `ja forms extension-pairing --rotate`
+  replaces the pairing code server-side (old code dies at once, for
+  the extension and Visaly's own browser alike); paste the new code in
+  Options. A storage change re-tests pairing immediately.
+- **Multiple windows:** claims are per-tab across all windows; the
+  side panel opens in the form's window; grant/update injection covers
+  every window's open forms.
+- **Local-only error log:** last 100 state changes in `storage.local`,
+  viewable in Options. Fixed fields only, addresses reduced to
+  origin+path (query strings dropped), credential-shaped text and
+  application ids redacted, no answers ever recorded, nothing sent
+  anywhere — there is no telemetry.
+
+## Wrapper recommendation (assessed Bit 30, not built)
+
+Should Visaly's web app get a lightweight local wrapper instead of
+"localhost web app + extension"? Trade-offs on an 8 GB Mac/Windows PC:
+
+| Option | Size / RAM | Install & update | Security / risk |
+|---|---|---|---|
+| **Current: localhost app + own Chrome + extension** | No extra runtime; reuses candidate's Chrome | Python/Chromium install friction; updates via verified release manifest (Bit 28) | Smallest new surface; extension grant is candidate-controlled; filling in own profile is least likely blocked |
+| PWA (installable localhost page) | ~0; browser window chrome only | Cheap to add; still needs local server running | Same localhost boundary; no native APIs gained that matter |
+| Tauri shell + Python sidecar | ~5-15 MB shell + sidecar; OS webview RAM | Native window, signed auto-update possible; but Rust toolchain, macOS notarisation + Windows signing, sidecar packaging (PyInstaller-class) for both OSes | New native surface + signing keys to protect; webview differences (WKWebView/WebView2) to test |
+| Electron | ~150-300 MB, second Chromium, heavy RAM on 8 GB | Mature auto-update/signing story | Largest surface; duplicates the browser the candidate already has |
+
+**Recommendation: stay with localhost web app + extension.** The
+wrapper would not remove the Python backend, the pairing, or the
+extension grant — it would only re-skin the dashboard window at real
+packaging/signing cost. Revisit only if Bits 11/12 live proof shows
+install/update friction is the measured blocker; then the candidate
+is a Tauri shell around the existing localhost UI (Bit 31 candidate,
+below), never Electron on 8 GB machines. A PWA manifest is a cheap
+interim nicety, not a strategy.
+
 ## Install (unpacked, for testing)
 
 1. `python3 extension/build.py` (refreshes the generated copies).
 2. In Chrome: `chrome://extensions` → Developer mode → **Load unpacked**
    → choose this `extension/` folder.
-3. Run Visaly, then `ja forms extension-pairing` in a terminal; paste
-   the port and code into the extension's Options and **Save and test**.
-4. Open a form Visaly prepared and click **Fill this tab** — or grant
-   site access in Options and let forms fill as they load.
+3. First install opens Options onboarding. Run Visaly, then
+   `ja forms extension-pairing` in a terminal; paste the port and code
+   (Step 1) and **Save and test**.
+4. Step 2: **Allow Visaly on employer sites + tab titles
+   (recommended)** and confirm Chrome's prompt — forms then fill as
+   they load. Or decline and click **Fill this tab** per form.
 
 ## Chrome Web Store checklist (when publishing)
 

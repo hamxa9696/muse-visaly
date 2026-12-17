@@ -298,10 +298,14 @@ def parser():
                            help="forms in the soak (default 50)")
     chaos_cmd.add_argument("--out", type=Path,
                            help="write the markdown report here")
-    form_steps.add_parser(
+    extension_pairing = form_steps.add_parser(
         "extension-pairing", parents=[shared],
         help="show the port and pairing code for the Visaly browser "
-             "extension in your own Chrome (Bit 29)")
+             "extension in your own Chrome (Bits 29-30)")
+    extension_pairing.add_argument(
+        "--rotate", action="store_true",
+        help="replace the pairing code at once (the old code stops "
+             "working); paste the new code into the extension to re-pair")
     # Non-web forms (Bit 14): PDF/DOCX filled copies, email drafts.
     # Nothing is submitted or sent; the candidate reviews and sends.
     document = form_steps.add_parser(
@@ -705,9 +709,14 @@ def execute(args):
         if args.action == "extension-pairing":
             from .web import handoff as _handoff  # noqa: PLC0415
 
-            return 0, {"port": _handoff.PORT, "pairing_code": _handoff.token(folder),
+            code = (_handoff.rotate_token(folder) if getattr(args, "rotate", False)
+                    else _handoff.token(folder))
+            return 0, {"port": _handoff.PORT, "pairing_code": code,
+                       "rotated": bool(getattr(args, "rotate", False)),
                        "where": "paste both into the extension's Options page; "
-                                "the code never leaves this computer"}
+                                "the code never leaves this computer"
+                                + ("; the old code no longer works"
+                                   if getattr(args, "rotate", False) else "")}
         if args.action == "learn":
             return 0, formlearn.learn(folder)
         if args.action == "structure":

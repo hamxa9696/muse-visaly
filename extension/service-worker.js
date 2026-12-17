@@ -1,11 +1,23 @@
-// Visaly extension service worker (Bit 29). A relay and injector only:
+// Visaly extension service worker (Bits 29-30). A relay and injector only:
 // it talks to Visaly on this computer (127.0.0.1, paired port + token) and
 // puts the bundled fill.js/agent.js into a tab the candidate invoked it on,
 // or into employer pages whose site access the candidate granted. It never
 // presses Submit, loads no remote code, and relays only allowlisted filler
 // paths, so it cannot be used as a general bridge to Visaly's API.
-const BUILD = "bit29-1";
-const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/
+//
+// Robustness (Bit 30): pairing and onboarding history live in storage.local
+// (they survive service-worker restarts, browser restarts and extension
+// updates); claims and the duplicate-injection guard live in
+// storage.session. Injection retries are bounded with backoff and failures
+// are said plainly. A local-only, capped error log (no answers, no
+// addresses with codes, nothing sent anywhere) records state changes so
+// the popup/options can tell the truth. Employer-site access is an
+// optional grant Chrome requires the candidate to give — this worker can
+// detect granted/partial/revoked, never grant it silently.
+importScripts("core.js");
+const core = globalThis.VisalyExtCore;
+const BUILD = "bit30-1";
+const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
 const pairing = async () => {
@@ -14,37 +26,206 @@ const pairing = async () => {
   return {port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 8765,
           token: String(kept.token || "")};
 };
+
+// --- local-only error log: capped, fixed fields, never leaves this computer
+let logChain = Promise.resolve();
+const note = (kind, detail) => {
+  logChain = logChain.then(async () => {
+    const kept = (await chrome.storage.local.get("errorLog")).errorLog;
+    await chrome.storage.local.set(
+      {errorLog: core.capLog(kept, core.logEntry(kind, detail))});
+  }).catch(() => {});
+  return logChain;
+};
+
+// --- server reachability: truthful state + bounded reconnect after restart
+let lastServer = null;      // "ok" | "down" | "wrong-code" | "unpaired"
+let reconnects = 0;
+let reconnectTimer = null;
+const scheduleReconnect = () => {
+  if (reconnectTimer) return;
+  // setTimeout dies with the worker; that is fine — the next popup open,
+  // tab load, browser start or extension update re-checks at once, and the
+  // agent in the page retries on its own bounded backoff (Bit 22). No
+  // alarms permission is taken just to poll a local app.
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    reconnects += 1;
+    hello();
+  }, core.reconnectDelay(reconnects));
+};
+const sawServer = (state) => {
+  if (state !== lastServer) {
+    if (lastServer !== null || state !== "ok") {
+      note("server-" + state, state === "ok"
+        ? "Visaly on this computer is answering again."
+        : "Visaly on this computer: " + state + ".");
+    }
+    lastServer = state;
+  }
+  if (state === "ok") {
+    reconnects = 0;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  } else if (state === "down") {
+    scheduleReconnect();
+  }
+};
+
 const call = async (path, body) => {
   if (!ALLOWED.test(path || "") && !ALLOWED_APP.test(path || "")) return null;
   const {port, token} = await pairing();
-  if (!token) return null;
+  if (!token) { sawServer("unpaired"); return null; }
   const mark = path + (path.includes("?") ? "&" : "?") + "home=extension&build=" + BUILD;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 8000);
   try {
     const reply = await fetch("http://127.0.0.1:" + port + "/api/filler" + mark, {
       method: body === undefined ? "GET" : "POST",
       headers: Object.assign({"X-Visaly": token},
         body === undefined ? {} : {"Content-Type": "application/json"}),
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: stop.signal,
     });
+    sawServer(reply.status === 200 ? "ok"
+      : reply.status === 401 || reply.status === 403 ? "wrong-code" : "down");
     return {status: reply.status, json: await reply.json().catch(() => null)};
-  } catch (error) { return null; }  // Visaly is not running, or not paired
+  } catch (error) {
+    sawServer("down");  // Visaly not running / restarting: reconnect is scheduled
+    return null;
+  } finally { clearTimeout(timer); }
 };
+const hello = async () => {
+  const {port, token} = await pairing();
+  const reply = token ? await call("/hello", {}) : null;
+  const server = core.serverState(
+    {paired: Boolean(token), status: reply ? reply.status : null});
+  return {paired: Boolean(token), port: port,
+          reachable: server.state === "ok", server: server.state,
+          serverLabel: server.label, build: BUILD};
+};
+
+// --- employer-site permission: detect granted / partial / revoked / declined
+const permissionNow = async () => {
+  const [https, tabs, kept] = await Promise.all([
+    chrome.permissions.contains({origins: [core.HTTPS]}).catch(() => false),
+    chrome.permissions.contains({permissions: ["tabs"]}).catch(() => false),
+    chrome.storage.local.get(["permAsked", "permDeclined", "permEverGranted"]),
+  ]);
+  return core.permissionState({https, tabs, asked: kept.permAsked,
+    declined: kept.permDeclined, everGranted: kept.permEverGranted});
+};
+const rememberPermission = async (patch) => {
+  await chrome.storage.local.set(patch).catch(() => {});
+};
+chrome.permissions.onAdded.addListener(async (added) => {
+  const origins = (added && added.origins) || [];
+  const perms = (added && added.permissions) || [];
+  if (origins.includes(core.HTTPS) || perms.includes("tabs")) {
+    await rememberPermission({permAsked: true, permDeclined: false,
+                              permEverGranted: true});
+    note("permission-granted",
+         origins.includes(core.HTTPS) ? "Employer-site access granted."
+                                      : "Tab-title access granted.");
+  }
+  if (origins.includes(core.HTTPS)) injectOpenTabs();  // forms already open fill now
+});
+chrome.permissions.onRemoved.addListener(async (removed) => {
+  const origins = (removed && removed.origins) || [];
+  const perms = (removed && removed.permissions) || [];
+  if (origins.includes(core.HTTPS) || perms.includes("tabs")) {
+    note("permission-revoked",
+         origins.includes(core.HTTPS)
+           ? "Employer-site access revoked; “Fill this tab” still works."
+           : "Tab-title access revoked.");
+  }
+});
+
+// --- claims: which tab holds which application (session-scoped, all windows)
 const claims = async (change) => {
   const kept = (await chrome.storage.session.get("claims")).claims || {};
   if (change) { change(kept); await chrome.storage.session.set({claims: kept}); }
   return kept;
 };
-const place = (tabId, url) => {
-  if (!/^https?:/.test(url || "")) return Promise.resolve(false);
-  return chrome.scripting.executeScript({target: {tabId}, files: ["fill.js", "agent.js"]})
-    .then(() => true).catch(() => false);
+
+// --- injection: duplicate guard + bounded retry + plain failure
+const inFlight = new Map();  // tabId -> promise, this worker's lifetime
+let injectChain = Promise.resolve();  // serialises lastInject updates
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const placeOnce = async (tabId, url, explicit) => {
+  if (!/^https?:/.test(url || "")) {
+    return {ok: false, kind: "restricted",
+            plain: "Visaly fills web pages only. Open the employer's " +
+                   "form in a tab and click “Fill this tab”."};
+  }
+  // Guard survives a worker restart: last injection per tab is in session
+  // storage, so navigation + SPA events (or a restarted worker) do not
+  // inject twice into the same page a moment apart. The agent itself is
+  // also idempotent (Bit 22) — this just avoids the churn.
+  const kept = (await chrome.storage.session.get("lastInject")).lastInject || {};
+  if (core.isDuplicate(kept[tabId], tabId, url, Date.now(), explicit)) {
+    return {ok: true, duplicate: true};
+  }
+  let failure = null;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await chrome.scripting.executeScript(
+        {target: {tabId}, files: ["fill.js", "agent.js"]});
+      // Serialised read-modify-write: tabs injected together (grant,
+      // update, startup) must not clobber each other's guard record.
+      injectChain = injectChain.then(async () => {
+        const fresh = (await chrome.storage.session.get("lastInject"))
+          .lastInject || {};
+        fresh[tabId] = {tabId, url, at: Date.now()};
+        const trimmed = Object.fromEntries(Object.entries(fresh).slice(-50));
+        await chrome.storage.session.set({lastInject: trimmed});
+      }).catch(() => {});
+      await injectChain;
+      return {ok: true, attempts: attempt + 1};
+    } catch (error) {
+      failure = core.classifyInjectError(error && error.message);
+      const delay = failure.retryable ? core.retryDelay(attempt) : null;
+      if (delay === null) break;
+      await sleep(delay);  // tab navigating / frame replaced: bounded retry
+    }
+  }
+  // Never silent: explicit clicks get the plain words back; auto-fill
+  // failures land in the local log and the popup status.
+  note("inject-" + failure.kind, failure.plain + " Page: " + url);
+  await chrome.storage.session.set(
+    {lastInjectFailure: {kind: failure.kind, plain: failure.plain,
+                         at: Date.now()}}).catch(() => {});
+  return {ok: false, kind: failure.kind, plain: failure.plain};
 };
+const place = (tabId, url, explicit) => {
+  if (inFlight.has(tabId) && !explicit) return inFlight.get(tabId);
+  const run = placeOnce(tabId, url, explicit)
+    .finally(() => { if (inFlight.get(tabId) === run) inFlight.delete(tabId); });
+  inFlight.set(tabId, run);
+  return run;
+};
+// After a grant, an update/reload, or browser start: employer forms that
+// are already open (any window) get the agent without waiting for a reload.
+// Without the grant their addresses are withheld and nothing is injected.
+const injectOpenTabs = async () => {
+  const perm = await permissionNow();
+  if (!perm.canAutoFill) return;
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  for (const tab of tabs) {
+    if (tab.status === "complete" && /^https:/.test(tab.url || "")) {
+      place(tab.id, tab.url, false);
+    }
+  }
+};
+
 // Auto-fill only where the candidate granted site access: without a grant
 // the tab URL is withheld and injection is refused, so nothing happens on
 // pages the candidate did not choose. The popup's "Fill this tab" works
-// anywhere through activeTab, one explicit click at a time.
+// anywhere through activeTab, one explicit click at a time. SPA route
+// changes re-inject (duplicate-guarded) to wake the agent (Bit 22).
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
-  if (change.status === "complete" || change.url) place(tabId, change.url || tab.url);
+  if (change.status === "complete" || change.url) {
+    place(tabId, change.url || tab.url, false);
+  }
 });
 chrome.tabs.onCreated.addListener(async (tab) => {
   const from = tab.openerTabId !== undefined && (await claims())[tab.openerTabId];
@@ -52,7 +233,24 @@ chrome.tabs.onCreated.addListener(async (tab) => {
 });
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   if ((await claims())[tabId]) await claims((kept) => { delete kept[tabId]; });
+  const kept = (await chrome.storage.session.get("lastInject")).lastInject || {};
+  if (kept[tabId]) {
+    delete kept[tabId];
+    await chrome.storage.session.set({lastInject: kept}).catch(() => {});
+  }
 });
+
+// Token rotation / re-pair: options writes storage.local; a changed port or
+// code is re-tested at once so popup status is truthful without a restart.
+// The code itself is never logged.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && (changes.token || changes.port)) {
+    note("pairing-changed", "Pairing port/code changed; re-testing.");
+    lastServer = null;
+    hello();
+  }
+});
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const fromExtension = sender.id === chrome.runtime.id;
   if (!fromExtension) return false;
@@ -71,20 +269,46 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       .then((kept) => respond({app: kept[tab] || null, tab: tab}));
     return true;
   }
-  if (message.op === "status") {  // popup: paired? Visaly answering?
+  if (message.op === "status") {  // popup/options: paired? answering? access?
     (async () => {
-      const {port, token} = await pairing();
-      const reply = token ? await call("/hello", {}) : null;
-      respond({paired: Boolean(token), port: port,
-               reachable: Boolean(reply && reply.status === 200), build: BUILD});
+      const [server, permission, kept] = await Promise.all([
+        hello(), permissionNow(),
+        chrome.storage.session.get("lastInjectFailure"),
+      ]);
+      respond(Object.assign(server, {permission: permission,
+        lastInjectFailure: kept.lastInjectFailure || null}));
     })();
     return true;
   }
   if (message.op === "fill-tab" && Number.isInteger(message.tabId)) {
-    place(message.tabId, message.url).then((ok) => respond({ok: ok}));
+    place(message.tabId, message.url, true).then(respond);
+    return true;
+  }
+  if (message.op === "permission-asked") {  // options onboarding bookkeeping
+    rememberPermission({permAsked: true,
+                        permDeclined: Boolean(message.declined)})
+      .then(() => permissionNow()).then(respond);
+    return true;
+  }
+  if (message.op === "error-log") {  // options: show the local log, capped
+    chrome.storage.local.get("errorLog")
+      .then((kept) => respond({entries: kept.errorLog || []}));
     return true;
   }
   return false;
 });
-chrome.runtime.onInstalled.addListener(() => { call("/hello", {}); });
-chrome.runtime.onStartup.addListener(() => { call("/hello", {}); });
+
+// First run opens onboarding (pairing + the recommended employer-site
+// grant, which only the candidate can give). An update/reload resumes:
+// pairing persists in storage, open granted forms are re-injected, and a
+// missing pairing simply shows as "not paired" — re-pair, never guess.
+chrome.runtime.onInstalled.addListener((details) => {
+  note("installed", "Extension " + details.reason + " (" + BUILD + ").");
+  hello();
+  if (details.reason === "install") {
+    chrome.runtime.openOptionsPage().catch(() => {});
+  } else {
+    injectOpenTabs();
+  }
+});
+chrome.runtime.onStartup.addListener(() => { hello(); injectOpenTabs(); });

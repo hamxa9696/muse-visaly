@@ -973,3 +973,61 @@ security audit, release/rollback, extension packaging; Japanese/RTL
 excluded by the user). Bits 11/12 remain PENDING live proof on the
 candidate's machine — now including filling from their own Chrome via
 the extension.
+
+### Bit 30 — DONE
+
+Extension robustness + employer-site permission granted flow (user
+2026-12-17: employer-site permission should be granted; make the
+extension robust). First install opens Options onboarding — Step 1
+pair, Step 2 the **recommended** one-click grant of `https://*/*` +
+`tabs` so forms fill as they load in the candidate's own Chrome.
+Chrome requires the candidate to grant optional access; the UI/docs
+say plainly no extension can grant it silently, and the manifest
+keeps standing host access at `http://127.0.0.1/*` only (audit test).
+`extension/core.js` holds the shared permission state machine
+(not-asked / granted / partial-https / partial-tabs / declined /
+revoked, history in `storage.local`), truthful server states
+(unpaired / answering / down / wrong-code), bounded retry/reconnect
+timing, plain injection-failure words and local-log rules; popup and
+options both show permission state, granting injects into already-open
+forms (all windows), revoking stops auto-fill at once, declining keeps
+the activeTab "Fill this tab" fallback. Robustness: pairing/onboarding
+persist across service-worker/browser restarts and extension updates
+(update re-injects open granted forms, never reopens onboarding);
+injection retries bounded (400 ms/1.2 s/3 s) for navigation/SPA/frame
+replacement with a duplicate-injection guard (serialised session
+record — a concurrent-injection clobber was caught by the harness and
+fixed); CSP/restricted failures said plainly, never silent; localhost
+down schedules bounded reconnect (no `alarms` permission taken);
+`ja forms extension-pairing --rotate` kills the old pairing code
+server-side for re-pair; claims per-tab across windows; error log
+local-only, capped at 100, query strings/credential-shaped text/app
+ids redacted, no answers, no telemetry. Wrapper assessment written in
+`extension/README.md`: stay with localhost web app + extension
+(Tauri/Electron/PWA trade-offs tabled for 8 GB machines); no wrapper
+built. Proof: `tests/test_extension.py` (+4 tests: no-broad-standing
+audit, onboarding wording/state visibility, rotation kills old code,
+Node harness) and `tests/extension_harness.js` (39 checks: every
+permission state, install/decline/grant/partial/revoke, duplicate
+guard, retry-then-ok, CSP plain failure, server down/up/wrong-code,
+rotation re-pair unlogged, worker restart + update resume, relay
+guards), real-Chromium unpacked load with popup/options permission
+state. Suite 1041 ran / 1 pre-existing error
+(`test_web_batch_writes` child-pipe) / 180 skipped (baseline
+1037/1/180). Bench 45/45. Zoo: 30/31 fixtures fully held;
+`kit-native` 4/6 in this environment (pre-filled wrong Email/Current
+employer not corrected) — deterministic on isolated re-runs and
+unrelated to this bit (no fill/agent/zoo code touched; handoff diff
+is the rotation addition only), recorded honestly rather than hidden;
+worth its own investigation. Bits 11/12 remain PENDING live proof on
+the candidate's Mac — including the real Chrome grant prompt, which
+only the candidate can click.
+
+### Bit 31 — CANDIDATE (not started)
+
+Only if Bits 11/12 live proof shows install/update friction is the
+measured blocker: Tauri shell around the existing localhost UI with a
+Python sidecar (signing/notarisation both OSes), per the Bit 30
+wrapper assessment in `extension/README.md`. Otherwise the next
+evidence-driven work is Bit 12 hardening from live forms, plus the
+`kit-native` prefill-correction investigation noted in Bit 30.
