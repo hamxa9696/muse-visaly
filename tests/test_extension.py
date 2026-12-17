@@ -146,10 +146,12 @@ class ExtensionTests(unittest.TestCase):
     def test_onboarding_says_grant_is_candidates_and_recommended(self):
         options = (EXT / "options.html").read_text("utf-8")
         popup = (EXT / "popup.html").read_text("utf-8")
-        for words in ("Recommended", "no extension can grant", "Fill this tab",
-                      "Revoking access", "extension-pairing --rotate"):
+        for words in ("Paste the code from Visaly here",
+                      "The code is on the Visaly screen",
+                      "Fill this tab", "Turn Allow off",
+                      "Allow Visaly on employer sites"):
             self.assertIn(words, options)
-        self.assertIn("recommended", popup)
+        self.assertIn("Allow Visaly on employer sites", popup)
         self.assertIn('id="perm"', popup)       # state visible in popup
         self.assertIn('id="perm-state"', options)  # ... and in options
         for page in ("popup.html", "options.html"):
@@ -200,21 +202,20 @@ class ExtensionBrowserTests(unittest.TestCase):
                 page = context.new_page()
                 page.goto(f"chrome-extension://{ext_id}/popup.html")
                 page.wait_for_function(
-                    "document.getElementById('status').textContent.includes('Not paired')",
+                    "document.getElementById('status').textContent.includes('Your code is not in yet')",
                     timeout=10000)
                 self.assertIn("bit30", page.inner_text("#build"))
                 # permission state is visible in the popup, grant offered
                 page.wait_for_function(
                     "document.getElementById('perm').textContent"
-                    ".includes('Employer-site access')", timeout=10000)
+                    ".includes('Allow is not on yet')", timeout=10000)
                 self.assertTrue(page.is_visible("#grant"))
                 page.goto(f"chrome-extension://{ext_id}/options.html")
                 body = page.inner_text("body")
-                self.assertIn("127.0.0.1", body)
-                self.assertIn("Recommended", body)
-                self.assertIn("no extension can grant", body)
+                self.assertIn("Paste the code from Visaly here", body)
+                self.assertIn("The code is on the Visaly screen", body)
                 page.wait_for_function(
                     "document.getElementById('perm-state').textContent"
-                    ".includes('Employer-site access')", timeout=10000)
+                    ".includes('Allow is not on yet')", timeout=10000)
             finally:
                 context.close()

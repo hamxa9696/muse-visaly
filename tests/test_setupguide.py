@@ -20,10 +20,11 @@ class SetupGuideTests(unittest.TestCase):
     def test_plain_words_visuals_and_prompts(self):
         for step in setupguide.STEPS:
             self.assertTrue(step["visual"] and step["manual"] and step["prompt"])
-            # Extension manual is the full truthful click sequence (5);
-            # every other step stays at three plain lines.
+            # Extension manual is the full click sequence, one simple
+            # line per click (8 with the profile line); every other
+            # step stays at three plain lines.
             self.assertLessEqual(len(step["manual"]),
-                                 5 if step["key"] == "extension" else 3)
+                                 8 if step["key"] == "extension" else 3)
             shown = (step["title"] + step["plain"] + " ".join(step["manual"])).lower()
             for word in BANNED:
                 self.assertNotIn(word, shown, step["key"])

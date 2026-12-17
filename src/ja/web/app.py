@@ -1734,7 +1734,7 @@ def setup_extension_copy_path(body: dict = Body(default={})):
     from .. import extension_place
 
     if body:
-        fail("Nothing to choose here — Visaly copies the path itself.")
+        fail("Nothing to choose here — Visaly does this itself.")
     _, folder = firstrun.current()
     return extension_place.copy_folder_path(folder)
 

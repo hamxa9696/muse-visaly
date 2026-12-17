@@ -363,13 +363,10 @@ def status(folder=None):
         "folder_ready": bool(helper.folder_ready(staged))
                         if hasattr(helper, "folder_ready") else False,
         "folder_name": staged.name,
-        "folder_where": ("in your home folder"
-                         if staged.parent == Path.home()
-                         else f"in {staged.parent}"),
+        "folder_where": "on your computer",
         "chrome_found": bool(helper.find_chrome()),
-        "honest_limit": "Chrome cannot silently install an unpacked "
-                        "extension; the guided clicks finish it. The "
-                        "Chrome Web Store is the only one-click route.",
+        "honest_limit": "Chrome makes you click these yourself. "
+                        "Visaly does everything else.",
     }
     session, _existed = ensure_session(folder)
     launches = session.get("launches") or []
@@ -437,62 +434,32 @@ def _pairing(folder):
 
 
 def _steps(system, staged, copied):
-    """The one truthful sequence, naming every place to click."""
+    """The one sequence, in super simple words. The small
+    "Can't see it?" line is help only, never the main step."""
     if system == "mac":
-        folder_step = (
-            "This is not an upload and there is no file to pick. In the "
-            "folder window, press Cmd+Shift+G, paste the copied path, "
-            "press Return so the Visaly-extension folder is highlighted, "
-            "then click Select ONCE. Do not double-click the folder and "
-            "do not look inside it." if copied else
-            "This is not an upload and there is no file to pick. In the "
-            f"folder window, press Cmd+Shift+G, type {staged}, press "
-            "Return so the Visaly-extension folder is highlighted, then "
-            "click Select ONCE. Do not double-click the folder and do "
-            "not look inside it.")
-    elif system == "windows":
-        folder_step = (
-            "This is not an upload and there is no file to pick. In the "
-            "folder window, paste the copied path into the folder box "
-            "at the bottom, then click Select Folder ONCE. Do not "
-            "double-click the folder and do not look inside it."
-            if copied else
-            "This is not an upload and there is no file to pick. In the "
-            f"folder window, type {staged} into the folder box at the "
-            "bottom, then click Select Folder ONCE. Do not double-click "
-            "the folder and do not look inside it.")
+        select = "Select"
+        help_line = ("Can't see it? Press Cmd+Shift+G, then Cmd+V, "
+                     "then Return." if copied else
+                     "Can't see it? Press Cmd+Shift+G, type "
+                     f"{staged}, then press Return.")
     else:
-        folder_step = (
-            "This is not an upload and there is no file to pick. Choose "
-            "the one folder called Visaly-extension"
-            + (" — its path is already copied, just paste it."
-               if copied else f" — it is at {staged}.")
-            + " Click Select ONCE; do not double-click it or look "
-              "inside it.")
+        select = "Select Folder"
+        help_line = ("Can't see it? Press Ctrl+V in the bottom box, "
+                     "then Enter." if copied else
+                     "Can't see it? Type this in the bottom box, "
+                     f"then Enter: {staged}")
     return [
-        "Get the Visaly folder ready: click “Get the folder ready” in "
-        "Visaly. Visaly makes a folder on your computer. Nothing "
-        f"downloads. Nothing uploads. ✓ Folder ready: "
-        f"Visaly-extension ({staged}). Path copied — you will paste "
-        "it in step 5.",
-        "Click “Open Manage extensions in my Chrome” in Visaly. Or, in "
-        "Chrome itself: click the ⋮ menu at the top right, then "
-        "Extensions, then Manage extensions. (Or click the address bar, "
-        "type chrome://extensions, and press "
-        + ("Return" if system == "mac" else "Enter") + ".)",
-        "On the Manage extensions page, turn ON “Developer mode” — the "
-        "switch in the top right corner. It is just a switch Chrome "
-        "asks for until Visaly is in the Chrome Web Store; you are not "
-        "becoming a developer, and you can turn it off again after.",
-        "Click “Load unpacked” — it appears at the top left of the "
-        "Manage extensions page.",
-        "Choose the folder named Visaly-extension. " + folder_step,
-        "Visaly opens its set-up page in Chrome: paste the pairing code "
-        "below and click Save.",
-        "Click “Allow Visaly on employer sites”, then Allow when Chrome "
-        "asks. You can turn this off any time.",
+        "Click “Get the folder ready”. Visaly makes a folder on your "
+        "computer. It is named Visaly-extension. "
+        "✓ Your folder is ready.",
+        "Click “Open Manage extensions in my Chrome”.",
+        "Turn ON “Developer mode”. Top right corner.",
+        "Click “Load unpacked”. Top left. A window opens.",
+        "Pick the folder named Visaly-extension. "
+        f"Click “{select}” one time. {help_line}",
+        "Visaly shows you a code. Click “Copy the code”. Go to the new Visaly page in Chrome. Paste the code in the box. Click Save.",
+        "Click “Allow Visaly on employer sites”. Then click Allow.",
     ]
-
 
 def prepare(folder, profile_directory=None):
     """Stage/build, copy the folder path, hand back the pairing code.
@@ -510,8 +477,7 @@ def prepare(folder, profile_directory=None):
             return {"mode": "choose-profile", "opened": False,
                     "needs_profile_choice": True,
                     "chrome_profiles": profiles,
-                    "error": "That profile was not recognised. "
-                             "Choose one of these."}
+                    "error": "Pick one of these profiles."}
         remember_profile(folder, chosen)
         session = _load_session(folder)
         session["chosen_directory"] = chosen["directory"]
@@ -527,14 +493,12 @@ def prepare(folder, profile_directory=None):
     if url:
         return {"mode": "store", "store_url": url, "opened": False,
                 "chosen_profile": chosen,
-                "steps": ["Click “Open Manage extensions in my Chrome” "
-                          "in Visaly to open Visaly's Chrome Web Store "
-                          "page.",
-                          "Click “Add to Chrome”.",
-                          "Click “Add extension” when Chrome asks.",
-                          "Visaly opens its set-up page: paste the "
-                          "pairing code, then click “Allow Visaly on "
-                          "employer sites” and Allow."],
+                "steps": ["Click “Open Visaly in the Chrome Web Store”.",
+                          "Click “Add to Chrome”. Then click "
+                          "“Add extension”.",
+                          "Visaly shows you a code. Click “Copy the code”. Go to the new Visaly page in Chrome. Paste the code in the box. Click Save.",
+                          "Click “Allow Visaly on employer sites”. "
+                          "Then click Allow."],
                 "pairing": _pairing(folder)}
     staged = helper.stage()
     copied = helper.copy_to_clipboard(str(staged))
@@ -547,15 +511,11 @@ def prepare(folder, profile_directory=None):
         "folder_ready": bool(helper.folder_ready(staged))
                         if hasattr(helper, "folder_ready") else False,
         "folder_name": staged.name,
-        "folder_where": ("in your home folder"
-                         if staged.parent == Path.home()
-                         else f"in {staged.parent}"), "path_copied": copied,
+        "folder_where": "on your computer", "path_copied": copied,
         "pairing": _pairing(folder),
         "steps": _steps(system, staged, copied),
-        "honest_limit": "Chrome cannot silently install an unpacked "
-                        "extension; these clicks are yours, everything "
-                        "else is done for you. The Chrome Web Store "
-                        "listing is the only one-click route.",
+        "honest_limit": "Chrome makes you click these yourself. "
+                        "Visaly does everything else.",
     }
 
 
@@ -591,8 +551,8 @@ def open_manage_extensions(folder, opener=None, explicit=False,
     chrome = helper.find_chrome()
     if not chrome:
         return {"opened": False, "chrome_found": False,
-                "error": "Google Chrome was not found on this computer "
-                         "yet. Install Chrome first."}
+                "error": "Chrome is not on this computer yet. "
+                         "Install Chrome first."}
     url = store_url(folder) or "chrome://extensions"
     if not store_url(folder):
         staged = helper.stage()
@@ -641,13 +601,11 @@ def prepare_folder(folder=None, helper=None):
     except Exception:
         return {"folder_ready": False, "opened": False,
                 "error": "Visaly could not make the folder. "
-                         "Try again, or copy diagnostics for help."}
+                         "Try again, or copy the help report."}
     copied = helper.copy_to_clipboard(str(staged))
     return {"folder_ready": True, "opened": False,
             "staged_folder": str(staged), "folder_name": staged.name,
-            "folder_where": ("in your home folder"
-                             if staged.parent == Path.home()
-                             else f"in {staged.parent}"),
+            "folder_where": "on your computer",
             "path_copied": copied, "pairing": _pairing(folder)}
 
 

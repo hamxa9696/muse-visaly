@@ -6,12 +6,12 @@
 # What it does, in order, saying each step in plain words:
 #   1. Updates Visaly (git pull). If that fails, it stops and
 #      changes nothing else.
-#   2. Runs the 29 extension checks and says PASS or FAIL.
-#   3. Retires the old hand-made launcher files in this folder
+#   2. Runs the 29 checks and says if all is good.
+#   3. Puts the old start files in this folder away
 #      (renames them to .old — never deletes anything).
-#   4. Points the desktop "Visaly" shortcut at the official launcher.
-#   5. Starts Visaly once and opens it in your chosen Chrome profile.
-#   6. Saves a plain report: Visaly-fix-log.txt on your Desktop.
+#   4. Makes the desktop "Visaly" button start Visaly.
+#   5. Starts Visaly once and opens it in Chrome.
+#   6. Saves a help report: Visaly-fix-log.txt on your Desktop.
 #
 # Safe to run again. It never deletes files, never closes programs,
 # and never changes your Chrome profiles.
@@ -50,7 +50,7 @@ function Finish([string]$folder, [int]$code) {
     if ($code -eq 0) {
         Say 'Done - now follow Step 1 on screen.'
     } else {
-        Say 'Not finished. Send the report file (Visaly-fix-log.txt) for help.'
+        Say 'Not finished. Send the help report file (Visaly-fix-log.txt) for help.'
     }
     Save-Log $folder
     if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
@@ -88,7 +88,7 @@ Say ''
 Say 'Step 1 of 6: Updating Visaly...'
 $git = Get-Command git -ErrorAction SilentlyContinue
 if (-not $git) {
-    Fail 'Git is not installed, so Visaly cannot update itself. Nothing was changed.'
+    Fail 'Git is not on this computer, so Visaly cannot update itself. Nothing was changed.'
     Finish $root 2
 }
 $pull = & git pull --ff-only 2>&1 | Out-String
@@ -108,7 +108,7 @@ if (-not (Test-Path -LiteralPath $python)) {
 
 # --- 2. the 29 extension checks
 Say ''
-Say 'Step 2 of 6: Running the 29 extension checks...'
+Say 'Step 2 of 6: Running the 29 checks...'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONPATH = Join-Path $root 'src'
 $checkOut = & $python -m unittest tests.test_place_extension 2>&1 | Out-String
@@ -118,18 +118,18 @@ foreach ($line in ($checkOut -split "`r?`n")) {
 }
 if ($checkOut -match 'Ran (\d+) tests') { $ran = $Matches[1] } else { $ran = '?' }
 if ($checkCode -eq 0) {
-    Say "Checks: PASS ($ran of $ran)."
+    Say "Checks: all good ($ran of $ran)."
 } else {
-    Fail "Checks: FAIL (see the report file for details)."
+    Fail "Checks: something is wrong. Send the help report file for help."
 }
 
 # --- 3. retire the old hand-made launcher (rename only, never delete)
 Say ''
-Say 'Step 3 of 6: Retiring the old hand-made launcher...'
+Say 'Step 3 of 6: Tidying the old start files...'
 foreach ($name in @('launch_desktop.pyw', 'visaly.ico')) {
     $old = Join-Path $root $name
     if (-not (Test-Path -LiteralPath $old)) {
-        Say "  $name : not there, nothing to do."
+        Say "  $name : not here. Nothing to do."
         continue
     }
     $tracked = & git ls-files -- $name 2>$null
@@ -145,7 +145,7 @@ foreach ($name in @('launch_desktop.pyw', 'visaly.ico')) {
     }
     try {
         Rename-Item -LiteralPath $old -NewName (Split-Path -Leaf $target)
-        Say "  $name : renamed to $(Split-Path -Leaf $target) (not deleted)."
+        Say "  $name : renamed to $(Split-Path -Leaf $target). Not deleted."
     } catch {
         Fail "Could not rename $name. Close anything using it and run this again."
     }
@@ -153,13 +153,13 @@ foreach ($name in @('launch_desktop.pyw', 'visaly.ico')) {
 
 # --- 4. desktop shortcut -> official launcher
 Say ''
-Say 'Step 4 of 6: Pointing the desktop shortcut at the official launcher...'
+Say 'Step 4 of 6: Making the desktop Visaly button work...'
 try {
     $desktop = [Environment]::GetFolderPath('Desktop')
     $pythonw = Join-Path $root '.venv\Scripts\pythonw.exe'
     $launcher = Join-Path $root 'scripts\launch_desktop.pyw'
     if (-not (Test-Path -LiteralPath $launcher)) {
-        Fail 'The official launcher is missing. The update may not have finished.'
+        Fail 'A Visaly file is missing. The update may not have finished.'
     } else {
         $shell = New-Object -ComObject WScript.Shell
         $link = $shell.CreateShortcut((Join-Path $desktop 'Visaly.lnk'))
@@ -172,10 +172,10 @@ try {
         $link.WorkingDirectory = $root
         $link.Description = 'Start Visaly'
         $link.Save()
-        Say 'Desktop shortcut "Visaly" now uses the official launcher.'
+        Say 'Desktop button "Visaly" is ready.'
     }
 } catch {
-    Fail 'Could not update the desktop shortcut.'
+    Fail 'Could not fix the desktop Visaly button.'
 }
 
 # --- 5. start Visaly once, open it once in the chosen Chrome profile
@@ -203,24 +203,24 @@ for ($i = 0; $i -lt 60; $i++) {
     }
 }
 if ($answering) {
-    Say 'Visaly is running and should now be open in your Chrome profile.'
+    Say 'Visaly is running. It should be open in Chrome now.'
 } else {
     Fail 'Visaly did not start within 30 seconds.'
 }
 
-# --- 6. plain report: diagnostics + extension state
+# --- 6. help report (technical detail lives in the report file)
 Say ''
-Say 'Step 6 of 6: Writing the report...'
+Say 'Step 6 of 6: Writing the help report...'
 $diagCode = 'from ja import extension_place as e; s = e.status(); ' +
     'print(s.get("diagnostics", "")); ' +
-    'print("Extension installed:", bool(s.get("installed"))); ' +
-    'print("Extension paired:", bool(s.get("paired"))); ' +
-    'print("Employer-site permission:", s.get("permission_state"))'
+    'print("Visaly is in Chrome:", "yes" if s.get("installed") else "not yet"); ' +
+    'print("Code worked:", "yes" if s.get("paired") else "not yet"); ' +
+    'print("Allow on employer sites:", "yes" if s.get("permission_state") == "granted" else "not yet")'
 $diag = & $python -c $diagCode 2>&1 | Out-String
 if ($LASTEXITCODE -eq 0 -and $diag.Trim()) {
     foreach ($line in ($diag.Trim() -split "`r?`n")) { Say $line }
 } else {
-    Fail 'Could not read the diagnostics.'
+    Fail 'Could not read the help report.'
 }
 
 if ($script:Failed) { Finish $root 1 }

@@ -44,9 +44,9 @@ class SetupChecks(unittest.TestCase):
         self.assertTrue(view["ready"])
         self.assertEqual(view["done_count"], view["total"])
         writer = next(s for s in view["steps"] if s["key"] == "writer")
-        self.assertIn("linked", " ".join(writer["proof"]))
+        self.assertIn("signed in and ready", " ".join(writer["proof"]))
         ext = next(s for s in view["steps"] if s["key"] == "extension")
-        self.assertIn("granted", " ".join(ext["proof"]))
+        self.assertIn("Visaly can work on employer sites", " ".join(ext["proof"]))
 
     def test_first_screen_truth_before_profile_or_extension(self):
         view = setupchecks.derive(checks(
@@ -99,7 +99,7 @@ class SetupChecks(unittest.TestCase):
             self.assertTrue(placed["pairing"]["code"])
             words = " ".join(placed["steps"])
             self.assertIn("Developer mode", words)
-            self.assertIn("pairing code", words)
+            self.assertIn("Visaly shows you a code. Click “Copy the code”. Go to the new Visaly page in Chrome. Paste the code in the box. Click Save.", words)
             self.assertNotIn("name and email", words)
 
     def test_paired_hello_records_proof_without_code(self):

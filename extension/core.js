@@ -26,39 +26,35 @@ globalThis.VisalyExtCore = (() => {
     let state, label, detail;
     if (https && tabs) {
       state = "granted";
-      label = "Employer-site access: on (recommended)";
-      detail = "Visaly fills employer forms as they load in this browser, " +
-        "and the panel can see which tab holds which form.";
+      label = "✓ Done. Visaly can work on employer sites.";
+      detail = "Forms fill as they open. Visaly can see tab names, " +
+        "so it knows which form is where.";
     } else if (https && !tabs) {
       state = "partial-https";
-      label = "Employer-site access: on, tab titles off";
-      detail = "Forms fill as they load. The panel cannot see tab titles, " +
-        "so it works best on the tab in front. Granting tab titles is " +
-        "optional and recommended.";
+      label = "Visaly can work on employer sites. Tab names are off.";
+      detail = "Forms fill as they open. Click “Allow tab names " +
+        "only” if you want Visaly to see tab names too.";
     } else if (!https && tabs) {
       state = "partial-tabs";
-      label = "Employer-site access: off, tab titles on";
-      detail = "The panel can see tab titles, but Visaly cannot fill a " +
-        "form until you click “Fill this tab” on it. Grant employer-site " +
-        "access (recommended) and forms fill as they load.";
+      label = "Allow is off. Tab names are on.";
+      detail = "Visaly cannot fill a form until you click “Fill " +
+        "this tab”. Click “Allow Visaly on employer sites” and " +
+        "forms fill as they open.";
     } else if (everGranted) {
       state = "revoked";
-      label = "Employer-site access: turned off";
-      detail = "Access was granted before and has been revoked. “Fill " +
-        "this tab” still works, one click at a time, or grant access " +
-        "again (recommended) so forms fill as they load.";
+      label = "Allow is off.";
+      detail = "You turned Allow off. “Fill this tab” still works. " +
+        "Or click Allow again and forms fill as they open.";
     } else if (declined || asked) {
       state = "declined";
-      label = "Employer-site access: off";
-      detail = "You chose not to grant it, so Visaly fills only the tab " +
-        "you click “Fill this tab” on. You can grant it any time " +
-        "(recommended) so forms fill as they load.";
+      label = "Allow is off.";
+      detail = "“Fill this tab” still works, one click at a time. " +
+        "You can click Allow any time.";
     } else {
       state = "not-asked";
-      label = "Employer-site access: not set up yet";
-      detail = "Recommended: allow Visaly on employer sites so it fills " +
-        "forms as they load in your own Chrome. Chrome asks you to " +
-        "confirm — Visaly cannot grant this itself.";
+      label = "Allow is not on yet.";
+      detail = "Click “Allow Visaly on employer sites”. Then click " +
+        "Allow. Forms then fill as they open.";
     }
     return {state, https, tabs, canAutoFill: https, label, detail,
             recommended: !(https && tabs)};
@@ -72,23 +68,22 @@ globalThis.VisalyExtCore = (() => {
     const status = input && input.status;
     if (!paired) {
       return {state: "unpaired",
-              label: "Not paired yet. Open pairing and paste the code " +
-                     "from Visaly on this computer."};
+              label: "Your code is not in yet. The code is on " +
+                     "the Visaly screen. Copy it there. Paste it " +
+                     "in the box here."};
     }
     if (status === 200) {
       return {state: "ok",
-              label: "Paired. Visaly is answering on this computer."};
+              label: "✓ Done. Visaly is answering on this computer."};
     }
     if (status === 401 || status === 403) {
       return {state: "wrong-code",
-              label: "Visaly answered but refused the pairing code. It " +
-                     "may have been rotated — paste the current code " +
-                     "from: ja forms extension-pairing"};
+              label: "That code did not work. Copy the code on " +
+                     "the Visaly screen. Paste it in the box here."};
     }
     return {state: "down",
-            label: "Paired, but Visaly is not answering. Is the Visaly " +
-                   "app running? Visaly keeps trying when you open this " +
-                   "popup or a form loads."};
+            label: "Visaly is not answering. Is Visaly open on " +
+                   "this computer? Open Visaly, then try again."};
   };
 
   // Bounded injection retry: a tab mid-navigation or a frame being replaced
@@ -110,15 +105,14 @@ globalThis.VisalyExtCore = (() => {
     const text = String(message || "");
     if (/chrome:\/\/|chrome-extension:\/\/|extensions gallery|web store|Cannot access contents of url/i.test(text)) {
       return {kind: "restricted", retryable: false,
-              plain: "Visaly cannot run on this page — browser pages and " +
-                     "the Web Store are off limits. Open the employer's " +
-                     "form and try there."};
+              plain: "Visaly cannot work on this page. Open the " +
+                     "employer's form and try there."};
     }
     if (/missing host permission|not been granted|Cannot access/i.test(text)) {
       return {kind: "no-access", retryable: false,
-              plain: "Visaly does not have access to this site yet. Click " +
-                     "“Fill this tab”, or grant employer-site access " +
-                     "(recommended) so forms fill as they load."};
+              plain: "Visaly cannot work on this site yet. Click " +
+                     "“Fill this tab”, or click “Allow Visaly on " +
+                     "employer sites”."};
     }
     if (/no frame|frame.*(removed|gone)|no tab|tab.*closed|receiving end does not exist/i.test(text)) {
       return {kind: "frame-gone", retryable: true,
@@ -127,13 +121,12 @@ globalThis.VisalyExtCore = (() => {
     }
     if (/content security policy|csp|refused to (load|execute)/i.test(text)) {
       return {kind: "csp", retryable: false,
-              plain: "This page's security policy blocked Visaly. Fill " +
-                     "this form by hand, or open it in Visaly's own " +
-                     "browser from the app."};
+              plain: "This page stopped Visaly. Fill this form " +
+                     "yourself, or open it in Visaly."};
     }
     return {kind: "unknown", retryable: true,
-            plain: "Visaly could not start on this page. Reload the form " +
-                   "and click “Fill this tab” again."};
+            plain: "Visaly could not start on this page. Open the " +
+                   "form again and click “Fill this tab”."};
   };
 
   // Local-only error log shaping: fixed fields only, addresses reduced to

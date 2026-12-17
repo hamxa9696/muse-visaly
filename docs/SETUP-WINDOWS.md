@@ -17,7 +17,7 @@ You need about 15 minutes, once. No administrator password. 8 GB of memory is en
 
 Double-click **Install Visaly** in the Visaly folder, or your helper runs the
 Windows installer (`install.ps1`) for you. It adds anything missing, puts Visaly
-in your user folder, adds the browser part, and makes a **Visaly** shortcut on
+on your computer, adds the browser part, and makes a **Visaly** button on
 your desktop.
 
 Windows may ask **allow this app to make changes?** Click **Yes**. A blue box
@@ -33,32 +33,27 @@ anything wrong.
 
 ## 4. Add Visaly to Chrome
 
-Visaly shows every click on one screen, in order, with still
-pictures that never change by themselves — you switch pictures
-by clicking their names. **Step 1: click “Get the folder ready.”**
-Visaly makes a folder on your computer. Nothing downloads. Nothing
-uploads. It shows **“✓ Folder ready: Visaly-extension”** in your home
-folder and copies the path — you paste it later. **“Show me the
-folder”** opens File Explorer with the folder highlighted, if you want to
-see it first. If you have more than one Chrome profile, Visaly asks once
-which one you use for job sites — before opening anything. Chrome then
-opens only when you click the one button **“Open Manage extensions in my
-Chrome”**, in that exact profile, so Chrome never asks you to pick and no
-separate browser opens; checking again or coming back to the screen never
-reopens it. Then, in order: on the **Manage extensions** page (or get
-there yourself: **⋮ menu top right → Extensions → Manage extensions**, or
-type **chrome://extensions** in the address bar) turn ON **Developer
-mode** in the **top right corner** (just a switch Chrome asks for until
-Visaly is in the Chrome Web Store, and you can turn it off again after),
-click **Load unpacked** at the top left, then in the folder window —
-**this is not an upload and there is no file to pick** — paste the folder
-path Visaly copied for you into the folder box at the bottom, then click
-**Select Folder ONCE** (do not double-click the folder or look inside
-it). Paste the pairing code Visaly shows, and click **Allow Visaly on
-employer sites**. This lets Visaly fill forms in your own Chrome, where
-you are already signed in. You can turn Allow off any time. If Chrome
-ever asks which profile to use or asks you to sign in, close that
-window, do not sign in, and come back to Visaly.
+Visaly shows these steps on one screen, with pictures. Click a
+picture name to see that picture. The picture never changes by
+itself.
+
+1. Click “Get the folder ready”. Visaly makes a folder on your
+   computer. It is named Visaly-extension. You will see
+   “✓ Your folder is ready.” Want to see it? Click “Show me the
+   folder”.
+2. If Visaly asks which Chrome profile you use for job sites,
+   pick it. Then click “Open Manage extensions in my Chrome”.
+3. Turn ON “Developer mode”. Top right corner.
+4. Click “Load unpacked”. Top left. A window opens.
+5. Pick the folder named Visaly-extension. Click “Select Folder” one
+   time. Can't see it? Press Ctrl+V in the bottom box, then Enter.
+6. Visaly shows you a code. Click “Copy the code”. Go to the new Visaly page in Chrome. Paste the code in the box. Click Save.
+7. Click “Allow Visaly on employer sites”. Then click Allow.
+
+Done. Visaly can now fill forms in your Chrome. You can turn
+Allow off any time. You always press Submit yourself. If Chrome
+asks you to sign in, close that window. Do not sign in. Come back
+to Visaly.
 
 ## 5. Final check
 

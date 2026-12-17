@@ -46,10 +46,10 @@ person can copy to you if anything stops.
    never a test browser, never Chrome's profile picker — and shows one
    screen with short lines and still pictures that never change
    by themselves (manual picture tabs only). Step 1 on that screen is
-   "Get the Visaly folder ready": Visaly makes the Visaly-extension
-   folder on the person's computer (nothing downloads, nothing
-   uploads), shows "✓ Folder ready: Visaly-extension" proof, copies the
-   path, and "Show me the folder" reveals it in Finder/File Explorer
+   "Get the folder ready": Visaly makes a folder on the person's
+   computer, named Visaly-extension, shows "✓ Your folder is ready."
+   proof, copies the path for the small paste help line, and
+   "Show me the folder" reveals it in Finder/File Explorer
    only on their click. Chrome opens
    only from the one explicit button "Open Manage extensions in my
    Chrome", once per click — never from polling, check-again or
@@ -58,12 +58,17 @@ person can copy to you if anything stops.
    mode switch in the top right corner of that page (explain it is just
    a switch Chrome requires until Visaly is in the Chrome Web Store, and
    reversible), Load unpacked at the top left, then the folder window:
-   it is not an upload, there is no file to pick, choose the folder named
-   Visaly-extension (path already copied and re-copied on that
-   step; Mac Cmd+Shift+G, paste, Return, Select ONCE — never
-   double-click or look inside; Windows paste into the folder box,
-   Select Folder ONCE), paste the pairing code, then
-   Allow on employer sites. Do every technical part yourself (build/stage,
+   pick the folder named Visaly-extension and click Select /
+   Select Folder one time (small help line only: Mac Cmd+Shift+G,
+   Cmd+V, Return; Windows Ctrl+V in the bottom box, Enter — the
+   path is already copied and re-copied by the "Copy for Ctrl+V"
+   button), then the code step in these exact words: "Visaly
+   shows you a code. Click 'Copy the code'. Go to the new Visaly
+   page in Chrome. Paste the code in the box. Click Save." The
+   code is shown on the Visaly screen, never in the extension;
+   the extension page has an empty box labelled "Paste the code
+   from Visaly here". Then "Allow Visaly on employer sites" and
+   Allow. Never say "pairing" to the person; say "code". Do every technical part yourself (build/stage,
    `ja forms extension-pairing`); never describe this as "just click
    Allow" — each click above is real and only the person can make it.
 6. **Tell Visaly about you** (`about-you`). Guide them one simple question

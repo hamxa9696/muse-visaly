@@ -30,11 +30,11 @@ class FixAndStart(unittest.TestCase):
     def test_steps_in_order_plain_words(self):
         markers = [
             "Step 1 of 6: Updating Visaly",
-            "Step 2 of 6: Running the 29 extension checks",
-            "Step 3 of 6: Retiring the old hand-made launcher",
-            "Step 4 of 6: Pointing the desktop shortcut",
+            "Step 2 of 6: Running the 29 checks",
+            "Step 3 of 6: Tidying the old start files",
+            "Step 4 of 6: Making the desktop Visaly button work",
             "Step 5 of 6: Starting Visaly",
-            "Step 6 of 6: Writing the report",
+            "Step 6 of 6: Writing the help report",
             "Done - now follow Step 1 on screen.",
         ]
         # the Done line lives in the Finish helper defined up top,
@@ -47,11 +47,11 @@ class FixAndStart(unittest.TestCase):
         self.assertIn("git pull --ff-only", self.text)
         self.assertIn("Nothing else was changed", self.text)
 
-    def test_runs_the_29_checks_and_says_pass_or_fail(self):
+    def test_runs_the_29_checks_and_says_all_good_or_wrong(self):
         self.assertIn("tests.test_place_extension", self.text)
         self.assertIn("PYTHONUTF8", self.text)
-        self.assertIn("Checks: PASS", self.text)
-        self.assertIn("Checks: FAIL", self.text)
+        self.assertIn("Checks: all good", self.text)
+        self.assertIn("Checks: something is wrong", self.text)
 
     def test_retires_by_renaming_never_deleting(self):
         self.assertIn("launch_desktop.pyw", self.text)
@@ -74,8 +74,8 @@ class FixAndStart(unittest.TestCase):
     def test_report_saved_with_diagnostics(self):
         self.assertIn("Visaly-fix-log.txt", self.text)
         self.assertIn("extension_place", self.text)
-        self.assertIn("Extension installed:", self.text)
-        self.assertIn("Extension paired:", self.text)
+        self.assertIn("Visaly is in Chrome:", self.text)
+        self.assertIn("Code worked:", self.text)
 
     def test_nothing_destructive(self):
         lowered = self.text.lower()

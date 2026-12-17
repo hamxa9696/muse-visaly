@@ -19,29 +19,29 @@ const refresh = async () => {
   const status = await ask({op: "status"});
   if (!status) {
     $("server-state").textContent =
-      "The extension's background worker did not answer. Reload the " +
-      "extension at chrome://extensions, then reopen this page.";
+      "Visaly in Chrome did not answer. Close this page and open " +
+      "it again.";
     return;
   }
   showPermission(status.permission);
-  $("server-state").textContent = status.serverLabel +
-    (status.paired ? " (port " + status.port + ")" : "");
+  $("server-state").textContent = status.serverLabel;
   if (status.lastInjectFailure) {
-    $("server-state").textContent += " Last page problem: " +
+    $("server-state").textContent += " Last problem: " +
       status.lastInjectFailure.plain;
   }
 };
 (async () => {
   const kept = await chrome.storage.local.get(["port", "token"]);
   if (kept.port) $("port").value = kept.port;
-  if (kept.token) $("token").placeholder = "Paired — paste a new code to re-pair / rotate";
+  if (kept.token) $("token").placeholder =
+    "Your code is saved. Paste a new code only if Visaly shows you one.";
   await refresh();
 })();
 $("save").addEventListener("click", async () => {
   const port = Number($("port").value);
   const token = $("token").value.trim();
   if (!Number.isInteger(port) || port < 1024 || port > 65535) {
-    $("result").textContent = "Port must be a whole number from 1024 to 65535.";
+    $("result").textContent = "That number is wrong. Put it back to 8765.";
     return;
   }
   const kept = await chrome.storage.local.get(["token"]);
@@ -50,7 +50,7 @@ $("save").addEventListener("click", async () => {
   await refresh();
   const status = await ask({op: "status"});
   $("result").textContent = status ? status.serverLabel
-    : "Saved, but the background worker did not answer. Reload the extension.";
+    : "Saved. Close this page and open it again.";
 });
 const request = async (want, grantedWords, declinedWords) => {
   // chrome.permissions.request must come from this click; Chrome shows its
@@ -62,26 +62,24 @@ const request = async (want, grantedWords, declinedWords) => {
 };
 $("grant-recommended").addEventListener("click", () => request(
   {origins: ["https://*/*"], permissions: ["tabs"]},
-  "Granted. Employer forms now fill as they load in this browser, " +
-  "including forms already open. Revoke any time in Chrome's extension settings.",
-  "Not granted. “Fill this tab” still works, one click at a time. " +
-  "You can grant access here whenever you like."));
+  "✓ Done. Visaly can work on employer sites. Forms fill as " +
+  "they open. You can turn Allow off any time.",
+  "Not done. “Fill this tab” still works. You can click Allow " +
+  "here any time."));
 $("grant-all").addEventListener("click", () => request(
   {origins: ["https://*/*"]},
-  "Site access granted. Employer forms now fill as they load in this browser.",
-  "Not granted. “Fill this tab” still works, one click at a time."));
+  "✓ Done. Visaly can work on employer sites.",
+  "Not done. “Fill this tab” still works."));
 $("grant-tabs").addEventListener("click", () => request(
   {permissions: ["tabs"]},
-  "The panel can now see which tab holds which form. Employer-site " +
-  "access is still off, so filling is “Fill this tab” per form — " +
-  "granting employer sites too is recommended.",
-  "Not granted. The panel still works for the tab in front."));
+  "✓ Done. Visaly can see tab names. Allow is still off, so " +
+  "use “Fill this tab” for each form.",
+  "Not done. Visaly still works on the tab in front."));
 $("decline").addEventListener("click", async () => {
   await ask({op: "permission-asked", declined: true});
   $("grant-result").textContent =
-    "Understood. Visaly fills only the tab you click “Fill this tab” " +
-    "on. Grant employer-site access here any time (recommended) so " +
-    "forms fill as they load.";
+    "OK. Visaly fills only when you click “Fill this tab”. " +
+    "You can click Allow here any time.";
   await refresh();
 });
 $("show-log").addEventListener("click", async () => {
@@ -91,7 +89,7 @@ $("show-log").addEventListener("click", async () => {
   $("log").textContent = entries.length
     ? entries.map((e) => new Date(e.at).toLocaleString() + "  " +
         e.kind + "  " + e.detail).join("\n")
-    : "Nothing logged yet.";
+    : "Nothing here yet.";
 });
 // Granted/revoked in Chrome's own settings while this page is open:
 // reflect it at once instead of showing a stale state.
@@ -99,7 +97,7 @@ chrome.permissions.onAdded.addListener(refresh);
 chrome.permissions.onRemoved.addListener(refresh);
 
 document.getElementById("copy-help")?.addEventListener("click", async () => {
-  const words = "Set up the Visaly Chrome extension for me. Read AGENTS.md and docs/SETUP-FOR-AGENTS.md in the Visaly project and follow them. Pair the extension with Visaly on this computer yourself, open my own Chrome profile (never a test browser or Chrome's profile picker), and show me each click only I can make — Developer mode, Load unpacked, choose the folder, Allow — one at a time in plain words, with where it is on screen. Never ask me for a password, code or technical detail.";
+  const words = "Set up Visaly in my Chrome for me. Read AGENTS.md and docs/SETUP-FOR-AGENTS.md in the Visaly project and follow them. Do every technical step yourself. Show me each click only I can make, one at a time, in super simple words: click “Get the folder ready” (Visaly makes a folder on my computer; it is named Visaly-extension), pick my Chrome profile if Visaly asks, click “Open Manage extensions in my Chrome”, turn ON “Developer mode” (top right corner), click “Load unpacked” (top left; a window opens), pick the folder named Visaly-extension and click “Select Folder” one time, show me the code on the Visaly screen so I can click “Copy the code”, go to the new Visaly page in Chrome, paste the code in the box and click Save, then click “Allow Visaly on employer sites” and Allow. Never ask me for a password, code or technical detail.";
   const out = document.getElementById("copy-result");
   try { await navigator.clipboard.writeText(words); out.textContent = "Copied — paste it to Claude Code or Codex."; }
   catch { out.textContent = words; }

@@ -156,14 +156,16 @@ and no test browser opens in the normal flow. Chrome opens ONLY from the
 one explicit button "Open Manage extensions in my Chrome", exactly once
 per click: preparing, polling, auto-advance, check-again and re-entering
 the screen never launch it, and the launch record is kept on disk (the
-guide's "Copy diagnostics" button shares profile names/directories and
+guide's "Copy help report" button shares profile names/directories and
 launch times/arguments only — no emails, cookies or history). The
 Developer-mode step teaches the route with animated frames (⋮ menu →
 Extensions → Manage extensions, then the switch in the top right
-corner), and the folder step says plainly that it is not an upload,
-there is no file to pick, Select is clicked ONCE and the folder is
-never double-clicked or opened; the path is re-copied when that step is
-entered and from a "Copy folder path again" button. The staged folder
+corner), and the folder step says "Pick the folder named
+Visaly-extension. Click Select / Select Folder one time." with a
+small paste help line only; the path is re-copied from the
+"Copy for Ctrl+V" / "Copy for Cmd+V" button. The code step says
+the code is on the Visaly screen and the extension box is empty;
+never say "pairing" to the person. The staged folder
 is revealed in Finder/Explorer only from the explicit "Show me the
 folder" button, never by itself. Profile names come from
 Chrome's Local State so the person can recognise theirs; email addresses

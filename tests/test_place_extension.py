@@ -80,11 +80,13 @@ class PlaceExtension(unittest.TestCase):
         words = "\n".join(place.steps(Path("/tmp/Visaly-extension"), True))
         self.assertIn("Developer mode", words)
         self.assertIn("Load unpacked", words)
-        # Current truthful wording (Bit 40); the old "already copied"
-        # line is gone on every system.
-        self.assertIn("Path copied", words)
-        self.assertIn("does not let any script install", words)
+        # Super simple wording: no jargon, exact code direction.
+        self.assertIn("✓ Your folder is ready.", words)
+        self.assertIn("Visaly shows you a code", words)
+        self.assertIn("Paste the code in the box. Click Save.", words)
         self.assertIn("Allow Visaly on employer sites", words)
+        for banned in ("Path copied", "pairing", "home folder"):
+            self.assertNotIn(banned, words)
 
     def test_wrappers_exist_for_mac_and_windows(self):
         self.assertIn("place_extension.py",
@@ -125,7 +127,7 @@ class PortalButton(unittest.TestCase):
         # Preparing never opens Chrome — not even the store listing.
         self.assertFalse(result["opened"])
         helper.return_value.open_extensions_page.assert_not_called()
-        self.assertIn("Open Manage extensions in my Chrome",
+        self.assertIn("Open Visaly in the Chrome Web Store",
                       result["steps"][0])
 
     def test_portal_endpoint_rejects_arbitrary_input_and_needs_header(self):
@@ -140,7 +142,7 @@ class PortalButton(unittest.TestCase):
         self.assertIn('request.headers.get("x-visaly-app") != "1"', app_py)
         ui = (ROOT / "web/src/components/ExtensionInstall.tsx").read_text("utf-8")
         self.assertIn("Add Visaly to Chrome", ui)
-        self.assertIn("Choose your Chrome profile", ui)
+        self.assertIn("Pick your Chrome profile", ui)
         for page in ("Setup.tsx", "Settings.tsx"):
             self.assertIn("ExtensionInstall",
                           (ROOT / "web/src/pages" / page).read_text("utf-8"))
@@ -258,35 +260,30 @@ class ChromeProfiles(unittest.TestCase):
     def test_steps_one_truthful_sequence_per_system(self):
         mac = "\n".join(place.steps(Path("/Users/t/Visaly-extension"),
                                     True, "mac", "Work"))
-        self.assertIn("“Work” Chrome profile", mac)
-        self.assertIn("Cmd+Shift+G", mac)
-        self.assertIn("Manage extensions", mac)
-        self.assertIn("top right corner", mac)
-        self.assertIn("not an upload", mac)
-        self.assertIn("no file to pick", mac)
-        self.assertIn("Select ONCE", mac)
-        self.assertIn("Do not double-click", mac)
-        self.assertIn("just a switch Chrome", mac)
-        self.assertIn("Chrome Web Store", mac)
-        self.assertIn("pairing code", mac)
-        self.assertIn("1. Get the Visaly folder ready", mac)
-        self.assertIn("Nothing downloads. Nothing uploads.", mac)
-        self.assertIn("✓ Folder ready: Visaly-extension", mac)
-        self.assertIn("paste it in step 5", mac)
-        self.assertIn("5. Choose the folder named Visaly-extension", mac)
-        self.assertIn("press Return", mac)
+        self.assertIn("Your “Work” profile opens.", mac)
+        self.assertIn("Cmd+Shift+G, then Cmd+V, then Return", mac)
+        self.assertIn("Turn ON “Developer mode”. Top right corner.", mac)
+        self.assertIn("Click “Load unpacked”. Top left. A window opens.", mac)
+        self.assertIn("Pick the folder named Visaly-extension.", mac)
+        self.assertIn("Click “Select” one time.", mac)
+        self.assertIn("1. Click “Get the folder ready”. Visaly makes a folder on", mac)
+        self.assertIn("It is named Visaly-extension.", mac)
+        self.assertIn("✓ Your folder is ready.", mac)
+        self.assertIn("Visaly shows you a code. Click “Copy the code”.", mac)
+        self.assertIn("Go to the new Visaly page in Chrome.", mac)
+        self.assertIn("Paste the code in the box. Click Save.", mac)
         win = "\n".join(place.steps(Path(r"C:\Users\t\Visaly-extension"),
                                     True, "windows", "Work"))
         # Windows key wording: Enter, never Return.
-        self.assertIn("press Enter", win)
+        self.assertIn("then Enter", win)
         self.assertNotIn("Return", win)
-        self.assertIn("Select Folder", win)
-        self.assertIn("folder box at the bottom", win)
-        self.assertIn("not an upload", win)
-        self.assertIn("Select Folder ONCE", win)
+        self.assertIn("Click “Select Folder” one time.", win)
+        self.assertIn("Press Ctrl+V in the bottom box, then Enter.", win)
         for words in (mac, win):
-            self.assertNotIn("write your name and email", words)
-            self.assertNotIn("three clicks", words)
+            for banned in ("pairing", "Path copied", "home folder",
+                           "not an upload", "write your name and email",
+                           "three clicks"):
+                self.assertNotIn(banned, words)
 
 
 class GuidedPlace(unittest.TestCase):
@@ -475,20 +472,26 @@ class GuidedPlace(unittest.TestCase):
         self.assertIn("The picture never changes by itself", ui)
         self.assertEqual(ui.count("data-picture="), 1)
         # Short plain lines naming every place to click.
-        for words in ("Get the Visaly folder ready", "Get the folder ready",
-                      "Nothing downloads. Nothing uploads.",
-                      "✓ Folder ready: Visaly-extension",
-                      "Prepare again", "Show me the folder",
+        for words in ("Click “Get the folder ready”",
+                      "Visaly makes a folder on your computer. It is named Visaly-extension.",
+                      "✓ Your folder is ready.",
+                      "Make the folder again", "Show me the folder",
                       "prepare-folder", "show-folder", "explicit_show",
-                      "Choose the folder named Visaly-extension",
+                      "Pick the folder named Visaly-extension",
                       "Open Manage extensions in my Chrome", "explicit_open",
                       "Turn ON “Developer mode”", "Top right corner",
-                      "Click “Load unpacked”", "Top left",
-                      "Not an upload", "Select",
-                      "Paste the pairing code", "Allow Visaly on employer sites",
-                      "Choose your Chrome profile",
-                      "Copy folder path", "copy-path",
-                      "Copy diagnostics to send for help",
+                      "Click “Load unpacked”", "Top left. A window opens.",
+                      "Can't see it? Press Ctrl+V in the bottom box, then Enter.",
+                      "Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return.",
+                      "Visaly shows you a code. Click “Copy the code”. Go to the new Visaly page in Chrome. Paste the code in the box. Click Save.",
+                      "Visaly screen", "Chrome page",
+                      "code on the Visaly screen → box on the Chrome page",
+                      "Paste the code from Visaly here",
+                      "Click “Allow Visaly on employer sites”",
+                      "Then click Allow.",
+                      "Pick your Chrome profile",
+                      "Copy for", "copy-path",
+                      "Copy help report",
                       "useReducedMotion"):
             self.assertIn(words, ui)
         # Visaly buttons do not mimic Chrome's buttons.

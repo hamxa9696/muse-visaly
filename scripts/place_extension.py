@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Place the Visaly extension into the candidate's own Chrome — as far as
-Chrome allows a script to go, and no further.
+"""Add Visaly to Chrome, one click at a time — as far as Chrome
+allows a script to go, and no further.
 
 What this does automatically:
   1. rebuilds the extension bundle (extension/build.py) so it is fresh;
@@ -110,10 +110,10 @@ def stage(destination=None, build=True, runner=None):
         shutil.copyfile(EXTENSION / name, target)
     manifest = json.loads((destination / "manifest.json").read_text("utf-8"))
     if manifest.get("name") != NAME or manifest.get("manifest_version") != 3:
-        raise SystemExit("Staged extension does not look like Visaly — stopped.")
+        raise SystemExit("Visaly could not make the folder. Stopped.")
     missing = [n for n in FILES if not (destination / n).is_file()]
     if missing:
-        raise SystemExit(f"Staged extension is missing {missing} — stopped.")
+        raise SystemExit("Visaly could not make the folder. Stopped.")
     return destination
 
 
@@ -433,91 +433,64 @@ def visaly_answering(port=8765, opener=None):
 
 
 def steps(staged, copied, system=None, profile_name=None):
-    """The one truthful sequence, in plain words, one click at a time.
+    """The one sequence, in super simple words, one click at a time.
 
-    The same words appear in the portal guide, Settings and the docs:
-    get the Visaly folder ready (Visaly makes it on your computer;
-    nothing downloads, nothing uploads) -> choose your Chrome profile
-    (only if you have several) -> Developer mode on -> Load unpacked
-    -> choose the folder named Visaly-extension -> pair -> Allow on
-    employer sites -> done. Chrome requires each of
-    these clicks until Visaly is in the Chrome Web Store.
+    The same words appear in the portal guide, Settings and the docs.
+    The small "Can't see it?" line is help only, never the main step:
+    the folder is already copied, so one paste finds it. Only when
+    copying failed does that line name where the folder is.
     """
     system = system or system_name()
     if system == "mac":
-        paste = ("This is not an upload and there is no file to pick. "
-                 "In the folder window, press Cmd+Shift+G, paste the "
-                 "copied path, press Return so the Visaly-extension "
-                 "folder is highlighted, then click Select ONCE. Do not "
-                 "double-click the folder and do not look inside it."
-                 if copied else
-                 "This is not an upload and there is no file to pick. "
-                 f"In the folder window, press Cmd+Shift+G, type {staged}, "
-                 "press Return so the Visaly-extension folder is "
-                 "highlighted, then click Select ONCE. Do not "
-                 "double-click the folder and do not look inside it.")
-    elif system == "windows":
-        paste = ("This is not an upload and there is no file to pick. "
-                 "In the folder window, paste the copied path into the "
-                 "folder box at the bottom, then click Select Folder "
-                 "ONCE. Do not double-click the folder and do not look "
-                 "inside it."
-                 if copied else
-                 "This is not an upload and there is no file to pick. "
-                 f"In the folder window, type {staged} into the folder "
-                 "box at the bottom, then click Select Folder ONCE. Do "
-                 "not double-click the folder and do not look inside it.")
+        select = "Select"
+        help_line = ("Can't see it? Press Cmd+Shift+G, then Cmd+V, "
+                     "then Return." if copied else
+                     "Can't see it? Press Cmd+Shift+G, type "
+                     f"{staged}, then press Return.")
     else:
-        paste = ("This is not an upload and there is no file to pick. "
-                 "Choose the one folder called Visaly-extension"
-                 + (" — its path is already copied, just paste it."
-                    if copied else f" — it is at {staged}.")
-                 + " Click Select ONCE; do not double-click it or look "
-                   "inside it.")
-    where = (f" in your “{profile_name}” Chrome profile"
-             if profile_name else " in your own Chrome")
+        select = "Select Folder"
+        help_line = ("Can't see it? Press Ctrl+V in the bottom box, "
+                     "then Enter." if copied else
+                     "Can't see it? Type this in the bottom box, "
+                     f"then Enter: {staged}")
+    profile_line = ([f"     Your “{profile_name}” profile opens."]
+                    if profile_name else [])
     return [
         "",
         "🧩  Add Visaly to Chrome — one click at a time",
-        "    Chrome does not let any script install an extension by",
-        "    itself; that is Chrome protecting you.",
         "",
-        "  1. Get the Visaly folder ready. Visaly makes a folder on",
-        "     your computer. Nothing downloads. Nothing uploads.",
-        f"     ✓ Folder ready: Visaly-extension ({staged})",
-        "     Path copied — you will paste it in step 5.",
-        f"  2. Open Manage extensions{where}: click the ⋮ menu at",
-        "     the top right, then Extensions, then Manage extensions.",
-        "     (Or click the address bar, type chrome://extensions, and",
-        f"     press {'Return' if system == 'mac' else 'Enter'}.)",
-        "  3. Turn ON “Developer mode” in the top right corner of",
-        "     Manage extensions. It is just a switch Chrome",
-        "     asks for until Visaly is in the Chrome Web Store. You can",
-        "     turn it off again afterwards.",
-        "  4. Click “Load unpacked” (top left of Manage extensions).",
-        f"  5. Choose the folder named Visaly-extension. {paste}",
-        "  6. Visaly appears in Chrome and opens its set-up page. Paste",
-        "     the pairing code Visaly shows you, then click Save.",
-        "  7. Click “Allow Visaly on employer sites”, then Allow when",
-        "     Chrome asks. You can turn this off any time.",
+        "  1. Click “Get the folder ready”. Visaly makes a folder on",
+        "     your computer. It is named Visaly-extension.",
+        "     ✓ Your folder is ready.",
+        "  2. Click “Open Manage extensions in my Chrome”.",
+        *profile_line,
+        "  3. Turn ON “Developer mode”. Top right corner.",
+        "  4. Click “Load unpacked”. Top left. A window opens.",
+        "  5. Pick the folder named Visaly-extension.",
+        f"     Click “{select}” one time.",
+        f"     {help_line}",
+        "  6. Visaly shows you a code. Click “Copy the code”.",
+        "     Go to the new Visaly page in Chrome.",
+        "     Paste the code in the box. Click Save.",
+        "  7. Click “Allow Visaly on employer sites”. Then click Allow.",
         "",
-        "  That is all. Afterwards, check it worked:",
+        "  Done? Check it worked:",
         "     python3 scripts/place_extension.py --check",
         "  (Windows: py scripts\\place_extension.py --check)",
         "",
     ]
 
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true",
-                        help="verify the extension is in Chrome and Visaly answers")
+                        help="check Visaly is in Chrome")
     parser.add_argument("--test-profile", action="store_true",
-                        help="throwaway Chrome profile with the extension loaded")
+                        help="open a test Chrome with Visaly in it")
     parser.add_argument("--no-open", action="store_true",
-                        help="stage and print steps without opening Chrome")
+                        help="make the folder and print the steps; "
+                             "do not open Chrome")
     parser.add_argument("--stage-dir", type=Path,
-                        help="where to stage (default ~/Visaly-extension)")
+                        help="where to make the folder (for testing)")
     parser.add_argument("--list-profiles", action="store_true",
                         help="list your Chrome profiles (names only)")
     parser.add_argument("--profile",
@@ -528,7 +501,7 @@ def main(argv=None):
     profiles = chrome_profiles()
     if args.list_profiles:
         if not profiles:
-            print("No Chrome profiles found yet. Open Chrome once, "
+            print("No Chrome profiles yet. Open Chrome once, "
                   "then run this again.")
         for profile in profiles:
             print(f"  {profile['name']}  (use: --profile "
@@ -544,27 +517,26 @@ def main(argv=None):
     elif len(profiles) == 1:
         chosen = profiles[0]
     staged = stage(args.stage_dir)
-    print(f"✅ Folder ready: Visaly-extension ({staged})")
+    print("✓ Your folder is ready.")
     chrome = find_chrome(system)
     if args.check:
         hits = installed_in_chrome(
             staged,
             profile_directory=chosen['directory'] if chosen else None)
         if hits:
-            for hit in hits:
-                print(f"✅ In Chrome: profile “{hit['profile']}” "
-                      f"(id {hit['id']}, path {hit['path']})")
+            print("✓ Done. Visaly is in Chrome.")
         else:
-            print("⏳ Not in Chrome yet — do the clicks below, one at a time.")
-        print("✅ Visaly is answering on this computer."
+            print("Visaly is not in Chrome yet. Do the steps below.")
+        print("✓ Visaly is open on this computer."
               if visaly_answering() else
-              "⏳ Visaly is not answering yet — start it, then pair in Options.")
+              "Visaly is not open yet. Start Visaly, then paste "
+              "your code in Chrome.")
         if not hits:
             print("\n".join(steps(staged, copy_to_clipboard(str(staged), system),
                                   system, chosen["name"] if chosen else None)))
         return 0 if hits else 2
     if not chrome and not args.no_open:
-        print("⏳ Chrome was not found in the usual places. Install Google "
+        print("Chrome is not on this computer yet. Install Google "
               "Chrome, then run this again.")
         print("\n".join(steps(staged, copy_to_clipboard(str(staged), system),
                               system, chosen["name"] if chosen else None)))
@@ -574,8 +546,7 @@ def main(argv=None):
                       ["--load-extension=.../Visaly-extension"],
                       url="chrome://extensions")
         profile = launch_test_profile(chrome, staged)
-        print(f"🧪 Test Chrome opened with the extension loaded "
-              f"(throwaway profile {profile}; your own Chrome untouched).")
+        print("🧪 Test Chrome opened. Your own Chrome was not touched.")
         return 0
     if chosen is None and len(profiles) > 1 and not args.no_open:
         print("👆 You have more than one Chrome profile. Which one do "
@@ -593,7 +564,7 @@ def main(argv=None):
                       profile_directory=chosen["directory"] if chosen else None)
         open_extensions_page(
             chrome, chosen["directory"] if chosen else None)
-        print("🌐 Chrome opened at its extensions page"
+        print("🌐 Chrome is open"
               + (f", in your “{chosen['name']}” profile." if chosen
                  else "."))
     print("\n".join(steps(staged, copied, system,

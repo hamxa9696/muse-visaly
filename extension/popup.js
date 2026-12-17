@@ -11,15 +11,13 @@ let lastStatus = null;
 const show = (status) => {
   lastStatus = status;
   $("build").textContent = status ? status.build : "";
-  $("status").textContent = status ? status.serverLabel +
-      (status.paired && status.server === "ok" ? " (port " + status.port + ")" : "")
-    : "Visaly's background worker did not answer. Reload the extension " +
-      "at chrome://extensions.";
+  $("status").textContent = status ? status.serverLabel
+    : "Visaly in Chrome did not answer. Close this and try again.";
   const permission = status && status.permission;
   $("perm").textContent = permission ? permission.label + ". " +
     (permission.canAutoFill
-      ? "Forms fill as they load."
-      : "“Fill this tab” fills one form per click.") : "";
+      ? "Forms fill as they open."
+      : "Click “Fill this tab” for one form.") : "";
   // Offer the recommended grant whenever it is not fully in place.
   $("grant").hidden = !permission || permission.state === "granted";
   $("fill").disabled = !(status && status.paired && status.reachable);
@@ -31,9 +29,9 @@ $("fill").addEventListener("click", async () => {
   $("fill").disabled = true;
   const reply = await ask({op: "fill-tab", tabId: tab.id, url: tab.url});
   $("status").textContent = reply && reply.ok
-    ? "Visaly is looking at this page. If it is a form Visaly opened, it fills here."
+    ? "Visaly is looking at this page. If Visaly opened this form, it fills here."
     : (reply && reply.plain) ||
-      "Visaly could not run on this page. Browser pages and the Web Store are off limits.";
+      "Visaly cannot work on this page.";
   $("fill").disabled = !(lastStatus && lastStatus.paired && lastStatus.reachable);
 });
 $("grant").addEventListener("click", async () => {
@@ -42,7 +40,7 @@ $("grant").addEventListener("click", async () => {
   await ask({op: "permission-asked", declined: !granted});
   show(await ask({op: "status"}));
   if (!granted) {
-    $("perm").textContent += " Not granted — “Fill this tab” still works.";
+    $("perm").textContent += " Allow is off. “Fill this tab” still works.";
   }
 });
 $("panel").addEventListener("click", async () => {

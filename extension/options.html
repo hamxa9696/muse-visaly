@@ -1,65 +1,51 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Visaly pairing</title>
+<html lang="en"><head><meta charset="utf-8"><title>Visaly</title>
 <link rel="stylesheet" href="extension.css"></head>
 <body class="options">
-<header><b>Visaly in your own Chrome</b></header>
-<p>This extension talks only to Visaly running on this computer
-(127.0.0.1). It loads no remote code and sends nothing anywhere else.
-It fills application forms Visaly prepared and never presses Submit —
-you check every answer and submit yourself.</p>
+<header><b>Visaly in your Chrome</b></header>
+<p>Visaly talks only to Visaly on this computer. It fills forms for
+you. It never presses Submit. You check every answer. You press
+Submit yourself.</p>
 
-<h2>Want Claude Code or Codex to do this for you?</h2>
-<p>Copy these words and paste them to Claude Code or Codex. They do the
-technical parts and shows you each click only you can make, one at a time.</p>
+<h2>Want Claude Code or Codex to help?</h2>
+<p>Copy these words. Paste them to Claude Code or Codex.</p>
 <button id="copy-help" type="button">Copy help words</button>
 <p id="copy-result" aria-live="polite"></p>
 
-<h2>Step 1 — Pair with Visaly on this computer</h2>
-<p>Run Visaly, then <code>ja forms extension-pairing</code> in a terminal
-and paste the port and code here. If the code is ever rotated
-(<code>ja forms extension-pairing --rotate</code>), paste the new code
-here to re-pair; the old code stops working at once.</p>
-<label>Port <input id="port" type="number" min="1024" max="65535" value="8765"></label>
-<label>Pairing code <input id="token" type="password" autocomplete="off"
-  placeholder="Paste the code from: ja forms extension-pairing"></label>
-<button id="save" type="button">Save and test</button>
+<h2>1. Paste the code from Visaly here</h2>
+<p>The code is on the Visaly screen. It is not on this page.
+Click “Copy the code” on the Visaly screen. Paste the code in
+the box here. Click Save.</p>
+<label>Number (leave it as it is) <input id="port" type="number" min="1024" max="65535" value="8765"></label>
+<label>Paste the code from Visaly here <input id="token" type="password" autocomplete="off"
+  placeholder="Paste the code in the box"></label>
+<button id="save" type="button">Save</button>
 <p id="result" aria-live="polite"></p>
 
-<h2>Step 2 — Allow Visaly on employer sites (recommended)</h2>
-<p><b>Recommended default: grant this.</b> With employer-site access,
-Visaly fills forms <b>as they load</b> in this, your own Chrome — your
-profile, your sign-ins, your cookies — instead of waiting for a click on
-every form. That is the whole point of the extension.</p>
-<p>Chrome requires <b>you</b> to grant this: no extension can grant
-itself site access silently, and Visaly does not try. One click below,
-Chrome shows its own confirmation, and you can revoke it any time (see
-below). Without it, nothing breaks — Visaly fills only the one tab you
-click “Fill this tab” on, one explicit click at a time.</p>
-<p id="perm-state" aria-live="polite">Checking site access…</p>
-<button id="grant-recommended" type="button">Allow Visaly on employer sites + tab titles (recommended)</button>
-<button id="grant-all" type="button" class="quiet">Allow employer sites only (https)</button>
-<button id="grant-tabs" type="button" class="quiet">Allow tab titles only</button>
-<button id="decline" type="button" class="quiet">Not now — I'll click “Fill this tab” each time</button>
+<h2>2. Allow Visaly on employer sites</h2>
+<p>Click the big button. Then click Allow. Visaly can then fill
+forms as they open. You can turn this off any time. If you do not
+click Allow, Visaly fills only when you click “Fill this tab”.</p>
+<p id="perm-state" aria-live="polite">Checking…</p>
+<button id="grant-recommended" type="button">Allow Visaly on employer sites</button>
+<p class="tip">The big button also lets Visaly see tab names, so it
+knows which form is where.</p>
+<button id="grant-all" type="button" class="quiet">Allow employer sites only</button>
+<button id="grant-tabs" type="button" class="quiet">Allow tab names only</button>
+<button id="decline" type="button" class="quiet">Not now</button>
 <p id="grant-result" aria-live="polite"></p>
-<p class="tip">What each grant means: <b>employer sites (https)</b> lets
-Visaly put its filler into employer form pages as they load; it still
-only fills forms Visaly on this computer prepared, and answers never
-leave this computer. <b>Tab titles</b> lets the side panel see which tab
-holds which form, across windows. Visaly asks for no cookies, history,
-downloads or web-request access, and its only standing host access is
-127.0.0.1.</p>
-<h3>Revoking access</h3>
-<p>Any time: Chrome menu → Extensions → Visaly form filler → Site
-access → choose “On click”, or remove the extension entirely. Visaly
-notices the change at once, stops auto-filling, and “Fill this tab”
-keeps working. Grant again here whenever you like.</p>
+<p class="tip">Visaly does not read your emails. It does not read
+your passwords. Your answers stay on this computer.</p>
+<h3>Turn Allow off</h3>
+<p>Chrome menu → Extensions → Visaly form filler → Site access →
+“On click”. Or take Visaly out of Chrome. “Fill this tab” still
+works.</p>
 
-<h2>When something does not work</h2>
+<h2>Something wrong?</h2>
 <p id="server-state" aria-live="polite"></p>
-<p class="tip">Visaly keeps a short log on this computer only (last 100
-events, no answers, no addresses with codes, nothing sent anywhere) so
-failures are said plainly instead of silently.</p>
-<button id="show-log" type="button" class="quiet">Show the local log</button>
+<p class="tip">Visaly keeps a short list on this computer of what
+went wrong. Nothing is sent anywhere.</p>
+<button id="show-log" type="button" class="quiet">Show the list</button>
 <pre id="log" hidden></pre>
 <script src="core.js"></script>
 <script src="options.js"></script>

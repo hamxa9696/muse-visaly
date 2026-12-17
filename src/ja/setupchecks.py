@@ -171,62 +171,56 @@ def derive(checks):
     steps = [
         _step("computer", "done" if computer_done else "needs_you",
               "system" if computer_done else "you",
-              [f"System check ran just now on {checks['os']}.",
-               f"Python {checks['python']} is ready." if checks["python_ready"]
-               else f"Python {checks['python']} is too old; Visaly needs 3.11 or newer.",
-               (f"Chrome answered: {checks['chrome']['version']}."
-                if checks["chrome"]["answered"] else
-                "Chrome was found on this computer." if checks["chrome"]["found"]
-                else "Chrome was not found yet.")],
-              None if computer_done else "Install Google Chrome, then press Check again."),
+              ["✓ Done. Visaly checked this computer."
+               if computer_done else "Visaly checked this computer.",
+               ("Chrome is on this computer."
+                if checks["chrome"]["found"]
+                else "Chrome is not on this computer yet."),
+               *([] if checks["python_ready"] else
+                 ["This computer needs a newer Python. Ask your helper."])],
+              None if computer_done else
+              "Install Google Chrome, then click Check again."),
         _step("install", "done", "system",
-              ["Visaly is installed and running — this page is served by it.",
-               (f"Form database v{db['installed_version']} imported "
-                f"({db['shipped_entries']} structure lessons)."
-                if db.get("installed_version") else
-                f"Form database v{db.get('shipped_version')} ships with Visaly "
-                f"({db.get('shipped_entries', 0)} structure lessons); it imports "
-                "when your profile is created.")]),
+              ["✓ Done. Visaly is on this computer and running."]),
         _step("writer", "done" if checks["writer_linked"] else "needs_you",
               "system" if checks["writer_linked"] else "you",
-              [*(f"{w['label']} answered ({w['version']}) and sign-in was found — linked."
+              [*(f"✓ Done. {w['label']} is signed in and ready."
                  if w["linked"] else
-                 f"{w['label']} answered ({w['version']}), but sign-in is not proven yet."
+                 f"{w['label']} is here, but you are not signed in yet."
                  if w["found"] and w["answered"] else
-                 f"{w['label']} was found but did not answer the quick test."
-                 if w["found"] else f"{w['label']} was not found on this computer."
+                 f"{w['label']} did not answer. Try again."
+                 if w["found"] else f"{w['label']} is not on this computer yet."
                  for w in writers.values()),
-               ("Free local writer is ready." if checks["local_writer"].get("state") == "ready"
-                else "Free local writer is not set up.")],
+               ("The free writer on this computer is ready."
+                if checks["local_writer"].get("state") == "ready"
+                else "The free writer on this computer is not set up.")],
               None if checks["writer_linked"] else
-              ("Sign in to Claude Code or Codex once, then press Check again."
-               if found else "Install Claude Code or Codex, sign in once, then press Check again.")),
+              ("Sign in to Claude Code or Codex once, then click Check again."
+               if found else "Install Claude Code or Codex, sign in once, then click Check again.")),
         _step("app", "done", "system",
-              ["Visaly answered this check just now on this computer."]),
+              ["✓ Done. Visaly is open on this computer."]),
         _step("extension",
               "done" if ext.get("installed") and ext.get("paired")
               and permission.get("state") == "granted"
               else "needs_you", "you",
-              [("✓ Folder ready: Visaly-extension "
-                + (ext.get("folder_where") or "on your computer") + "."
+              [("✓ Done. Your folder is ready."
                 if ext.get("folder_ready") or ext.get("installed")
-                else "Folder not made yet — Step 1 in the guide makes it. "
-                     "Nothing downloads. Nothing uploads."),
-               ("Visaly is installed in Chrome"
-                + (f", in your “{ext['chosen_profile']['name']}” profile"
-                   if ext.get("chosen_profile") and ext.get("installed_in_chosen")
-                   else "") + "."
+                else "Your folder is not ready yet. Click “Get the folder "
+                     "ready” in the guide below."),
+               ("✓ Done. Visaly is in Chrome."
                 if ext.get("installed") else "Visaly is not in Chrome yet."),
-               (f"Extension paired and last said hello {seen.get('at')}."
-                if ext.get("paired") else "Extension has not paired with Visaly yet."),
-               ("Employer-site access: granted." if permission.get("state") == "granted"
-                else "Employer-site access: not proven yet — the guide below shows the Allow click."
-                if ext.get("paired") else "Employer-site access comes after pairing, in the guide below.")],
+               ("✓ Done. Visaly in Chrome said hello."
+                if ext.get("paired")
+                else "Visaly in Chrome has not said hello yet."),
+               ("✓ Done. Visaly can work on employer sites."
+                if permission.get("state") == "granted"
+                else "Allow is not on yet. The guide below shows the Allow click."
+                if ext.get("paired") else "Allow comes last, in the guide below.")],
               None if ext.get("installed") and ext.get("paired")
               and permission.get("state") == "granted"
-              else "Follow the guide below: Step 1 gets the Visaly folder ready on your computer, then one click at a time in your own Chrome, with a picture of where to click."),
+              else "Follow the guide below, one click at a time."),
         _step("about-you", "done" if profile_done else "needs_you", "you",
-              [("Your profile is complete and confirmed." if profile_done else
+              [("✓ Done. Visaly knows about you." if profile_done else
                 "Your name and email are saved; finish the sections below."
                 if started else "Start with your name and email below."),
                *[f"{label}: {'done' if psteps.get(key) else 'not yet'}."
@@ -237,7 +231,7 @@ def derive(checks):
     ]
     ready = all(s["state"] == "done" for s in steps)
     steps.append(_step("check", "done" if ready else "waiting", "system",
-                       ["Every check above passed. Visaly is ready."
+                       ["✓ Done. Visaly is ready."
                         if ready else
                         "This turns green by itself when every step above is Done."]))
     for i, step in enumerate(steps):

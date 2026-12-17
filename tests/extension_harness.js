@@ -116,9 +116,9 @@ function makeWorld(shared) {
         core.permissionState({tabs: true}).canAutoFill === false);
   check("perm_declined", state({asked: true, declined: true}) === "declined");
   check("perm_revoked", state({asked: true, everGranted: true}) === "revoked");
-  check("perm_recommended_wording",
-        /recommended/i.test(core.permissionState({}).detail) &&
-        /cannot grant/i.test(core.permissionState({}).detail));
+  check("perm_simple_wording",
+        /allow is not on yet/i.test(core.permissionState({}).label) &&
+        /then click allow/i.test(core.permissionState({}).detail));
   check("server_states",
         core.serverState({paired: false}).state === "unpaired" &&
         core.serverState({paired: true, status: 200}).state === "ok" &&
@@ -204,7 +204,7 @@ function makeWorld(shared) {
   const csp = await world.message(
     {op: "fill-tab", tabId: 55, url: "https://jobs.example.com/e"});
   check("inject_csp_plain_no_retry", csp.reply.ok === false &&
-        csp.reply.kind === "csp" && /security policy blocked/i.test(csp.reply.plain),
+        csp.reply.kind === "csp" && /this page stopped visaly/i.test(csp.reply.plain),
         csp.reply);
   status = (await world.message({op: "status"})).reply;
   check("inject_failure_in_status", status.lastInjectFailure &&
@@ -224,7 +224,7 @@ function makeWorld(shared) {
   world.fetchBehaviour = () => ({status: 401, json: async () => ({})});
   status = (await world.message({op: "status"})).reply;
   check("status_wrong_code", status.server === "wrong-code" &&
-        /rotated/i.test(status.serverLabel), status);
+        /copy the code on the visaly screen/i.test(status.serverLabel), status);
 
   // --- token rotation: storage change re-tests with the new code, unlogged ---
   world.fetchBehaviour = () => ({status: 200, json: async () => ({})});
