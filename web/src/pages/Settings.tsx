@@ -2,6 +2,7 @@ import { useState } from "react";
 import { KeyRound, PenLine, ShieldCheck, Shapes } from "lucide-react";
 import { api, useApi } from "../api";
 import { PageHeader, Spinner, useToast } from "../components/ui";
+import ExtensionInstall from "../components/ExtensionInstall";
 import WriterPicker from "../components/WriterPicker";
 
 type Settings = {
@@ -157,6 +158,7 @@ export default function SettingsPage() {
   return (
     <div className="max-w-3xl">
       <PageHeader title="Settings" sub="How Visaly searches and applies" />
+      <ExtensionInstall />
       <section className="card mb-4 p-5">
         <h2 className="mb-1 flex items-center gap-2 font-semibold"><ShieldCheck className="size-4 text-teal" />Applying</h2>
         <p className="text-sm text-muted">

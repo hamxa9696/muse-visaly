@@ -1634,6 +1634,24 @@ def setup_guide_done(body: dict = Body(...)):
         fail(str(error))
 
 
+@app.get("/api/setup/extension")
+def setup_extension_status():
+    from .. import extension_place
+
+    return extension_place.status(state.folder())
+
+
+@app.post("/api/setup/extension/place")
+def setup_extension_place(body: dict = Body(default={})):
+    """Portal button: stage/build the extension, copy its folder path,
+    open Chrome. No request value reaches a command or a path."""
+    from .. import extension_place
+
+    if body:
+        fail("Nothing to choose here — Visaly does this step itself.")
+    return extension_place.place(state.folder())
+
+
 @app.get("/api/setup/inference")
 def setup_inference():
     from .. import infer

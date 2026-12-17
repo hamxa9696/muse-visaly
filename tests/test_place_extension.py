@@ -93,3 +93,46 @@ class PlaceExtension(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PortalButton(unittest.TestCase):
+    def test_store_url_validation(self):
+        import os
+        from ja import extension_place
+        good = "https://chromewebstore.google.com/detail/visaly-form-filler/" + "a" * 32
+        self.assertEqual(extension_place.store_url(
+            environ={"VISALY_EXTENSION_STORE_URL": good}), good)
+        for bad in ["http://chromewebstore.google.com/detail/x/" + "a" * 32,
+                    "https://evil.example/detail/x/" + "a" * 32,
+                    "https://chromewebstore.google.com/detail/x/short",
+                    "https://user:pw@chromewebstore.google.com/detail/x/" + "a" * 32]:
+            self.assertIsNone(extension_place.store_url(
+                environ={"VISALY_EXTENSION_STORE_URL": bad}), bad)
+
+    def test_place_store_mode_opens_listing_only(self):
+        from unittest import mock
+        from ja import extension_place
+        good = "https://chromewebstore.google.com/detail/visaly/" + "b" * 32
+        calls = []
+        with mock.patch.dict("os.environ",
+                             {"VISALY_EXTENSION_STORE_URL": good}), \
+                mock.patch.object(extension_place, "_helper") as helper:
+            helper.return_value.find_chrome.return_value = "/chrome"
+            result = extension_place.place(
+                Path("/tmp"), opener=lambda cmd: calls.append(cmd))
+        self.assertEqual(result["mode"], "store")
+        self.assertEqual(calls, [["/chrome", good]])
+        self.assertIn("Add to Chrome", result["steps"][0])
+
+    def test_portal_endpoint_rejects_arbitrary_input_and_needs_header(self):
+        app_py = (ROOT / "src/ja/web/app.py").read_text("utf-8")
+        self.assertIn("/api/setup/extension/place", app_py)
+        self.assertIn("Nothing to choose here", app_py)
+        # CSRF header gate covers /api/ (Bit 27), asserted in security tests
+        self.assertIn('request.headers.get("x-visaly-app") != "1"', app_py)
+        ui = (ROOT / "web/src/components/ExtensionInstall.tsx").read_text("utf-8")
+        self.assertIn("Add Visaly to Chrome", ui)
+        self.assertIn("cannot silently install", ui)
+        for page in ("Setup.tsx", "Settings.tsx"):
+            self.assertIn("ExtensionInstall",
+                          (ROOT / "web/src/pages" / page).read_text("utf-8"))

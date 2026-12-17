@@ -140,6 +140,26 @@ is a Tauri shell around the existing localhost UI (Bit 31 candidate,
 below), never Electron on 8 GB machines. A PWA manifest is a cheap
 interim nicety, not a strategy.
 
+## Install from the Visaly portal (the normal way)
+
+Visaly's own pages carry an **“Add Visaly to your Chrome”** card (set-up
+page and Settings). One click there runs the placement helper on this
+computer: it rebuilds/stages the extension, copies the folder path to
+the clipboard, opens Chrome at `chrome://extensions`, and shows the
+visual steps plus the pairing code. The person then only clicks
+Yes/Allow: Developer mode → Load unpacked → choose the folder → pair →
+Allow on employer sites. “Check again” verifies from Chrome's own
+profile record. The endpoint takes no input at all — no request value
+reaches a command or a path — and sits behind the dashboard's
+`x-visaly-app` CSRF header like every `/api/` call.
+
+When the extension is published, set `VISALY_EXTENSION_STORE_URL`
+(or `extension.store_url` in `policy.json`) to the Chrome Web Store
+listing (`https://chromewebstore.google.com/detail/<name>/<32-letter
+id>`; validated, anything else ignored). The same portal button then
+opens the listing, where **Add to Chrome → Add extension** is the only
+click, followed by pair + Allow in the onboarding page.
+
 ## Install (unpacked, for testing) — placement helper
 
 Double-click **`Place Extension.command`** (Mac) or

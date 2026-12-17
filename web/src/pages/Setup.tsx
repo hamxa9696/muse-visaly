@@ -2,6 +2,7 @@ import { Check, FileUp, FolderUp, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, useApi, type Task } from "../api";
 import { Spinner, useToast } from "../components/ui";
+import ExtensionInstall from "../components/ExtensionInstall";
 import WriterPicker from "../components/WriterPicker";
 import { fromDrop, fromInput, send, summary, type Picked } from "../files";
 
@@ -69,6 +70,7 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
             </li>
           ))}
         </ol>
+        <ExtensionInstall />
         <AgentSetupCard />
         <div className="card p-6">
           {step === "start" && <Start reload={reload} />}
