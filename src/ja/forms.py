@@ -1486,8 +1486,18 @@ def option_match(options, answer):
     return scored[0][1]
 
 
-def plan_step(fields, answers, documents, page_text):
-    """Decide what to do with each control. Returns (items, missing_required_labels)."""
+def plan_step(fields, answers, documents, page_text, encountered=None):
+    """Decide what to do with each control. Returns (items, missing_required_labels).
+
+    ``encountered`` is the caller's set of (label, type, occurrence) marks
+    Visaly has already planned in earlier rounds/steps. A differing value
+    present at first encounter is the page's own pre-fill (stale portal
+    data) and the planned answer corrects it; a differing value that
+    appears only in a later round (candidate/autofill/CV-parse after
+    Visaly started) is kept and flagged, never overwritten (Bit 24).
+    Written answers keep the protection always: a saved draft is the
+    candidate's own words.
+    """
     if callable(answers):
         visible = [
             {**f, "type": "select" if f["type"] in ("radio", "listbox") else f["type"]}
@@ -1497,8 +1507,15 @@ def plan_step(fields, answers, documents, page_text):
         answers = answers(visible) if visible else {}
     indexed = {input_key(label): str(value).strip() for label, value in (answers or {}).items()}
     items, missing = [], []
+    seen_count = {}
     for field in fields:
         kind, key = field["type"], input_key(field["label"])
+        base = (field.get("label"), kind)
+        seen_count[base] = seen_count.get(base, 0) + 1
+        mark = (*base, seen_count[base])
+        first_encounter = encountered is None or mark not in encountered
+        if encountered is not None:
+            encountered.add(mark)
         item = {**field, "status": "unanswered"}
         if kind == "file":
             wanted = upload_kind(field, fields, page_text)
@@ -1507,13 +1524,14 @@ def plan_step(fields, answers, documents, page_text):
                 item.update(status="upload", document=record)
         elif kind in FILLABLE and key in indexed and indexed[key] and not inner(field):
             value = indexed[key]
-            # Bit 24: a value already in the box (the candidate's paste or
-            # their browser's autofill) is never overwritten by a differing
-            # planned answer. It stays, provenance unknown, flagged for
-            # the trust check; the candidate's own words win.
+            # Source and timing decide (see docstring): page pre-fill at
+            # first encounter is corrected; a later-appearing differing
+            # value, and any written draft, stays with unknown provenance,
+            # flagged for the trust check.
             existing = str(field.get("value") or "").strip()
-            if existing and kind in ("text", "email", "tel", "url",
-                                     "number", "textarea", "date") and \
+            if existing and (kind == "textarea" or not first_encounter) and \
+                    kind in ("text", "email", "tel", "url",
+                             "number", "textarea", "date") and \
                     " ".join(existing.split()).casefold() != \
                     " ".join(value.split()).casefold():
                 item.update(status="prefilled", value=existing,
@@ -2196,6 +2214,7 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
     graph = steps.new_graph()
     trace["graph"] = graph
     filled_answers = {}  # label -> value Visaly put in, for the review sweep
+    encountered = set()  # fields already planned: later values are not pre-fill
     backtracks = 0
     account_checked = False
     for _step in range(MAX_STEPS):
@@ -2226,7 +2245,8 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                 fields = inspect(page)
                 page_text = page.locator("body").inner_text()[:20_000]
             stage.say("Working out the answers")
-            items, missing = plan_step(fields, answers, documents, page_text)
+            items, missing = plan_step(fields, answers, documents, page_text,
+                                       encountered)
             items = entry_overrides(items, package)
             missing = [label for label in missing
                        if not any(i.get("label") == label
@@ -2278,7 +2298,7 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                                   "required": True})
                 fields = inspect(page)
                 more_items, _more_missing = plan_step(fields, answers, documents,
-                                                     page_text)
+                                                     page_text, encountered)
                 todo = [i for i in more_items
                         if i.get("status") in ("answer", "upload")
                         and i["label"] not in filled_answers]

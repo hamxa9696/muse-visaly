@@ -100,16 +100,46 @@ class ClipboardAutofillTests(unittest.TestCase):
         self.assertEqual(kept["Email"], "pasted@example.com")
         self.assertEqual(conflicts, ["Email"])
 
-    def test_plan_step_never_overwrites_existing_words(self):
+    def test_plan_step_corrects_page_prefill_at_first_encounter(self):
+        # kit-native regression: the page pre-filled a wrong Email and
+        # Current employer; stale portal data must not beat the planned
+        # answer (zoo held 4/6 before this fix).
         fields = [{"type": "email", "label": "Email", "required": True,
-                   "value": "pasted@example.com", "options": []}]
+                   "value": "wrong@example.com", "options": []},
+                  {"type": "text", "label": "Current employer",
+                   "required": False, "value": "Old Employer", "options": []}]
         items, missing = forms.plan_step(
-            fields, {"Email": "planned@example.com"}, {}, "")
+            fields, {"Email": "alex@example.com",
+                     "Current employer": "Northwind Ltd"}, {}, "", set())
+        self.assertEqual(missing, [])
+        self.assertEqual([i["status"] for i in items], ["answer", "answer"])
+        self.assertEqual([i["value"] for i in items],
+                         ["alex@example.com", "Northwind Ltd"])
+
+    def test_plan_step_keeps_later_appearing_words_flagged(self):
+        # A differing value appearing only after Visaly first planned the
+        # box (candidate paste / browser autofill / CV parse) still wins.
+        fields = [{"type": "email", "label": "Email", "required": True,
+                   "value": "", "options": []}]
+        encountered = set()
+        forms.plan_step(fields, {"Email": "planned@example.com"}, {}, "",
+                        encountered)
+        fields[0]["value"] = "pasted@example.com"
+        items, missing = forms.plan_step(
+            fields, {"Email": "planned@example.com"}, {}, "", encountered)
         self.assertEqual(missing, [])
         self.assertEqual(items[0]["status"], "prefilled")
         self.assertEqual(items[0]["value"], "pasted@example.com")
         self.assertEqual(items[0]["provenance"], "browser-autofill")
         self.assertTrue(items[0]["autofill_conflict"])
+
+    def test_plan_step_keeps_written_draft_at_first_encounter(self):
+        fields = [{"type": "textarea", "label": "Why us?", "required": True,
+                   "value": "My saved draft.", "options": []}]
+        items, _missing = forms.plan_step(
+            fields, {"Why us?": "Planned essay."}, {}, "", set())
+        self.assertEqual(items[0]["status"], "prefilled")
+        self.assertEqual(items[0]["value"], "My saved draft.")
 
     def test_trust_check_flags_browser_autofill(self):
         got = trustcheck.build(
@@ -137,6 +167,9 @@ class ClipboardAutofillTests(unittest.TestCase):
         self.assertIn("addEventListener('paste'", fill)
         self.assertIn("password-manager and browser-autofill", fill)
         self.assertIn("autofillUnknown", fill)
+        # page pre-fill corrected; candidate-touched words kept (kit-native)
+        self.assertIn("candidateOwn", fill)
+        self.assertIn("touched.has(el)", fill)
         self.assertNotIn("navigator.clipboard.writeText", fill)
 
 

@@ -2796,13 +2796,24 @@ async (data) => {
         if (f.value && el && wrong[k] && key(f.value).length >= 12 && (wrong[k].indexOf(key(f.value)) === 0 || key(f.value).indexOf(wrong[k]) === 0)) {  // written by Visaly, wrongly
           put(el, ''); unmark(el); f.value = ''; aiSaid[k] = 'unknown';
         }
-        // A box that already holds words keeps them: the candidate's own
-        // paste/typing, or their browser's autofill (provenance unknown,
-        // flagged for the trust check). A differing planned answer never
-        // overwrites what is already there (Bit 24).
-        if (f.value && (!first || !want ||
-            (['text', 'email', 'tel', 'url', 'number', 'date'].indexOf(f.type) >= 0 &&
-             key(f.value) !== key(want)))) {
+        // Words already in a box, by source and timing:
+        // - the candidate's own paste/typing (trusted events, candidateWords)
+        //   or a value that appeared after Visaly first saw the box (browser
+        //   autofill) keeps its words, flagged for the trust check (Bit 24);
+        // - a value the page itself pre-filled before Visaly first handled
+        //   the box is stale portal data, not the candidate's: a differing
+        //   planned answer corrects it (kit-native: wrong Email/Current
+        //   employer pre-fills were kept, 4/6). Written answers (textarea/
+        //   rich) keep the old protection: a saved draft is the candidate's.
+        var candidateOwn = candidateWords[mark(f)] !== undefined ||
+          (el && touched.has(el)) ||
+          (f.type === 'radio' && (f.options || []).some(function (_, i) {
+            var one = byId(f.id + ':' + i); return one && touched.has(one);
+          }));
+        var correctable = ['text', 'email', 'tel', 'url', 'number', 'date',
+          'select', 'radio', 'listbox', 'checkbox', 'range'].indexOf(f.type) >= 0;
+        if (f.value && (!want || key(f.value) === key(want) ||
+            candidateOwn || !correctable)) {
           if (want && key(f.value) !== key(want) &&
               done.autofillUnknown.indexOf(leftName(f)) < 0) {
             done.autofillUnknown.push(leftName(f));

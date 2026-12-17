@@ -1294,10 +1294,17 @@ A paste is the candidate's own answer: the helper remembers it as a
 candidate edit and later rounds refill the candidate's words, never over
 them. Visaly never writes the clipboard itself; a copyable summary is
 built for the candidate's own copy action and never contains passwords
-or codes. Values already in a box — the candidate's paste or their
-browser's autofill — are never overwritten by a differing planned answer;
-they keep unknown provenance (`browser-autofill`) and the pre-submit
-trust check flags them "already in the box — check it". Password-manager
+or codes. Values already in a box are judged by source and timing: the
+candidate's paste/typing (trusted events) and values appearing after
+Visaly first saw the box (browser autofill, CV parse) are never
+overwritten by a differing planned answer; they keep unknown provenance
+(`browser-autofill`) and the pre-submit trust check flags them "already
+in the box — check it". A value the page itself pre-filled before Visaly
+first handled the box is stale portal data, not the candidate's: the
+planned answer corrects it (the `kit-native` zoo fixture held 4/6 —
+wrong Email/Current employer kept — until this distinction landed;
+written drafts keep the protection, as a saved draft is the
+candidate's own words). Password-manager
 and browser-autofill overlays are never interacted with: no credential
 surface is clicked, read or dismissed. Proof: `tests/test_downloads.py`
 plus a real-Chromium download/print fixture. Limits: helper-path

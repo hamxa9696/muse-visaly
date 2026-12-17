@@ -3102,9 +3102,15 @@ globalThis.visalyFill = async (data) => {
         if (f.value && el && wrong[k] && key(f.value).length >= 12 && (wrong[k].indexOf(key(f.value)) === 0 || key(f.value).indexOf(wrong[k]) === 0)) {  // written by Visaly, wrongly
           put(el, ''); unmark(el); f.value = ''; aiSaid[k] = 'unknown';
         }
-        if (f.value && (!first || !want ||
-            (['text', 'email', 'tel', 'url', 'number', 'date'].indexOf(f.type) >= 0 &&
-             key(f.value) !== key(want)))) {
+        var candidateOwn = candidateWords[mark(f)] !== undefined ||
+          (el && touched.has(el)) ||
+          (f.type === 'radio' && (f.options || []).some(function (_, i) {
+            var one = byId(f.id + ':' + i); return one && touched.has(one);
+          }));
+        var correctable = ['text', 'email', 'tel', 'url', 'number', 'date',
+          'select', 'radio', 'listbox', 'checkbox', 'range'].indexOf(f.type) >= 0;
+        if (f.value && (!want || key(f.value) === key(want) ||
+            candidateOwn || !correctable)) {
           if (want && key(f.value) !== key(want) &&
               done.autofillUnknown.indexOf(leftName(f)) < 0) {
             done.autofillUnknown.push(leftName(f));

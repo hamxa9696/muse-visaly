@@ -1023,11 +1023,22 @@ worth its own investigation. Bits 11/12 remain PENDING live proof on
 the candidate's Mac — including the real Chrome grant prompt, which
 only the candidate can click.
 
+**`kit-native` prefill fix — DONE (user-requested, 2026-12-17).** Root
+cause: Bit 24's "already holds words" guard treated a page's own
+pre-fill exactly like the candidate's paste/autofill, so stale portal
+values beat the planned answer. Fix, both fill paths: source and
+timing decide — candidate paste/typing (trusted events) and values
+appearing after Visaly first saw the box keep their words and are
+flagged; a differing value present at first encounter is page pre-fill
+and the planned answer corrects it; written drafts keep the
+protection. `kit-native` back to 6/6; regression tests in
+`tests/test_downloads.py` (first-encounter correction, later-appearing
+kept+flagged, draft kept).
+
 ### Bit 31 — CANDIDATE (not started)
 
 Only if Bits 11/12 live proof shows install/update friction is the
 measured blocker: Tauri shell around the existing localhost UI with a
 Python sidecar (signing/notarisation both OSes), per the Bit 30
 wrapper assessment in `extension/README.md`. Otherwise the next
-evidence-driven work is Bit 12 hardening from live forms, plus the
-`kit-native` prefill-correction investigation noted in Bit 30.
+evidence-driven work is Bit 12 hardening from live forms.
