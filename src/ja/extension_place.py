@@ -86,20 +86,27 @@ def place(folder, opener=None):
     if chrome:
         helper.open_extensions_page(chrome, runner=opener)
         opened = True
-    from .web import handoff  # local import: pairing code for the person
+    pairing = None
+    if folder is not None:
+        from .web import handoff  # local import: pairing code for the person
+
+        pairing = {"port": handoff.PORT, "code": handoff.token(folder)}
 
     return {
         "mode": "unpacked", "opened": opened, "chrome_found": bool(chrome),
         "staged_folder": str(staged), "path_copied": copied,
-        "pairing": {"port": handoff.PORT, "code": handoff.token(folder)},
+        "pairing": pairing,
         "steps": [
             "In the Chrome page that opened, turn ON “Developer mode” (top right).",
             "Click “Load unpacked”.",
             "Choose the Visaly-extension folder"
             + (" — its path is already copied, just paste it." if copied
                else f" — it is at {staged}."),
-            "Visaly opens its set-up page: paste the pairing code below, "
-            "then click “Allow Visaly on employer sites” and Allow.",
+            ("Visaly opens its set-up page: paste the pairing code below, "
+             "then click “Allow Visaly on employer sites” and Allow."
+             if pairing else
+             "Come back to Visaly, write your name and email, then click "
+             "“Add Visaly to Chrome” again to get the pairing code."),
         ],
         "honest_limit": "Chrome cannot silently install an unpacked "
                         "extension; these clicks are yours, everything "

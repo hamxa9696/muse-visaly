@@ -82,7 +82,7 @@ def build():
     for size in (16, 32, 48, 128):
         (ROOT / "icons" / f"icon{size}.png").write_bytes(_png(size))
     stamp = {
-        "build": "bit30-1",
+        "build": "bit35-1",
         "sources": {name: hashlib.sha256(text.encode("utf-8")).hexdigest()
                     for name, text in sorted(files.items())},
     }

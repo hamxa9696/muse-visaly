@@ -1134,3 +1134,20 @@ cascade, permit expiry, override). Bits 11/12 remain PENDING live proof.
 visual plain-words steps (31), Mac/Windows setup parity (32), form
 database bundled for every user (33), minimal-question inference
 onboarding (34). All done; Bits 11/12 live proof remains the only gate.
+
+### Bit 35 — DONE
+
+Onboarding-confusion fix from live screenshot: welcome overview first,
+system-run quick tests (`src/ja/setupchecks.py`, `/api/setup/checks`) derive
+every step Done / Needs you / Waiting with proof — OS/Python/Chrome,
+Claude Code/Codex CLI answered + sign-in linked test, app answering,
+extension installed/paired/permission (paired hello records time/build/
+permission only), form database, profile completeness. No manual
+"This step is done" tick. Extension card never disappears before a profile
+exists (root cause: status endpoint required a candidate folder).
+Completed steps collapse with "Done — see the proof"; one clear next
+action; copy-help secondary; checks auto-run and re-run. Animation uses
+the already-bundled Motion library (motion/react, existing dependency,
+MIT) customised to Visaly teal/blue: welcome orbs, staggered steps,
+spring progress, drawn check, status pulse; prefers-reduced-motion off.
+Screenshot fixture verified. Bits 11/12 remain PENDING live proof.

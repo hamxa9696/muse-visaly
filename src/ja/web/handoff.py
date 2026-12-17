@@ -500,9 +500,41 @@ def _started_with():
     return state.folder() / "browser" / "visaly-browser.build"
 
 
-def hello(home, given, build=None):
-    """From the helper when its browser starts."""
-    return bool(known(given) and home in HOMES)
+def extension_seen(root=None):
+    """Last paired-extension hello: proof for the setup screen. Time, build
+    and permission state only — never the pairing code or page addresses."""
+    try:
+        data = json.loads(((root or state.folder()) / "browser" /
+                           "extension-seen.json").read_text("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def hello(home, given, build=None, permission=None):
+    """From the helper when its browser starts. A paired extension hello is
+    recorded (time/build/permission only) so setup can show proof instead
+    of asking the person to guess whether pairing worked."""
+    ok = bool(known(given) and home in HOMES)
+    if ok and home == "extension":
+        try:
+            folder = state.folder() / "browser"
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            perm = permission if isinstance(permission, dict) else {}
+            record = {
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "build": str(build or "")[:40],
+                "permission": {
+                    "state": str(perm.get("state") or "")[:30],
+                    "https": bool(perm.get("https")),
+                    "tabs": bool(perm.get("tabs")),
+                    "can_auto_fill": bool(perm.get("canAutoFill")),
+                },
+            }
+            _write(folder / "extension-seen.json", json.dumps(record))
+        except Exception:
+            pass  # proof recording must never break the hello itself
+    return ok
 
 
 def pending(home, given, build=None):

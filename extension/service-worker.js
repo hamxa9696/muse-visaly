@@ -16,7 +16,7 @@
 // detect granted/partial/revoked, never grant it silently.
 importScripts("core.js");
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit30-1";
+const BUILD = "bit35-1";
 const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
@@ -96,7 +96,10 @@ const call = async (path, body) => {
 };
 const hello = async () => {
   const {port, token} = await pairing();
-  const reply = token ? await call("/hello", {}) : null;
+  // Permission state rides along as setup proof (state only, no pages or
+  // answers), so Visaly's first screen can say Done/Needs you truthfully.
+  const permission = token ? await permissionNow().catch(() => null) : null;
+  const reply = token ? await call("/hello", {permission}) : null;
   const server = core.serverState(
     {paired: Boolean(token), status: reply ? reply.status : null});
   return {paired: Boolean(token), port: port,

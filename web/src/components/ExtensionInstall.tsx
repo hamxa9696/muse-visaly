@@ -12,18 +12,30 @@ type Placed = { mode: "store" | "unpacked"; opened: boolean; steps: string[];
 /** Portal entry for the Chrome extension. One click here does everything
  * Chrome allows a script to do; the person's own Yes/Allow clicks finish
  * it, because Chrome cannot silently install an unpacked extension. */
-export default function ExtensionInstall() {
-  const { data, reload } = useApi<Status>("/setup/extension");
+export default function ExtensionInstall({ onChange }: { onChange?: () => void } = {}) {
+  const { data, error, loading, reload } = useApi<Status>("/setup/extension");
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [placed, setPlaced] = useState<Placed | null>(null);
-  if (!data) return null;
+  const checkAgain = async () => { await reload(); onChange?.(); };
+  // Never disappear: a missing card was read as "no extension option".
+  if (!data) return (
+    <section aria-label="Add Visaly to Chrome" className="card mb-4 p-5">
+      <h2 className="flex items-center gap-2 text-lg font-semibold">
+        <Puzzle className="size-5 text-teal" />Add Visaly to your Chrome</h2>
+      <p className="mt-2 flex items-center gap-2 text-sm text-muted" role="status">
+        {loading ? <><Spinner className="size-4" />Visaly is checking Chrome…</>
+          : <>Visaly could not check Chrome just now{error ? `: ${error}` : ""}.</>}
+      </p>
+      {!loading && <button className="btn btn-primary mt-3" onClick={checkAgain}>Check again</button>}
+    </section>
+  );
 
   const start = async () => {
     setBusy(true);
     try {
       const result = await api<Placed>("/setup/extension/place", {});
-      setPlaced(result);
+      setPlaced(result); onChange?.();
       toast(result.mode === "store"
         ? "Chrome opened at Visaly's page — click Add to Chrome"
         : "Chrome opened — three clicks and it is in", "ok");
@@ -60,7 +72,7 @@ export default function ExtensionInstall() {
         <button className="btn btn-primary" disabled={busy} onClick={start}>
           {busy ? <><Spinner className="size-4" />Getting Chrome ready…</>
             : data.installed ? "Open Chrome set-up again" : "Add Visaly to Chrome"}</button>
-        <button className="btn btn-ghost" onClick={reload}>Check again</button>
+        <button className="btn btn-ghost" onClick={checkAgain}>Check again</button>
       </div>
       {placed && (
         <div className="mt-4 rounded-2xl bg-canvas p-4">

@@ -1094,8 +1094,10 @@ def filler_sent(request: Request, body: dict = Body(...)):
 
 
 @app.post("/api/filler/hello")
-def filler_hello(request: Request, home: str = "window", build: str = ""):
-    if not handoff.hello(home, request.headers.get("x-visaly"), build):
+def filler_hello(request: Request, home: str = "window", build: str = "",
+                 body: dict = Body(default={})):
+    if not handoff.hello(home, request.headers.get("x-visaly"), build,
+                         permission=(body or {}).get("permission")):
         fail("Unknown.", 404)
     return {"ok": True}
 
@@ -1619,9 +1621,29 @@ def setup_status():
 
 @app.get("/api/setup/guide")
 def setup_guide():
-    from .. import setupguide
+    from .. import setupchecks
 
-    return setupguide.guide()
+    _, folder = firstrun.current()
+    return setupchecks.overview(folder, firstrun.status())
+
+
+@app.get("/api/setup/checks")
+def setup_checks():
+    """System-run quick tests with proof, for the welcome overview."""
+    from .. import setupchecks
+
+    _, folder = firstrun.current()
+    return setupchecks.overview(folder, firstrun.status())
+
+
+@app.post("/api/setup/checks")
+def setup_checks_recheck(body: dict = Body(default={})):
+    from .. import setupchecks
+
+    if body:
+        fail("Nothing to choose here — Visaly runs the checks itself.")
+    _, folder = firstrun.current()
+    return setupchecks.overview(folder, firstrun.status(), force=True)
 
 
 @app.post("/api/setup/guide/done")
@@ -1638,7 +1660,10 @@ def setup_guide_done(body: dict = Body(...)):
 def setup_extension_status():
     from .. import extension_place
 
-    return extension_place.status(state.folder())
+    # Before a profile exists there is no candidate folder yet; the card
+    # must still show (its absence was the reported confusion).
+    _, folder = firstrun.current()
+    return extension_place.status(folder)
 
 
 @app.post("/api/setup/extension/place")
@@ -1649,7 +1674,8 @@ def setup_extension_place(body: dict = Body(default={})):
 
     if body:
         fail("Nothing to choose here — Visaly does this step itself.")
-    return extension_place.place(state.folder())
+    _, folder = firstrun.current()
+    return extension_place.place(folder)
 
 
 @app.get("/api/setup/inference")

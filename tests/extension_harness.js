@@ -153,7 +153,7 @@ function makeWorld(shared) {
   check("install_opens_onboarding", world.openedOptions === 1);
   let status = (await world.message({op: "status"})).reply;
   check("status_unpaired_not_asked", status.server === "unpaired" &&
-        status.permission.state === "not-asked" && status.build === "bit30-1",
+        status.permission.state === "not-asked" && status.build === "bit35-1",
         status);
 
   // --- declined, then granted (partial -> full), open tabs injected ---

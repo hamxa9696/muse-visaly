@@ -1,4 +1,5 @@
-import { Check, FileUp, FolderUp, Sparkles } from "lucide-react";
+import { Check, CircleAlert, Clock3, FileUp, FolderUp, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, useApi, type Task } from "../api";
 import { Spinner, useToast } from "../components/ui";
@@ -63,15 +64,18 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
           </div>
           {status.started && <SkipButton reload={reload} />}
         </div>
-        <ol className="my-6 flex flex-wrap gap-2 text-xs">
-          {STEPS.map((s, i) => (
-            <li key={s.key} className={`chip ${i < at ? "bg-emerald-50 text-emerald-700" : i === at ? "bg-teal-600 text-white" : "bg-white text-muted"}`}>
-              {i < at && <Check className="mr-1 inline size-3" />}{i + 1}. {s.label}
-            </li>
-          ))}
-        </ol>
-        <ExtensionInstall />
-        <AgentSetupCard />
+        <SetupOverview />
+        <div id="setup-details" className="scroll-mt-6">
+          <p className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-muted">
+            Your details</p>
+          <ol className="mb-4 flex flex-wrap gap-2 text-xs" aria-label="Your details progress">
+            {STEPS.map((s, i) => (
+              <li key={s.key} className={`chip ${i < at ? "bg-emerald-50 text-emerald-700" : i === at ? "bg-teal-600 text-white" : "bg-white text-muted"}`}>
+                {i < at && <Check className="mr-1 inline size-3" />}{i + 1}. {s.label}
+              </li>
+            ))}
+          </ol>
+        </div>
         <div className="card p-6">
           {step === "start" && <Start reload={reload} />}
           {step === "documents" && <Documents reload={reload} />}
@@ -182,48 +186,176 @@ function InferenceCards() {
 
 type GuideStep = { key: string; icon: string; title: string; plain: string; who: string;
   permission: string | null; visual: string[]; manual: string[]; prompt: string;
-  number: number; done: boolean; state: string };
-type Guide = { headline: string; ready: boolean; done_count: number; total: number;
+  number: number; done: boolean; state: "done" | "needs_you" | "waiting" | "checking";
+  status_label: string; proof: string[]; action: string | null };
+type Guide = { headline: string; ready: boolean; done_count: number;
+  needs_you_count: number; waiting_count: number; total: number;
+  checked_at: string; steps: GuideStep[];
   next: GuideStep | null; help_prompt: string };
 
-/** Bit 31: one simple picture-card at a time. The helper does technical
- * steps; the person only clicks Yes/Allow, signs in, or copies help words. */
-function AgentSetupCard() {
-  const { data, reload } = useApi<Guide>("/setup/guide");
+const STATE_STYLE = {
+  done: "bg-emerald-50 text-emerald-700",
+  needs_you: "bg-amber-50 text-amber-800",
+  waiting: "bg-canvas text-muted",
+  checking: "bg-teal-50 text-teal-800",
+} as const;
+
+function DoneMark() {
+  const reduce = useReducedMotion();
+  return (
+    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-emerald-500 text-white">
+      <svg viewBox="0 0 24 24" className="size-4" fill="none" aria-hidden="true">
+        <motion.path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" strokeWidth="3"
+          strokeLinecap="round" strokeLinejoin="round"
+          initial={reduce ? false : { pathLength: 0 }}
+          animate={{ pathLength: 1 }}
+          transition={{ duration: reduce ? 0 : 0.45, ease: "easeOut" }} />
+      </svg>
+    </span>
+  );
+}
+
+function StepMark({ state }: { state: GuideStep["state"] }) {
+  if (state === "done") return <DoneMark />;
+  if (state === "needs_you") return (
+    <span className="relative grid size-7 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-700">
+      <span className="absolute inset-0 animate-ping rounded-full bg-amber-300/50 motion-reduce:hidden" />
+      <CircleAlert className="relative size-4" /></span>);
+  if (state === "checking") return (
+    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-teal-50 text-teal-700">
+      <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /></span>);
+  return (
+    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-canvas text-muted">
+      <Clock3 className="size-4" /></span>);
+}
+
+/** Welcome overview: Visaly checks itself first, then shows every step as
+ * Done / Needs you / Waiting with proof. One clear next action; copy-help
+ * words are secondary. Motion is the already-bundled library, customised
+ * to Visaly teal/blue; reduced-motion turns it off. */
+function SetupOverview() {
+  const { data, error, loading, reload } = useApi<Guide>("/setup/checks", 15000);
   const toast = useToast();
+  const reduce = useReducedMotion();
   const [copied, setCopied] = useState(false);
-  if (!data) return null;
-  const step = data.next;
+  const [checking, setChecking] = useState(false);
+  const recheck = async () => {
+    setChecking(true);
+    try { await api("/setup/checks", {}); await reload(); }
+    catch (e) { toast((e as Error).message, "error"); }
+    finally { setChecking(false); }
+  };
   const copy = async () => {
+    if (!data) return;
     try { await navigator.clipboard.writeText(data.help_prompt); setCopied(true); }
     catch { toast("Copy did not work. Select the words below and copy them.", "error"); }
   };
+  const rise = reduce ? {} : {
+    initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 },
+    transition: { duration: 0.35, ease: "easeOut" as const } };
+
+  if (!data) return (
+    <motion.section {...rise} aria-label="Set-up overview"
+      className="card relative mt-6 overflow-hidden p-5">
+      <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 size-56 rounded-full bg-teal-300/20 blur-3xl" />
+      <h2 className="relative text-lg font-semibold">Visaly is checking itself…</h2>
+      <p className="relative mt-1 text-sm text-muted" role="status">
+        {loading ? "Checking this computer, your writing helper, Chrome and your profile. You do not need to do anything yet."
+          : `Visaly could not finish its checks${error ? `: ${error}` : ""}.`}</p>
+      <div className="indeterminate relative mt-4 h-2 rounded-full bg-canvas" aria-hidden="true" />
+      {!loading && <button className="btn btn-primary relative mt-4" onClick={recheck}>
+        <RefreshCw className="size-4" />Check again</button>}
+      <div className="relative mt-5"><ExtensionInstall onChange={reload} /></div>
+    </motion.section>
+  );
+
+  const pct = Math.round((data.done_count / data.total) * 100);
+  const extensionDone = data.steps.find((s) => s.key === "extension")?.state === "done";
   return (
-    <section aria-label="Set-up help" className="card mb-4 p-5">
-      <p className="text-xs font-semibold uppercase tracking-wide text-muted">
-        Set-up · {data.done_count} of {data.total} done</p>
-      <h2 className="mt-1 text-lg font-semibold">{data.headline}</h2>
-      {step ? <>
-        <p className="mt-1 text-sm text-muted">{step.plain}</p>
-        <div aria-hidden="true" className="my-4 rounded-2xl bg-canvas p-4 text-center text-base leading-8">
-          {step.visual.map((line, i) => <div key={i}>{line}</div>)}
+    <motion.section {...rise} aria-label="Set-up overview"
+      className="card relative mt-6 overflow-hidden p-5">
+      <motion.div aria-hidden="true"
+        className="pointer-events-none absolute -right-16 -top-24 size-64 rounded-full bg-teal-300/20 blur-3xl"
+        animate={reduce ? undefined : { x: [0, -18, 0], y: [0, 12, 0] }}
+        transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }} />
+      <motion.div aria-hidden="true"
+        className="pointer-events-none absolute -bottom-28 -left-16 size-56 rounded-full bg-blue-300/20 blur-3xl"
+        animate={reduce ? undefined : { x: [0, 16, 0], y: [0, -10, 0] }}
+        transition={{ duration: 11, repeat: Infinity, ease: "easeInOut" }} />
+      <div className="relative flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+            Set-up overview · checked by Visaly itself</p>
+          <h2 className="mt-1 text-lg font-semibold">{data.headline}</h2>
+          <p className="mt-1 text-sm text-muted" role="status">
+            {data.done_count} done · {data.needs_you_count} need you · {data.waiting_count} waiting.
+            {data.next ? ` Next: ${data.next.title}.` : " Everything is ready."}
+          </p>
         </div>
-        {step.permission && <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-          👆 {step.permission}</p>}
-        <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm">
-          {step.manual.map((line, i) => <li key={i}>{line}</li>)}
-        </ol>
-        <div className="flex flex-wrap gap-2">
-          <button className="btn btn-primary" onClick={copy}>
-            {copied ? "Copied — paste it to Claude Code or Codex" : "Copy help words for Claude Code or Codex"}</button>
-          <button className="btn btn-ghost" onClick={async () => {
-            await api("/setup/guide/done", { step: step.key, done: true }); setCopied(false); reload();
-          }}>This step is done</button>
-        </div>
-        <details className="mt-3 text-sm text-muted"><summary>See the help words</summary>
-          <p className="mt-2 rounded-xl bg-canvas p-3">{data.help_prompt}</p></details>
-      </> : <p className="mt-1 text-sm text-muted">Everything is set up. You can start applying.</p>}
-    </section>
+        <button className="btn btn-ghost" disabled={checking} onClick={recheck}>
+          {checking ? <Spinner className="size-4" /> : <RefreshCw className="size-4" />}
+          {checking ? "Checking…" : "Check again"}</button>
+      </div>
+      <div className="relative mt-4 h-2 overflow-hidden rounded-full bg-canvas"
+        role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
+        aria-label="Set-up progress">
+        <motion.div className="h-full rounded-full brand-gradient"
+          initial={reduce ? false : { width: 0 }} animate={{ width: `${pct}%` }}
+          transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 90, damping: 20 }} />
+      </div>
+      <ol className="relative mt-5 space-y-3">
+        <AnimatePresence initial={false}>
+        {data.steps.map((step, i) => (
+          <motion.li key={step.key} layout={!reduce}
+            initial={reduce ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: reduce ? 0 : i * 0.05, duration: 0.3 }}
+            className={`rounded-2xl p-4 ring-1 ring-inset ${step.state === "needs_you"
+              ? "bg-amber-50/70 ring-amber-200" : "bg-white/80 ring-line"}`}>
+            <div className="flex items-start gap-3">
+              <StepMark state={step.state} />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-semibold">{step.number}. {step.title}</h3>
+                  <span className={`chip ${STATE_STYLE[step.state]}`}>{step.status_label}</span>
+                  <span className="text-xs text-muted">
+                    {step.who === "you" ? "Your click" : step.who === "system" ? "Visaly checked" : "Helper does it"}</span>
+                </div>
+                {step.state === "done" ? (
+                  <details className="mt-1 text-sm text-muted">
+                    <summary className="cursor-pointer font-medium text-emerald-700">
+                      Done — see the proof</summary>
+                    <ul className="mt-2 list-disc space-y-1 pl-5">
+                      {step.proof.map((line, j) => <li key={j}>{line}</li>)}
+                    </ul>
+                  </details>
+                ) : <>
+                  <p className="mt-1 text-sm text-muted">{step.plain}</p>
+                  <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+                    {step.proof.map((line, j) => <li key={j}>{line}</li>)}
+                  </ul>
+                  {step.action && <p className="mt-2 text-sm font-semibold">👉 {step.action}</p>}
+                  {step.key === "about-you" && (
+                    <a className="btn btn-primary mt-3" href="#setup-details">
+                      Go to your details</a>)}
+                </>}
+              </div>
+            </div>
+          </motion.li>
+        ))}
+        </AnimatePresence>
+      </ol>
+      {!extensionDone && <div className="relative mt-5">
+        <ExtensionInstall onChange={reload} /></div>}
+      <div className="relative mt-4 flex flex-wrap items-center gap-2">
+        <button className="btn btn-ghost h-9 text-sm" onClick={copy}>
+          {copied ? "Copied — paste it to Claude Code or Codex"
+            : "Stuck? Copy help words for Claude Code or Codex"}</button>
+        <span className="text-xs text-muted">
+          Last checked {new Date(data.checked_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
+          Checks run again by themselves.</span>
+      </div>
+    </motion.section>
   );
 }
 
