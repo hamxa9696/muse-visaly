@@ -45,6 +45,16 @@ jobs:
         run: python -m ja.writer_check || [ $? -eq 3 ]
       - name: A brand-new user can start Visaly
         run: python tests/smoke_start.py
+      - name: The real installer works on this computer (Mac and Windows parity)
+        shell: bash
+        env:
+          JA_NO_AUTO_INSTALL: "1"
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -ExecutionPolicy Bypass -File .\install.ps1 -Writer none -NoStart
+          else
+            ./install.sh
+          fi
       - name: Release checksums (integrity manifest for this tree)
         shell: bash
         run: |

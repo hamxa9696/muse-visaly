@@ -4,8 +4,9 @@
 > "Set up Visaly for me." They follow [SETUP-FOR-AGENTS.md](SETUP-FOR-AGENTS.md),
 > do every technical step themselves, and only ask you to click Yes or sign in.
 
-This guide is for a Mac or Linux computer. **On Windows, follow [WINDOWS.md](WINDOWS.md)**
-instead (same steps, Windows commands).
+Simple picture-steps: [SETUP-MAC.md](SETUP-MAC.md) · [SETUP-WINDOWS.md](SETUP-WINDOWS.md)
+(same steps, each computer's own words). This page is the detailed Mac/Linux guide;
+**on Windows, [WINDOWS.md](WINDOWS.md)** has the detailed version.
 
 It takes about 15 minutes, once. You need no administrator password: everything goes into your
 own user folder. Memory: 8 GB is enough, because the writing happens in the cloud through your

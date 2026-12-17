@@ -1061,3 +1061,20 @@ point agents at the guide first. Proof: `tests/test_setupguide.py`
 (state/resume, plain-words/no-technical-terms, visuals/prompts, failure
 prompt, docs/UI presence), web bundle rebuilt. Bits 11/12 remain PENDING
 live proof; next Bit 32 Mac/Windows setup parity.
+
+### Bit 32 — DONE
+
+Mac/Windows setup parity: same 7 plain-words steps in each computer's own
+words — Mac helper-tools/Install-or-Yes pop-up and home folder, Windows
+Yes/blue-box More-info-Run-anyway pop-up and desktop shortcut — via
+`setupguide.SYSTEM_WORDS`; failure help-words name the computer. Chrome
+detection fixed to look where each system really installs it
+(/Applications on Mac, Program Files/%LOCALAPPDATA% on Windows) instead of
+PATH only. Simple mirrored docs `docs/SETUP-MAC.md` and
+`docs/SETUP-WINDOWS.md` (same headings, pop-ups, extension Allow, final
+check, troubleshooting copy-words), linked from INSTALL. CI matrix
+(windows-latest + macos-latest) now also runs the real installer on each
+(install.ps1 -Writer none -NoStart / install.sh), not only pip. Parity
+checklist tests in `tests/test_setup_parity.py` (same steps, own words,
+Chrome places, mirrored docs, installer/CI coverage). Bits 11/12 remain
+PENDING live proof; next Bit 33 form database for every user.

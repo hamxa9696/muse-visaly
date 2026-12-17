@@ -73,6 +73,26 @@ STEPS = [
         "prompt": "Run Visaly's health check and setup check for me. Fix simple problems yourself. Then tell me in plain words: Ready, or the one simple thing I must click or sign in to.",
     },
 ]
+
+# Bit 32: same steps, each computer's own words, pop-ups and places.
+SYSTEM_WORDS = {
+    "mac": {
+        "computer_name": "Mac", "folder": "your home folder",
+        "install_permission": "Your Mac may offer to add its helper tools, or ask: allow this? Click Install or Yes.",
+        "install_manual": ["Wait while Visaly is put on your Mac.", "If your Mac asks a question, click Install or Yes."],
+        "app_manual": ["Look for the Visaly page in your browser.", "Next time, open Visaly from your home folder."],
+        "extension_manual": ["Open the Visaly page in Chrome on your Mac.", "Click Allow when Chrome asks.", "That is all."],
+        "trouble": "on my Mac",
+    },
+    "windows": {
+        "computer_name": "Windows computer", "folder": "your user folder",
+        "install_permission": "Windows may ask: allow this app to make changes? Click Yes. A blue box may say Windows protected your PC: click More info, then Run anyway, only for Visaly's own installer.",
+        "install_manual": ["Wait while Visaly is put on your Windows computer.", "If Windows asks a question, click Yes."],
+        "app_manual": ["Look for the Visaly page in your browser.", "Next time, double-click Visaly on your desktop."],
+        "extension_manual": ["Open the Visaly page in Chrome on your Windows computer.", "Click Allow when Chrome asks.", "That is all."],
+        "trouble": "on my Windows computer",
+    },
+}
 KEYS = [s["key"] for s in STEPS]
 
 def system_name(value=None):
@@ -108,33 +128,73 @@ def mark(key, root=None, done=True):
     if not done and key in state: state.remove(key)
     return save_state(state, root)
 
-def detected():
+CHROME_PLACES = {
+    "mac": ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            str(Path.home() / "Applications/Google Chrome.app/Contents/MacOS/Google Chrome")],
+    "windows": [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"],
+    "other": ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"],
+}
+
+def chrome_ready(system=None, exists=None):
+    """Chrome in the places each computer really puts it (Bit 32: a Mac or
+    Windows install is not on PATH, so looking there said 'no Chrome')."""
+    system = system or system_name()
+    exists = exists or (lambda p: Path(p).is_file())
+    places = list(CHROME_PLACES.get(system, CHROME_PLACES["other"]))
+    if system == "windows":
+        for base in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            if os.environ.get(base):
+                places.append(str(Path(os.environ[base]) / "Google" / "Chrome" / "Application" / "chrome.exe"))
+    return bool(any(exists(p) for p in places)
+                or shutil.which("google-chrome") or shutil.which("chrome") or shutil.which("chromium"))
+
+def detected(system=None):
+    system = system or system_name()
     return {
-        "system": system_name(),
+        "system": system,
         "python_ready": sys.version_info >= (3, 11),
         "git_ready": bool(shutil.which("git")),
-        "chrome_ready": bool(shutil.which("google-chrome") or shutil.which("chrome") or shutil.which("chromium")),
+        "chrome_ready": chrome_ready(system),
         "writer_ready": bool(shutil.which("claude") or shutil.which("codex")),
-        "computer_name": platform.system(),
+        "computer_name": SYSTEM_WORDS.get(system, {}).get("computer_name", platform.system()),
     }
+
+def _for_system(step, system):
+    """One step in this computer's own words; same meaning on Mac and Windows."""
+    step = dict(step)
+    words = SYSTEM_WORDS.get(system)
+    if not words:
+        return step
+    if step["key"] == "install":
+        step["permission"] = words["install_permission"]
+        step["manual"] = words["install_manual"]
+    elif step["key"] == "app":
+        step["manual"] = words["app_manual"]
+    elif step["key"] == "extension":
+        step["manual"] = words["extension_manual"]
+    step["system"] = system
+    return step
 
 def guide(root=None, facts=None):
     done = load_state(root)["done"]; facts = facts or detected()
     steps=[]
     for i,s in enumerate(STEPS):
-        steps.append({**s, "number": i+1, "done": s["key"] in done,
+        steps.append({**_for_system(s, facts.get("system")), "number": i+1, "done": s["key"] in done,
                       "state": "done" if s["key"] in done else "next" if all(k in done for k in KEYS[:i]) else "later"})
     nxt = next((s for s in steps if not s["done"]), None)
     return {"system": facts.get("system"), "facts": facts, "steps": steps,
             "done_count": len(done), "total": len(STEPS), "ready": nxt is None,
             "next": nxt,
             "headline": "Visaly is ready." if nxt is None else f"Step {nxt['number']} of {len(STEPS)}: {nxt['title']}",
-            "help_prompt": (nxt or STEPS[-1])["prompt"]}
+            "help_prompt": (nxt or STEPS[-1])["prompt"],
+            "system_words": SYSTEM_WORDS.get(facts.get("system"), {})}
 
-def failure_prompt(step_key, problem=""):
+def failure_prompt(step_key, problem="", system=None):
     step = next((s for s in STEPS if s["key"] == step_key), STEPS[0])
     extra = f" The problem shown was: {problem.strip()[:300]}" if problem.strip() else ""
-    return (f"Visaly set-up stopped at: {step['title']}.{extra} "
+    where = SYSTEM_WORDS.get(system or system_name(), {}).get("trouble", "on my computer")
+    return (f"Visaly set-up stopped {where} at: {step['title']}.{extra} "
             "Please read AGENTS.md and docs/SETUP-FOR-AGENTS.md, work out what went wrong, "
             "fix it yourself if you safely can, and continue set-up. Only ask me to click Yes, "
             "sign in, or choose a simple option. Explain in plain words with no technical terms.")
