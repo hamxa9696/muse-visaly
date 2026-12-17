@@ -224,18 +224,25 @@ $pythonw = Join-Path $root '.venv\Scripts\pythonw.exe'
 $starter = $python
 if (Test-Path -LiteralPath $pythonw) { $starter = $pythonw }
 function Test-VisalyAnswering {
+    # Bit 51: any HTTP answer is not proof. The identity answer must
+    # name Visaly and the build this folder expects; an old server
+    # from before the update has no identity and must not pass.
     try {
-        $reply = Invoke-WebRequest -Uri 'http://127.0.0.1:8765' -UseBasicParsing -TimeoutSec 2
-        return ($reply.StatusCode -lt 500)
+        $reply = Invoke-WebRequest -Uri 'http://127.0.0.1:8765/api/filler/identity' -UseBasicParsing -TimeoutSec 2
+        $identity = $reply.Content | ConvertFrom-Json
+        $expected = (Get-Content -LiteralPath (Join-Path $root 'extension\build.json') -Raw | ConvertFrom-Json).build
+        return ($identity.app -eq 'Visaly' -and $identity.extension_build -eq $expected)
     } catch {
-        # an HTTP error reply still proves the server is answering
-        if ($_.Exception.Response) { return $true }
         return $false
     }
 }
+# Restart an old own server first (never a foreign program), so the
+# launcher below opens the new build, not the stale one.
+$refreshOut = & $python -m ja.desktop_launch --refresh-server 2>&1 | Out-String
+foreach ($line in ($refreshOut.Trim() -split "`r?`n")) { if ($line.Trim()) { Say $line.Trim() } }
 $wasRunning = Test-VisalyAnswering
 if ($wasRunning) {
-    Say 'Visaly was already running.'
+    Say 'Visaly was already running on this build.'
 }
 try {
     Start-Process -FilePath $starter -ArgumentList ('"' + $launcher + '"') -WorkingDirectory $root -WindowStyle Hidden
@@ -251,7 +258,7 @@ for ($i = 0; $i -lt 60; $i++) {
     Start-Sleep -Milliseconds 500
 }
 if ($answering) {
-    Say 'PASS: Visaly server is answering at http://127.0.0.1:8765.'
+    Say 'PASS: Visaly server is answering at http://127.0.0.1:8765 and proved this build.'
     Say 'Visaly is running. It should be open in Chrome now.'
 } else {
     Fail 'Visaly did not start within 30 seconds. Chrome was not opened to a dead page.'

@@ -15,6 +15,7 @@ type Status = {
   folder_ready?: boolean; folder_name?: string; folder_where?: string;
   launch_count?: number; diagnostics?: string;
   expected_build?: string; seen_build?: string | null;
+  server_build?: string | null;
   build_mismatch?: boolean; repair_needed?: boolean;
   staged_builds?: { where: string; exists: boolean;
     build: string; current: boolean }[];
@@ -100,6 +101,10 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
       <p className="mt-2 text-lg">✓ Done. Visaly is in your Chrome
         {data.chosen_profile ? ` (“${data.chosen_profile.name}”)` : ""}
         {" "}and can work on employer sites.</p>
+      {data.server_build && (
+        <p className="mt-1 text-base text-muted" role="status">
+          ✓ Visaly app build {data.server_build} is answering
+          on this computer.</p>)}
     </section>
   );
 
@@ -366,6 +371,10 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         <Puzzle className="size-6 text-teal" />Add Visaly to Chrome</h2>
       <p className="mt-1 text-lg">Do these in order.
         Visaly ticks each one when it is done.</p>
+      {data.server_build && (
+        <p className="mt-1 text-base text-muted" role="status">
+          ✓ Visaly app build {data.server_build} is answering
+          on this computer. The extension must match it.</p>)}
 
       {(data.repair_needed || repairSteps) && (
         <div role="alert" className="mt-4 rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-300">

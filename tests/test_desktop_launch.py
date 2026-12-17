@@ -213,12 +213,15 @@ class ScriptContracts(unittest.TestCase):
             self.fix)
         self.assertIn(r"scripts\launch_desktop.pyw", self.fix)
 
-    def test_fix_script_proves_http_answering(self):
+    def test_fix_script_proves_identity_build(self):
+        # Bit 51: any HTTP answer is not proof; identity build is.
         self.assertIn("Invoke-WebRequest", self.fix)
-        self.assertIn("http://127.0.0.1:8765", self.fix)
+        self.assertIn(
+            "http://127.0.0.1:8765/api/filler/identity", self.fix)
+        self.assertIn("--refresh-server", self.fix)
         self.assertIn(
             "PASS: Visaly server is answering at "
-            "http://127.0.0.1:8765.", self.fix)
+            "http://127.0.0.1:8765 and proved this build.", self.fix)
         self.assertIn("visaly-launcher.log", self.fix)
         self.assertIn("Get-Content", self.fix)
         self.assertIn("-Tail 40", self.fix)
@@ -231,6 +234,133 @@ class ScriptContracts(unittest.TestCase):
         self.assertIn(
             "PASS: desktop button points at the official launcher.",
             self.install)
+        self.assertIn("--refresh-server", self.install)
+        install_sh = (ROOT / "install.sh").read_text("utf-8")
+        self.assertIn("--refresh-server", install_sh)
+
+
+class IdentityProof(LauncherCase):
+    """Bit 51: VIS-PAIR-PROBE-none-P8765-Ebit50-1-A- — an old server
+    with no identity held the port and every start path accepted
+    any HTTP answer as ready."""
+
+    def fetch(self, identity, page="<title>Visaly</title>"):
+        def fake(url, timeout=1.5):
+            if url.endswith("/api/filler/identity"):
+                return identity
+            return 200, page
+        return fake
+
+    def test_probe_states(self):
+        import json
+        current = desktop_launch.probe_server(
+            "http://127.0.0.1:8765", expected="bit51-1",
+            fetch=self.fetch((200, json.dumps(
+                {"app": "Visaly", "pairing_protocol": 2,
+                 "extension_build": "bit51-1"}))))
+        self.assertEqual(current["state"], "current")
+        old_build = desktop_launch.probe_server(
+            "http://127.0.0.1:8765", expected="bit51-1",
+            fetch=self.fetch((200, json.dumps(
+                {"app": "Visaly", "pairing_protocol": 2,
+                 "extension_build": "bit48-1"}))))
+        self.assertEqual(old_build["state"], "stale")
+        self.assertEqual(old_build["build"], "bit48-1")
+        no_identity = desktop_launch.probe_server(
+            "http://127.0.0.1:8765", expected="bit51-1",
+            fetch=self.fetch((404, "no")))
+        self.assertEqual(no_identity["state"], "stale")
+        self.assertEqual(no_identity["status"], 404)
+        foreign = desktop_launch.probe_server(
+            "http://127.0.0.1:8765", expected="bit51-1",
+            fetch=self.fetch((404, "no"),
+                             page="<title>Router admin</title>"))
+        self.assertEqual(foreign["state"], "other")
+        down = desktop_launch.probe_server(
+            "http://127.0.0.1:8765", expected="bit51-1",
+            fetch=lambda url, timeout=1.5: (None, ""))
+        self.assertEqual(down["state"], "down")
+
+    def test_stale_own_server_restarted_and_proved(self):
+        states = iter([
+            {"state": "stale", "build": "", "status": 404,
+             "expected": "bit51-1"},
+            {"state": "down", "build": "", "status": None,
+             "expected": "bit51-1"},
+            {"state": "down", "build": "", "status": None,
+             "expected": "bit51-1"},
+            {"state": "current", "build": "bit51-1", "status": 200,
+             "expected": "bit51-1"},
+        ])
+        stopped, started = [], []
+        result = desktop_launch.ensure_current_server(
+            url="http://127.0.0.1:8765",
+            probe=lambda: next(states),
+            pids_fn=lambda port: [4242],
+            command_fn=lambda pid: (
+                "/Users/x/Visaly/.venv/bin/python -m ja.web.app "
+                "--no-browser"),
+            stopper=lambda pid: stopped.append(pid) or True,
+            starter=lambda: started.append(1) or FakeProc(),
+            sleeper=lambda _s: None)
+        self.assertTrue(result["server_ready"])
+        self.assertTrue(result["restarted_stale"])
+        self.assertEqual(result["build"], "bit51-1")
+        self.assertEqual(stopped, [4242])
+        self.assertEqual(started, [1])
+
+    def test_foreign_or_unverified_never_killed(self):
+        for command in ("python -m http.server 8765",
+                        "/usr/bin/some-other-app"):
+            stopped = []
+            result = desktop_launch.ensure_current_server(
+                url="http://127.0.0.1:8765",
+                probe=lambda: {"state": "stale", "build": "",
+                               "status": 404, "expected": "bit51-1"},
+                pids_fn=lambda port: [4242],
+                command_fn=lambda pid: command,
+                stopper=lambda pid: stopped.append(pid) or True,
+                starter=lambda: FakeProc(),
+                sleeper=lambda _s: None)
+            self.assertFalse(result["server_ready"])
+            self.assertEqual(stopped, [])
+            self.assertIn("Close Visaly completely", result["error"])
+        other = desktop_launch.ensure_current_server(
+            url="http://127.0.0.1:8765",
+            probe=lambda: {"state": "other", "build": "",
+                           "status": 404, "expected": "bit51-1"},
+            stopper=lambda pid: self.fail("must not stop"),
+            sleeper=lambda _s: None)
+        self.assertFalse(other["server_ready"])
+        self.assertIn("nothing was closed", other["error"])
+
+    def test_refresh_down_starts_nothing(self):
+        result = desktop_launch.ensure_current_server(
+            url="http://127.0.0.1:8765", start_if_down=False,
+            probe=lambda: {"state": "down", "build": "",
+                           "status": None, "expected": "bit51-1"},
+            starter=lambda: self.fail("must not start"),
+            sleeper=lambda _s: None)
+        self.assertFalse(result["server_ready"])
+        self.assertEqual(result["state"], "down")
+
+    def test_windows_listener_parse_and_own_check(self):
+        def runner(command, **kwargs):
+            class Done:
+                stdout = (
+                    "  TCP    127.0.0.1:8765    0.0.0.0:0    "
+                    "LISTENING    4242\n"
+                    "  TCP    127.0.0.1:9999    0.0.0.0:0    "
+                    "LISTENING    777\n")
+            return Done()
+        self.assertEqual(
+            desktop_launch.listener_pids(8765, "win32", runner),
+            [4242])
+        self.assertTrue(desktop_launch.is_own_server(
+            r"C:\Users\x\Visaly\.venv\Scripts\python.exe "
+            r"-m ja.web.app --no-browser"))
+        self.assertFalse(desktop_launch.is_own_server(
+            r"C:\Windows\System32\svchost.exe -k netsvcs"))
 
 
 if __name__ == "__main__":

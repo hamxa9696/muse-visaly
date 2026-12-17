@@ -16,7 +16,7 @@
 // detect granted/partial/revoked, never grant it silently.
 importScripts("core.js");
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit50-1";
+const BUILD = "bit51-1";
 const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
@@ -167,19 +167,19 @@ const probe = async (port) => {
       {method: "GET"}, 2500);
     const json = await reply.json().catch(() => null);
     if (reply.status === 200 && core.isVisalyIdentity(json)) {
-      return {kind: "visaly", identity: json};
+      return {kind: "visaly", identity: json, status: 200};
     }
     if (reply.status === 404 || reply.status === 403) {
       const page = await timedFetch("http://127.0.0.1:" + port + "/",
                                      {method: "GET"}, 2500);
       const text = await page.text().catch(() => "");
       return core.isVisalyPage(text)
-        ? {kind: "stale-app", identity: null}
-        : {kind: "other", identity: null};
+        ? {kind: "stale-app", identity: null, status: reply.status}
+        : {kind: "other", identity: null, status: reply.status};
     }
-    return {kind: "other", identity: null};
+    return {kind: "other", identity: null, status: reply.status};
   } catch (error) {
-    return {kind: "down", identity: null};  // nothing listening / no answer
+    return {kind: "down", identity: null, status: null};
   }
 };
 const pair = async (message) => {
@@ -215,21 +215,30 @@ const pair = async (message) => {
     return finish("bad-port", {port: saved.port, stage: "port"});
   }
   const permission = await permissionNow().catch(() => null);
-  let sawOther = false;
+  let sawOther = null;   // {port, status} of the foreign answer
   let sawWrongCode = false;
-  let sawStaleApp = false;
+  let sawStaleApp = null;  // {port, status, appBuild}
   let failure = null;  // {state, status, port, appBuild, stage}
   for (const port of core.pairingPorts(enteredValid ? entered : saved.port)) {
     const found = await probe(port);
     if (found.kind === "down") continue;
-    if (found.kind === "other") { sawOther = true; continue; }  // never send code
-    if (found.kind === "stale-app") { sawStaleApp = true; continue; }
+    if (found.kind === "other") {  // never send code
+      if (!sawOther) sawOther = {port: port, status: found.status};
+      continue;
+    }
+    if (found.kind === "stale-app") {
+      if (!sawStaleApp) sawStaleApp = {port: port, status: found.status, appBuild: ""};
+      continue;
+    }
     const identity = found.identity;
     if (identity.extension_build && identity.extension_build !== BUILD) {
-      // Stale staged folder: name it and the exact reload clicks; the
-      // code is not sent to a mismatched pairing.
-      return finish("stale-extension",
-                    {port: port, stage: "handshake",
+      // Name the OLDER side: an app older than this extension is a
+      // stale app still running after an update (restart it); an
+      // app newer than this extension is a stale staged folder
+      // (reload it). The code is not sent either way.
+      const older = core.olderSide(identity.extension_build, BUILD);
+      return finish(older === "app" ? "stale-app" : "stale-extension",
+                    {port: port, stage: "handshake", status: 200,
                      appBuild: identity.extension_build});
     }
     if (identity.pairing_ready === false) {
@@ -301,10 +310,13 @@ const pair = async (message) => {
   }
   if (failure) return finish(failure.state, failure);
   if (sawStaleApp) {
-    return finish("stale-app", {port: fallbackPort, stage: "probe"});
+    return finish("stale-app", {port: sawStaleApp.port, stage: "probe",
+                                status: sawStaleApp.status,
+                                appBuild: sawStaleApp.appBuild});
   }
   if (sawOther) return finish("not-visaly",
-                              {port: fallbackPort, stage: "probe"});
+                              {port: sawOther.port, stage: "probe",
+                               status: sawOther.status});
   sawServer(saved.token ? "down" : "unpaired");
   return finish("not-found", {port: fallbackPort, stage: "probe"});
 };

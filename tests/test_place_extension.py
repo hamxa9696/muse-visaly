@@ -859,11 +859,11 @@ class StaleCopyRepair(unittest.TestCase):
             {"profile": "Default", "id": "aaa",
              "path": "/Users/x/Visaly-extension", "state": 1}]
         helper.folder_ready.return_value = True
-        helper.expected_build.return_value = "bit50-1"
+        helper.expected_build.return_value = "bit51-1"
         helper.folder_build.return_value = "bit48-1"
         helper.staged_builds.return_value = [
             {"where": "Downloads", "exists": True,
-             "build": "bit50-1", "current": True},
+             "build": "bit51-1", "current": True},
             {"where": "your home folder", "exists": True,
              "build": "bit48-1", "current": False}]
         import os
@@ -878,7 +878,7 @@ class StaleCopyRepair(unittest.TestCase):
             value = extension_place.status(Path(tmp))
             self.assertTrue(value["build_mismatch"])
             self.assertTrue(value["repair_needed"])
-            self.assertEqual(value["expected_build"], "bit50-1")
+            self.assertEqual(value["expected_build"], "bit51-1")
             self.assertIn("OLD — needs repair", value["diagnostics"])
             # No explicit click: nothing staged, nothing opened.
             refused = extension_place.repair(Path(tmp))
@@ -895,4 +895,4 @@ class StaleCopyRepair(unittest.TestCase):
             self.assertIn("Remove", words)
             self.assertIn("Load unpacked", words)
             self.assertIn("buttons ready", words)
-            self.assertIn("bit50-1", words)
+            self.assertIn("bit51-1", words)

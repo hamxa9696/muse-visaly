@@ -96,6 +96,13 @@ if [[ "$writers" == 3 && -t 0 && -z "${CI:-}" ]]; then
     printf "Skipped. Visaly's Writer step shows how to install Codex or Claude when you are ready.\n"
   fi
 fi
+# Bit 51: an old Visaly server still running from before this update
+# must not keep the port. Refresh restarts only a verifiably-own stale
+# server and proves the new build by identity; if nothing is running
+# it starts nothing. A foreign program on the port is never closed.
+if ! "$venv/bin/python" -m ja.desktop_launch --refresh-server; then
+  printf 'Visaly is installed, but the old copy still running could not be restarted for you. Close Visaly completely, then open it again.\n' >&2
+fi
 printf '\nRolecraft and Visaly are installed.\n'
 if [[ -n "$visaly_app" ]]; then
   printf '  Start Visaly:   open %s   (Visaly in its own window, not a browser tab)\n' "$visaly_app"

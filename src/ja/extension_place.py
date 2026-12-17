@@ -259,6 +259,7 @@ def diagnostics(folder=None, profiles=None, chosen=None, helper=None):
     if hasattr(helper, "staged_builds"):
         try:
             expected = helper.expected_build()
+            lines.append(f"Visaly app (server) build answering: {expected}")
             lines.append(f"Extension build this app expects: {expected}")
             for entry in helper.staged_builds():
                 if entry.get("exists"):
@@ -560,6 +561,9 @@ def status(folder=None):
                         "Visaly does everything else.",
     }
     value.update(_build_state(helper, hits, seen))
+    # Bit 51: this screen is served by the answering server itself,
+    # so its build is proof, shown on the Add-to-Chrome screen.
+    value["server_build"] = value.get("expected_build") or None
     session, _existed = ensure_session(folder)
     launches = session.get("launches") or []
     value["launch_count"] = len(launches)

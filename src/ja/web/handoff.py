@@ -54,7 +54,7 @@ HOMES = {"window", "extension"}  # + the packaged extension in the candidate's o
 # running after an update) is named plainly instead of failing as a generic
 # "something went wrong". Bump both together: here, extension/service-worker.js,
 # extension/build.py and extension/manifest.json.
-EXTENSION_BUILD = "bit50-1"
+EXTENSION_BUILD = "bit51-1"
 PAIRING_PROTOCOL = 2
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
@@ -468,7 +468,8 @@ def identity():
     except Exception:  # noqa: BLE001 - say not-ready, never 500 the probe
         ready = False
     return {"app": "Visaly", "pairing_protocol": PAIRING_PROTOCOL,
-            "extension_build": EXTENSION_BUILD, "pairing_ready": ready}
+            "extension_build": EXTENSION_BUILD,
+            "server_build": EXTENSION_BUILD, "pairing_ready": ready}
 
 
 def known(given):

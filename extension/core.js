@@ -344,6 +344,21 @@ globalThis.VisalyExtCore = (() => {
     Boolean(json && json.app === "Visaly" &&
             Number.isInteger(json.pairing_protocol));
 
+  // Which side is older? Builds look like bit51-1. An app older than
+  // this extension is a stale APP (restart/update the app); an app
+  // newer than this extension is a stale EXTENSION (reload the
+  // folder). Naming the wrong side sends the person in circles.
+  const buildNumber = (build) => {
+    const match = /^bit(\d+)-(\d+)$/.exec(String(build || ""));
+    return match ? Number(match[1]) * 1000 + Number(match[2]) : null;
+  };
+  const olderSide = (appBuild, extensionBuild) => {
+    const app = buildNumber(appBuild);
+    const ext = buildNumber(extensionBuild);
+    if (app === null || ext === null || app === ext) return null;
+    return app < ext ? "app" : "extension";
+  };
+
   // A short, safe diagnostic the person can read out or paste to support:
   // stage, HTTP status, number and builds only — never the code.
   const diagnostic = (stage, opts) => {
@@ -405,19 +420,28 @@ globalThis.VisalyExtCore = (() => {
               "screen, click “Copy the code”. Paste it above, then " +
               "click “Check and save code”."},
       "not-found": {ok: false, tone: "failure",
-        title: "Visaly was not found on this computer.",
-        detail: "Nothing answered on the numbers Visaly uses. " +
-                "Visaly may not be open yet." + kept,
-        next: "Open Visaly on this computer and wait for its " +
-              "screen. Then click “Check and save code” again."},
+        title: "The Visaly app is not answering.",
+        detail: "Nothing answered on the numbers Visaly uses, so " +
+                "your code was not sent anywhere. The Visaly app " +
+                "is closed, or it did not start." + kept,
+        next: "Open Visaly on this computer — Visaly.app in " +
+              "Applications on a Mac, or the Visaly button on " +
+              "your desktop on Windows — and wait for its screen. " +
+              "Then come back here and click “Check and save " +
+              "code” again. If Visaly was already open, close it " +
+              "completely first (Mac: right-click Visaly in the " +
+              "Dock, click Quit; Windows: close the Visaly " +
+              "window), then open it again."},
       "not-visaly": {ok: false, tone: "failure",
         title: "That number is not Visaly.",
         detail: "Something else on this computer answered, so your " +
                 "code was not sent there. Visaly itself was not " +
                 "found." + kept,
-        next: "Open Visaly on this computer and wait for its " +
-              "screen. Leave the number as 8765, then click “Check " +
-              "and save code” again."},
+        next: "Close Visaly completely (Mac: right-click Visaly " +
+              "in the Dock, click Quit; Windows: close the " +
+              "Visaly window), then open Visaly again and wait " +
+              "for its screen. Leave the number as 8765, then " +
+              "click “Check and save code” again."},
       "bad-port": {ok: false, tone: "failure",
         title: "That number is wrong.",
         detail: "The number must be between 1024 and 65535. " +
@@ -437,13 +461,20 @@ globalThis.VisalyExtCore = (() => {
               "unpacked” and pick the Visaly-extension folder in " +
               "Downloads."},
       "stale-app": {ok: false, tone: "failure",
-        title: "The Visaly app that answered is out of date.",
-        detail: "An older Visaly is still running on this computer, " +
-                "so the code was not sent to it." + kept,
-        next: "Close Visaly completely, then open Visaly again and " +
-              "wait for its screen. Then click “Check and save " +
-              "code”. If it still says this, update Visaly first, " +
-              "then open it and retry."},
+        title: "An old Visaly app is still running.",
+        detail: "Visaly answered, but it is an old copy from " +
+                "before the update — it did not restart when " +
+                "Visaly updated, so your code was not sent to " +
+                "it." + kept,
+        next: "Close Visaly completely: on a Mac, right-click " +
+              "Visaly in the Dock and click Quit; on Windows, " +
+              "close the Visaly window. Then open Visaly again " +
+              "(Visaly.app in Applications, or the Visaly button " +
+              "on your desktop), wait for its screen — opening " +
+              "it now restarts the old copy for you — then come " +
+              "back here and click “Check and save code”. If it " +
+              "still says this, run the Visaly installer again, " +
+              "then open Visaly and retry."},
       "server-error": {ok: false, tone: "failure",
         title: "Visaly answered with an error" +
                (o.status ? " (" + o.status + ")" : "") + ".",
@@ -562,7 +593,8 @@ globalThis.VisalyExtCore = (() => {
   return {HTTPS, CHECK_TIMEOUT_MS, bounded, LOG_CAP, permissionState,
           permissionUx, serverState,
           cleanCode,
-          pairingPorts, isVisalyPage, isVisalyIdentity, diagnostic,
+          pairingPorts, isVisalyPage, isVisalyIdentity, olderSide,
+          diagnostic,
           checkDiagnostic,
           pairingResult, retryDelay,
           reconnectDelay, classifyInjectError, logEntry, capLog, isDuplicate};

@@ -139,6 +139,15 @@ class ExtensionPairingMiddlewareTests(unittest.TestCase):
             self.assertEqual(403, self._call(method, path, base).status_code,
                              f"{method} {path}")
 
+    def test_identity_readable_by_launcher_probe(self):
+        # Bit 51: the launcher/installer identity probe carries no
+        # Origin and no dashboard header; refusing it made a current
+        # server look stale and restart proof could never pass. The
+        # identity answer is public build proof only.
+        reply = self._call("GET", "/api/filler/identity",
+                           {"host": "127.0.0.1:8765"})
+        self.assertEqual(200, reply.status_code)
+
     def test_identity_handshake_carries_no_code(self):
         with tempfile.TemporaryDirectory() as root:
             with mock.patch.object(handoff.state, "folder",

@@ -305,7 +305,7 @@ class ExtensionBrowserTests(unittest.TestCase):
                     "document.getElementById('status').textContent.includes('Your code is not in yet')",
                     timeout=10000)
                 # Script-alive proof: build + buttons ready, prominent.
-                self.assertIn("Build bit50-1 · buttons ready ✓",
+                self.assertIn("Build bit51-1 · buttons ready ✓",
                               page.inner_text("#build"))
                 # permission state is visible in the popup, grant offered
                 page.wait_for_function(
@@ -319,7 +319,7 @@ class ExtensionBrowserTests(unittest.TestCase):
                 page.wait_for_function(
                     "document.getElementById('perm-state').textContent"
                     ".includes('Allow is not on yet')", timeout=10000)
-                self.assertIn("Build bit50-1 · buttons ready ✓",
+                self.assertIn("Build bit51-1 · buttons ready ✓",
                               page.inner_text("#build"))
                 # Buttons actually work (the live dead-button bug):
                 # Not now -> Continue appears; Check Allow again resolves.

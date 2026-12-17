@@ -107,11 +107,19 @@ def _extension_pairing_request(request):
     answer): the front page is public static files, the identity answer
     carries no code or candidate detail, and hello itself is gated by the
     pairing code in its handler."""
+    path = request.url.path
+    # Bit 51: the identity read itself is public proof (app name +
+    # build, no code, no candidate detail; Host check still applies
+    # and no CORS is granted, so a web page cannot read it). The
+    # launcher/installer probe carries no extension Origin and no
+    # dashboard header — refusing it made a current server look
+    # stale and the restart proof could never pass.
+    if request.method == "GET" and path == "/api/filler/identity":
+        return True
     origin = request.headers.get("origin") or ""
     if not origin.startswith("chrome-extension://"):
         return False
-    path = request.url.path
-    return (request.method == "GET" and path in ("/", "/api/filler/identity")) \
+    return (request.method == "GET" and path == "/") \
         or (request.method == "POST" and path == "/api/filler/hello")
 
 
@@ -1971,10 +1979,31 @@ def main():
         _formdb.ensure_current(_folder)
     url = f"http://127.0.0.1:{PORT}"
     if _running():
-        print(f"Visaly is already running: {url}")
-        if show:
-            _open_later(url, 0)
-        return
+        # Bit 51: "already running" must mean THIS build, proven by
+        # identity. An old Visaly still holding the port after an
+        # update is stopped (only when verifiably Visaly's own) and
+        # restarted; a foreign program is never touched.
+        from .. import desktop_launch as _launch  # noqa: PLC0415
+        seen = _launch.probe_server(url)
+        if seen["state"] == "current":
+            print(f"Visaly is already running: {url} "
+                  f"(build {seen.get('build')})")
+            if show:
+                _open_later(url, 0)
+            return
+        if seen["state"] in ("stale", "other"):
+            ensured = _launch.ensure_current_server(
+                url=url, start_if_down=False)
+            if ensured.get("server_ready"):
+                print("Restarted the old Visaly. The new Visaly is "
+                      f"answering at {url} and proved build "
+                      f"{ensured.get('build')}.")
+                if show:
+                    _open_later(url, 0)
+                return
+            print(ensured.get("error")
+                  or "Visaly could not restart the old copy.")
+            raise SystemExit(2)
     import uvicorn  # noqa: PLC0415
 
     print(f"Visaly is starting at {url} (keep this window open while you use it; Ctrl+C stops it).")

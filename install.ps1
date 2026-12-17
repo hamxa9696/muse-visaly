@@ -301,13 +301,19 @@ if (-not @($writers.ready).Count -and -not $env:CI -and $pick -ne 'none') {
 }
 & $venvPython -m ja.writer_check | Out-Host
 
-# --- start Visaly (once: a copy already running is left alone, its tasks keep going)
+# --- start Visaly. Bit 51: a copy already running must be THIS build,
+# proved by identity; an old own server is restarted for you, a
+# foreign program on the port is never closed.
 $port = if ($env:VISALY_PORT) { $env:VISALY_PORT } else { '8765' }
+& $venvPython -m ja.desktop_launch --refresh-server | Out-Host
+$refreshed = ($LASTEXITCODE -eq 0)
 $running = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
 if ($NoStart -or $env:CI) {
     Write-Host 'Rolecraft is installed. Double-click Visaly on your desktop to start it in its own window.' -ForegroundColor Green
+} elseif ($running -and $refreshed) {
+    Write-Host "Rolecraft is installed. Visaly is running at http://127.0.0.1:$port on this update." -ForegroundColor Green
 } elseif ($running) {
-    Write-Host "Rolecraft is installed. Visaly is already running at http://127.0.0.1:$port (close its window and double-click Visaly to use this update)." -ForegroundColor Green
+    Write-Host "Rolecraft is installed, but the old Visaly still running could not be restarted for you. Close the Visaly window, then double-click Visaly on your desktop." -ForegroundColor Yellow
 } else {
     Start-Process -FilePath $starter -WorkingDirectory $root -WindowStyle Hidden
     Write-Host "Rolecraft is installed. Visaly is starting in its own window (not a browser tab); next time double-click Visaly on your desktop." -ForegroundColor Green

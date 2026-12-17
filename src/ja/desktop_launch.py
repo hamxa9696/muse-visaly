@@ -44,7 +44,10 @@ open Chrome without naming a profile, which is exactly what makes
 Chrome ask the person to pick one.
 """
 import inspect
+import json
 import os
+import re
+import signal
 import subprocess
 import sys
 import time
@@ -94,6 +97,301 @@ def _http_answering(url=None):
         return True
     except Exception:
         return False
+
+
+# --- Bit 51: identity, not just "something answered" -------------------
+# Live failure VIS-PAIR-PROBE-none-P8765-Ebit50-1-A-: the extension was
+# current, but the app answering on 8765 gave no identity — an old
+# Visaly server from before the update still held the port, because
+# every start path treated any HTTP answer as "Visaly is running" and
+# nothing ever stopped it. Now the launcher asks WHO is answering:
+# current build (proof), stale Visaly (restart it, only when the
+# listening process is verifiably Visaly's own), something else
+# (never touched), or nothing (start). After any start/restart the
+# new server must prove its build on the identity answer before a
+# window opens or an installer says done.
+
+def expected_build(root=None):
+    """Build this copy expects the answering server to prove, read
+    from the bundled extension stamp (light: no web imports)."""
+    root = Path(root) if root else repo_root()
+    try:
+        return str(json.loads((root / "extension" / "build.json")
+                              .read_text("utf-8")).get("build") or "")
+    except Exception:
+        return ""
+
+
+def _fetch(url, timeout=1.5):
+    """(status, text); status None when nothing answered."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as reply:
+            return reply.status, reply.read(65536).decode(
+                "utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        try:
+            return error.code, error.read(65536).decode(
+                "utf-8", "replace")
+        except Exception:
+            return error.code, ""
+    except Exception:
+        return None, ""
+
+
+def probe_server(url=None, fetch=None, expected=None):
+    """Who is answering at the dashboard address?
+
+    state: "current" (identity proves the expected build),
+    "stale" (Visaly, but old: no identity answer, or an older
+    build), "other" (something else — never touched), "down"
+    (nothing answered). Carries the seen build and HTTP status so
+    messages and diagnostics can name them."""
+    url = (url or dashboard_url()).rstrip("/")
+    fetch = fetch or _fetch
+    expected = expected_build() if expected is None else expected
+    status, text = fetch(url + "/api/filler/identity")
+    if status is None:
+        return {"state": "down", "build": "", "status": None,
+                "expected": expected}
+    identity = None
+    if status == 200:
+        try:
+            identity = json.loads(text)
+        except Exception:
+            identity = None
+    if (isinstance(identity, dict) and identity.get("app") == "Visaly"
+            and isinstance(identity.get("pairing_protocol"), int)):
+        build = str(identity.get("extension_build") or "")
+        state = "current" if build and build == expected else "stale"
+        return {"state": state, "build": build, "status": status,
+                "expected": expected}
+    # No identity answer: an older Visaly still shows its front page.
+    _page_status, page = fetch(url + "/")
+    if re.search(r"<title>\s*Visaly\s*</title>", page or "", re.I):
+        return {"state": "stale", "build": "", "status": status,
+                "expected": expected}
+    return {"state": "other", "build": "", "status": status,
+            "expected": expected}
+
+
+def _run_text(command, runner=None):
+    try:
+        done = (runner or subprocess.run)(
+            command, capture_output=True, text=True, timeout=10)
+        return done.stdout or ""
+    except Exception:
+        return ""
+
+
+def listener_pids(port, platform=None, runner=None):
+    """PIDs listening on the port (Mac lsof, Linux lsof/ss/netstat,
+    Windows netstat). Empty when none or unreadable — callers fail
+    closed and kill nothing."""
+    platform = platform or sys.platform
+    port = int(port)
+    pids = []
+    if platform == "win32":
+        out = _run_text(["netstat", "-ano", "-p", "TCP"], runner)
+        for line in out.splitlines():
+            parts = line.split()
+            if (len(parts) >= 5 and parts[0].upper() == "TCP"
+                    and parts[3].upper() == "LISTENING"
+                    and parts[1].endswith(f":{port}")
+                    and parts[4].isdigit()):
+                pids.append(int(parts[4]))
+        return sorted(set(pids))
+    out = _run_text(["lsof", "-nP", f"-iTCP:{port}",
+                     "-sTCP:LISTEN", "-t"], runner)
+    pids = [int(p) for p in out.split() if p.strip().isdigit()]
+    if pids:
+        return sorted(set(pids))
+    out = _run_text(["ss", "-ltnp"], runner)
+    for line in out.splitlines():
+        if f":{port} " in line or f":{port}\t" in line:
+            pids += [int(p) for p in
+                     re.findall(r"pid=(\d+)", line)]
+    return sorted(set(pids))
+
+
+def process_command(pid, platform=None, runner=None):
+    """The listening process's command line, for the own-process
+    check. Empty when unreadable — then nothing is stopped."""
+    platform = platform or sys.platform
+    pid = int(pid)
+    if platform == "win32":
+        return _run_text(
+            ["powershell", "-NoProfile", "-Command",
+             f"(Get-CimInstance Win32_Process -Filter "
+             f"'ProcessId = {pid}').CommandLine"], runner).strip()
+    return _run_text(["ps", "-p", str(pid), "-o", "command="],
+                     runner).strip()
+
+
+def is_own_server(command, root=None):
+    """True only when the command line is verifiably Visaly's own
+    server: the ja.web.app module, or the installed visaly entry
+    point inside this copy's folder. Anything else is never
+    stopped, however stale the page on the port looks."""
+    text = str(command or "").replace("\\", "/").lower()
+    if not text:
+        return False
+    if "ja.web.app" in text or "ja.desktop_launch" in text:
+        return True
+    root = Path(root) if root else repo_root()
+    home = str(root).replace("\\", "/").lower().rstrip("/")
+    return bool(home) and home in text and (
+        "/visaly" in text or "python" in text)
+
+
+def stop_pid(pid, platform=None, runner=None, killer=None):
+    """Ask one verified-own process to stop. Graceful first
+    (SIGTERM / taskkill without /F); the caller waits for the port
+    to clear and only then force-stops a still-listening own pid."""
+    platform = platform or sys.platform
+    pid = int(pid)
+    if pid in (os.getpid(), os.getppid()):
+        return False
+    try:
+        if platform == "win32":
+            (runner or subprocess.run)(
+                ["taskkill", "/PID", str(pid)],
+                capture_output=True, text=True, timeout=10)
+        else:
+            (killer or os.kill)(pid, signal.SIGTERM)
+        return True
+    except Exception:
+        return False
+
+
+def force_stop_pid(pid, platform=None, runner=None, killer=None):
+    platform = platform or sys.platform
+    pid = int(pid)
+    if pid in (os.getpid(), os.getppid()):
+        return False
+    try:
+        if platform == "win32":
+            (runner or subprocess.run)(
+                ["taskkill", "/F", "/PID", str(pid)],
+                capture_output=True, text=True, timeout=10)
+        else:
+            (killer or os.kill)(pid, signal.SIGKILL)
+        return True
+    except Exception:
+        return False
+
+
+STALE_CLICKS = (
+    "Close Visaly completely, then open Visaly again and wait for "
+    "its screen. On a Mac: right-click Visaly in the Dock and "
+    "click Quit, then open Visaly.app. On Windows: close the "
+    "Visaly window, then double-click Visaly on your desktop.")
+
+
+def ensure_current_server(url=None, starter=None, log_file=None,
+                          wait_seconds=15, sleeper=None, probe=None,
+                          pids_fn=None, command_fn=None,
+                          stopper=None, force_stopper=None,
+                          platform=None, root=None,
+                          start_if_down=True):
+    """The answering server must be THIS build, proven by identity.
+
+    current -> ready as-is. down -> start (unless start_if_down is
+    False: installer refresh), then prove. stale -> stop the
+    listening process only when every listener is verifiably
+    Visaly's own, start fresh, prove. other/unverified -> ready
+    False with plain clicks; nothing is killed, nothing opens to
+    a stale or foreign page."""
+    from urllib.parse import urlparse
+
+    url = (url or dashboard_url()).rstrip("/")
+    port = urlparse(url).port or 8765
+    sleeper = sleeper or time.sleep
+    probe = probe or (lambda: probe_server(url))
+    seen = probe()
+    result = {"server_ready": False, "started_server": False,
+              "restarted_stale": False, "build": seen.get("build"),
+              "expected": seen.get("expected"), "state": seen["state"],
+              "url": url}
+    if seen["state"] == "current":
+        result["server_ready"] = True
+        return result
+    if seen["state"] == "other":
+        result["error"] = (
+            "Something else on this computer is using Visaly's "
+            f"number ({port}), so Visaly did not start and nothing "
+            "was closed. Close that other program, then open "
+            "Visaly again.")
+        return result
+    if seen["state"] == "stale":
+        pids = (pids_fn or (lambda p: listener_pids(p, platform)))(port)
+        commands = {pid: (command_fn or
+                          (lambda p: process_command(p, platform)))(pid)
+                    for pid in pids}
+        own = [pid for pid in pids
+               if is_own_server(commands.get(pid), root)]
+        if not pids or len(own) != len(pids):
+            result["error"] = (
+                "An old Visaly is still running on this computer "
+                "and Visaly could not prove it is safe to restart "
+                "it for you. " + STALE_CLICKS)
+            return result
+        for pid in own:
+            (stopper or (lambda p: stop_pid(p, platform)))(pid)
+
+        def wait_down(seconds):
+            deadline = time.time() + seconds
+            while True:
+                if probe()["state"] == "down":
+                    return True
+                if time.time() >= deadline:
+                    return False
+                sleeper(0.25)
+
+        stopped = wait_down(8)
+        if not stopped:
+            for pid in own:
+                (force_stopper or
+                 (lambda p: force_stop_pid(p, platform)))(pid)
+            stopped = wait_down(5)
+        if not stopped:
+            result["error"] = (
+                "The old Visaly on this computer would not stop. "
+                + STALE_CLICKS)
+            return result
+        result["restarted_stale"] = True
+    elif not start_if_down:
+        result["state"] = "down"
+        return result
+    # Start fresh, then prove the NEW build by identity — any HTTP
+    # answer from an old or foreign process is not proof.
+    try:
+        if starter:
+            proc = starter()
+        else:
+            proc = _start_server(log_file=log_file, port=port)
+    except Exception as exc:
+        result["error"] = f"server process could not be started: {exc}"
+        return result
+    result["started_server"] = True
+    deadline = time.time() + wait_seconds
+    while True:
+        seen = probe()
+        if seen["state"] == "current":
+            result.update(server_ready=True, build=seen.get("build"),
+                          state="current")
+            return result
+        if proc is not None and proc.poll() is not None:
+            result["exit_code"] = proc.poll()
+            result["error"] = (f"server stopped at once "
+                               f"(exit code {result['exit_code']})")
+            return result
+        if time.time() >= deadline:
+            result["error"] = (
+                "Visaly started but did not prove it is the new "
+                f"build ({result['expected'] or 'current'}) within "
+                f"{wait_seconds} seconds. " + STALE_CLICKS)
+            return result
+        sleeper(0.25)
 
 
 def _server_env(root=None, base=None, port=None):
@@ -289,7 +587,8 @@ def _open_mac_app(opener=None, app_path=None, url=None):
 def main(answering=None, starter=None, opener=None, helper=None,
          wait_seconds=15, notifier=None, log_file=None, sleeper=None,
          url=None, platform=None, app_path=None, environ=None,
-         open_window=True, caller=None):
+         open_window=True, caller=None, probe=None, pids_fn=None,
+         command_fn=None, stopper=None, force_stopper=None):
     """Start the server if needed, prove it answers, then open
     Visaly's desktop window once. If the server cannot start, open
     nothing and say so plainly with the report file's name.
@@ -304,10 +603,32 @@ def main(answering=None, starter=None, opener=None, helper=None,
     environ = os.environ if environ is None else environ
     url = url or dashboard_url(environ)
     platform = platform or sys.platform
-    answering = answering or (lambda: _http_answering(url))
     sleeper = sleeper or time.sleep
     log_file = Path(log_file) if log_file else log_path()
     started = False
+    ensured = None
+    if answering is None:
+        # Bit 51: identity proof, stale own server restarted. The
+        # injected-answering path below stays for older tests.
+        ensured = ensure_current_server(
+            url=url, starter=starter, log_file=log_file,
+            wait_seconds=wait_seconds, sleeper=sleeper, probe=probe,
+            pids_fn=pids_fn, command_fn=command_fn, stopper=stopper,
+            force_stopper=force_stopper, platform=platform)
+        started = bool(ensured.get("started_server"))
+        if not ensured.get("server_ready"):
+            detail = ensured.get("error") or "Visaly could not start."
+            _record_failure(log_file, detail)
+            message = (notifier or _show_failure)(log_file)
+            return {"opened": False, "started_server": started,
+                    "server_ready": False,
+                    "restarted_stale": ensured.get("restarted_stale"),
+                    "build": ensured.get("build"),
+                    "expected": ensured.get("expected"),
+                    "error": detail, "message": message,
+                    "exit_code": ensured.get("exit_code"),
+                    "log": str(log_file), "url": url}
+        answering = lambda: True  # noqa: E731 - proven current above
     if not answering():
         try:
             if starter:
@@ -356,6 +677,10 @@ def main(answering=None, starter=None, opener=None, helper=None,
             url=url, system="mac" if platform == "darwin" else None)
         return {"opened": False, "started_server": started,
                 "server_ready": True, "window": "mac-app",
+                "restarted_stale": bool(
+                    ensured and ensured.get("restarted_stale")),
+                "build": ensured.get("build") if ensured else None,
+                "expected": ensured.get("expected") if ensured else None,
                 "log": str(log_file), "url": url}
     bundle = (Path(app_path) if app_path
               else desktop_app.mac_app_path())
@@ -371,21 +696,53 @@ def main(answering=None, starter=None, opener=None, helper=None,
         print(result["message"], file=sys.stderr)
     result["started_server"] = started
     result["server_ready"] = True
+    result["restarted_stale"] = bool(
+        ensured and ensured.get("restarted_stale"))
+    result["build"] = ensured.get("build") if ensured else None
+    result["expected"] = ensured.get("expected") if ensured else None
     result["log"] = str(log_file)
     return result
 
 
+def refresh_server(url=None, **kwargs):
+    """Installer/update path (Bit 51): if a Visaly server is
+    running, it must be this build — a stale own server is stopped
+    and restarted, then the new build is proven by identity. If
+    nothing is running, nothing is started here; opening Visaly
+    starts it. Prints one plain proof line either way."""
+    result = ensure_current_server(url=url, start_if_down=False,
+                                   **kwargs)
+    build = result.get("build") or result.get("expected") or "current"
+    if result.get("server_ready"):
+        verb = ("Restarted the old Visaly. The new Visaly"
+                if result.get("restarted_stale")
+                else "Visaly")
+        print(f"✓ {verb} is answering and proved build {build}.")
+        return 0
+    if result.get("state") == "down":
+        print("Visaly is not running yet. It will start, and prove "
+              f"build {build}, when you open it.")
+        return 0
+    print(result.get("error") or "Visaly could not be refreshed.",
+          file=sys.stderr)
+    return 1
+
+
 def cli(argv=None):
-    """`python -m ja.desktop_launch [--ensure-server-only]`.
-    Exit 0 only when the server answers and the window opened (or
-    was already opening); the fallback shell launcher and
-    Visaly.app rely on that."""
+    """`python -m ja.desktop_launch [--ensure-server-only |
+    --refresh-server]`. Exit 0 only when the server proves the
+    current build and the window opened (or was already opening);
+    the fallback shell launcher and Visaly.app rely on that."""
     args = list(sys.argv[1:] if argv is None else argv)
     ensure_only = "--ensure-server-only" in args
-    unknown = [a for a in args if a != "--ensure-server-only"]
+    refresh = "--refresh-server" in args
+    unknown = [a for a in args
+               if a not in ("--ensure-server-only", "--refresh-server")]
     if unknown:
         print(f"Unknown option: {unknown[0]}", file=sys.stderr)
         return 2
+    if refresh:
+        return refresh_server()
     result = main(open_window=not ensure_only)
     if ensure_only:
         return 0 if result.get("server_ready") else 1
