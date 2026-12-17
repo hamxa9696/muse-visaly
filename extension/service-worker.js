@@ -16,12 +16,45 @@
 // detect granted/partial/revoked, never grant it silently.
 importScripts("core.js");
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit48-1";
+const BUILD = "bit49-1";
 const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
+// Chrome API promises are not a liveness guarantee: a waking worker, a
+// busy profile or a wedged permission service can leave one pending.
+// Every read that feeds a user-visible check therefore races a 3s bound
+// and falls back truthfully instead of stranding "Checking…".
+const storageGet = (area, keys) => core.bounded(
+  () => chrome.storage[area].get(keys).catch(() => ({})),
+  core.CHECK_TIMEOUT_MS, {});
+const storageSet = (area, patch) => core.bounded(
+  async () => {
+    try { await chrome.storage[area].set(patch); return true; }
+    catch (error) { return false; }
+  }, core.CHECK_TIMEOUT_MS, false);
+const containsPermission = (want) => new Promise((resolve) => {
+  let done = false;
+  const finish = (value) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    resolve(value);
+  };
+  const timer = setTimeout(() => finish(null), core.CHECK_TIMEOUT_MS);
+  try {
+    // Callback form (lastError) and promise form are both honoured:
+    // whichever answers first wins; neither answering is "unknown".
+    const maybePromise = chrome.permissions.contains(want, (granted) =>
+      finish(chrome.runtime.lastError ? null : Boolean(granted)));
+    if (maybePromise && typeof maybePromise.then === "function") {
+      maybePromise.then((granted) => finish(Boolean(granted)),
+                        () => finish(null));
+    }
+  } catch (error) { finish(null); }
+});
+
 const pairing = async () => {
-  const kept = await chrome.storage.local.get(["port", "token"]);
+  const kept = await storageGet("local", ["port", "token"]);
   const port = Number(kept.port || 8765);
   return {port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 8765,
           token: String(kept.token || "")};
@@ -31,8 +64,8 @@ const pairing = async () => {
 let logChain = Promise.resolve();
 const note = (kind, detail) => {
   logChain = logChain.then(async () => {
-    const kept = (await chrome.storage.local.get("errorLog")).errorLog;
-    await chrome.storage.local.set(
+    const kept = (await storageGet("local", "errorLog")).errorLog;
+    await storageSet("local",
       {errorLog: core.capLog(kept, core.logEntry(kind, detail))});
   }).catch(() => {});
   return logChain;
@@ -71,13 +104,13 @@ const sawServer = (state) => {
   }
 };
 
-const call = async (path, body) => {
+const call = async (path, body, timeoutMs) => {
   if (!ALLOWED.test(path || "") && !ALLOWED_APP.test(path || "")) return null;
   const {port, token} = await pairing();
   if (!token) { sawServer("unpaired"); return null; }
   const mark = path + (path.includes("?") ? "&" : "?") + "home=extension&build=" + BUILD;
   const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), 8000);
+  const timer = setTimeout(() => stop.abort(), timeoutMs || 8000);
   try {
     const reply = await fetch("http://127.0.0.1:" + port + "/api/filler" + mark, {
       method: body === undefined ? "GET" : "POST",
@@ -94,12 +127,12 @@ const call = async (path, body) => {
     return null;
   } finally { clearTimeout(timer); }
 };
-const hello = async () => {
+const hello = async (timeoutMs) => {
   const {port, token} = await pairing();
   // Permission state rides along as setup proof (state only, no pages or
   // answers), so Visaly's first screen can say Done/Needs you truthfully.
   const permission = token ? await permissionNow().catch(() => null) : null;
-  const reply = token ? await call("/hello", {permission}) : null;
+  const reply = token ? await call("/hello", {permission}, timeoutMs) : null;
   const server = core.serverState(
     {paired: Boolean(token), status: reply ? reply.status : null});
   return {paired: Boolean(token), port: port,
@@ -236,9 +269,9 @@ const pair = async (message) => {
       // setup screen sees the same proof the candidate just saw. If only
       // that confirmation stalls, the code IS saved: say so truthfully
       // instead of the old generic error claiming nothing was saved.
-      await chrome.storage.local.set({port: port, token: code});
+      await storageSet("local", {port: port, token: code});
       sawServer("ok");
-      const verified = await hello();
+      const verified = await hello(core.CHECK_TIMEOUT_MS);
       if (!verified.reachable) {
         return finish("saved-unverified", {port: port, stage: "verify",
           moved: port !== entered,
@@ -279,15 +312,24 @@ const pair = async (message) => {
 // --- employer-site permission: detect granted / partial / revoked / declined
 const permissionNow = async () => {
   const [https, tabs, kept] = await Promise.all([
-    chrome.permissions.contains({origins: [core.HTTPS]}).catch(() => false),
-    chrome.permissions.contains({permissions: ["tabs"]}).catch(() => false),
-    chrome.storage.local.get(["permAsked", "permDeclined", "permEverGranted"]),
+    containsPermission({origins: [core.HTTPS]}),
+    containsPermission({permissions: ["tabs"]}),
+    storageGet("local", ["permAsked", "permDeclined", "permEverGranted"]),
   ]);
-  return core.permissionState({https, tabs, asked: kept.permAsked,
+  const unknown = https === null || tabs === null;
+  const permission = core.permissionState({
+    https: Boolean(https), tabs: Boolean(tabs), unknown,
+    checkFailed: unknown, asked: kept.permAsked,
     declined: kept.permDeclined, everGranted: kept.permEverGranted});
+  if (unknown) {
+    permission.diagnostic = core.checkDiagnostic("permission",
+                                                 {build: BUILD});
+    note("permission-check-timeout", permission.diagnostic);
+  }
+  return permission;
 };
 const rememberPermission = async (patch) => {
-  await chrome.storage.local.set(patch).catch(() => {});
+  await storageSet("local", patch);
 };
 chrome.permissions.onAdded.addListener(async (added) => {
   const origins = (added && added.origins) || [];
@@ -314,8 +356,8 @@ chrome.permissions.onRemoved.addListener(async (removed) => {
 
 // --- claims: which tab holds which application (session-scoped, all windows)
 const claims = async (change) => {
-  const kept = (await chrome.storage.session.get("claims")).claims || {};
-  if (change) { change(kept); await chrome.storage.session.set({claims: kept}); }
+  const kept = (await storageGet("session", "claims")).claims || {};
+  if (change) { change(kept); await storageSet("session", {claims: kept}); }
   return kept;
 };
 
@@ -333,23 +375,28 @@ const placeOnce = async (tabId, url, explicit) => {
   // storage, so navigation + SPA events (or a restarted worker) do not
   // inject twice into the same page a moment apart. The agent itself is
   // also idempotent (Bit 22) — this just avoids the churn.
-  const kept = (await chrome.storage.session.get("lastInject")).lastInject || {};
+  const kept = (await storageGet("session", "lastInject")).lastInject || {};
   if (core.isDuplicate(kept[tabId], tabId, url, Date.now(), explicit)) {
     return {ok: true, duplicate: true};
   }
   let failure = null;
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await chrome.scripting.executeScript(
-        {target: {tabId}, files: ["fill.js", "agent.js"]});
+      const injected = await core.bounded(
+        () => chrome.scripting.executeScript(
+          {target: {tabId}, files: ["fill.js", "agent.js"]}),
+        10000, null);
+      if (injected === null) {
+        throw new Error("No frame with id 0 (injection timed out)");
+      }
       // Serialised read-modify-write: tabs injected together (grant,
       // update, startup) must not clobber each other's guard record.
       injectChain = injectChain.then(async () => {
-        const fresh = (await chrome.storage.session.get("lastInject"))
+        const fresh = (await storageGet("session", "lastInject"))
           .lastInject || {};
         fresh[tabId] = {tabId, url, at: Date.now()};
         const trimmed = Object.fromEntries(Object.entries(fresh).slice(-50));
-        await chrome.storage.session.set({lastInject: trimmed});
+        await storageSet("session", {lastInject: trimmed});
       }).catch(() => {});
       await injectChain;
       return {ok: true, attempts: attempt + 1};
@@ -363,9 +410,9 @@ const placeOnce = async (tabId, url, explicit) => {
   // Never silent: explicit clicks get the plain words back; auto-fill
   // failures land in the local log and the popup status.
   note("inject-" + failure.kind, failure.plain + " Page: " + url);
-  await chrome.storage.session.set(
+  await storageSet("session",
     {lastInjectFailure: {kind: failure.kind, plain: failure.plain,
-                         at: Date.now()}}).catch(() => {});
+                         at: Date.now()}});
   return {ok: false, kind: failure.kind, plain: failure.plain};
 };
 const place = (tabId, url, explicit) => {
@@ -381,7 +428,8 @@ const place = (tabId, url, explicit) => {
 const injectOpenTabs = async () => {
   const perm = await permissionNow();
   if (!perm.canAutoFill) return;
-  const tabs = await chrome.tabs.query({}).catch(() => []);
+  const tabs = await core.bounded(() => chrome.tabs.query({}).catch(() => []),
+    core.CHECK_TIMEOUT_MS, []);
   for (const tab of tabs) {
     if (tab.status === "complete" && /^https:/.test(tab.url || "")) {
       place(tab.id, tab.url, false);
@@ -405,10 +453,10 @@ chrome.tabs.onCreated.addListener(async (tab) => {
 });
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   if ((await claims())[tabId]) await claims((kept) => { delete kept[tabId]; });
-  const kept = (await chrome.storage.session.get("lastInject")).lastInject || {};
+  const kept = (await storageGet("session", "lastInject")).lastInject || {};
   if (kept[tabId]) {
     delete kept[tabId];
-    await chrome.storage.session.set({lastInject: kept}).catch(() => {});
+    await storageSet("session", {lastInject: kept});
   }
 });
 
@@ -427,7 +475,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const fromExtension = sender.id === chrome.runtime.id;
   if (!fromExtension) return false;
   if (message.op === "call") {
-    call(message.path, message.body).then(respond);
+    call(message.path, message.body).then(respond).catch(() => respond(null));
     return true;
   }
   if (message.op === "pair") {  // options: check the code, save only on 200
@@ -449,27 +497,41 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message.op === "status") {  // popup/options: paired? answering? access?
     (async () => {
       const [server, permission, kept] = await Promise.all([
-        hello(), permissionNow(),
-        chrome.storage.session.get("lastInjectFailure"),
+        hello(core.CHECK_TIMEOUT_MS), permissionNow(),
+        storageGet("session", "lastInjectFailure"),
       ]);
       respond(Object.assign(server, {permission: permission,
         lastInjectFailure: kept.lastInjectFailure || null}));
-    })();
+    })().catch(() => respond({
+      paired: false, port: 8765, reachable: false, server: "down",
+      serverLabel: "Visaly in Chrome could not finish its check.",
+      serverNext: "Next click: “Check Allow again”, or close and " +
+                  "reopen this page.",
+      serverTone: "failure", build: BUILD,
+      permission: Object.assign(core.permissionState(
+        {unknown: true, checkFailed: true}),
+        {diagnostic: core.checkDiagnostic("status", {build: BUILD})}),
+      lastInjectFailure: null}));
     return true;
   }
   if (message.op === "fill-tab" && Number.isInteger(message.tabId)) {
-    place(message.tabId, message.url, true).then(respond);
+    place(message.tabId, message.url, true).then(respond).catch(() =>
+      respond({ok: false, kind: "unknown", plain:
+        "Visaly could not start on this page. Click “Fill this tab” again."}));
     return true;
   }
   if (message.op === "permission-asked") {  // options onboarding bookkeeping
     rememberPermission({permAsked: true,
                         permDeclined: Boolean(message.declined)})
-      .then(() => permissionNow()).then(respond);
+      .then(() => permissionNow()).then(respond)
+      .catch(() => respond(core.permissionState(
+        {unknown: true, checkFailed: true})));
     return true;
   }
   if (message.op === "error-log") {  // options: show the local log, capped
-    chrome.storage.local.get("errorLog")
-      .then((kept) => respond({entries: kept.errorLog || []}));
+    storageGet("local", "errorLog")
+      .then((kept) => respond({entries: kept.errorLog || []}))
+      .catch(() => respond({entries: []}));
     return true;
   }
   return false;

@@ -5,9 +5,20 @@
 // tab” fallback that always works without a grant.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
-const ask = (message) => new Promise((resolve) => {
-  chrome.runtime.sendMessage(message, (reply) =>
-    resolve(chrome.runtime.lastError ? null : reply));
+const ask = (message, timeoutMs) => new Promise((resolve) => {
+  let done = false;
+  const finish = (value) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    resolve(value);
+  };
+  const timer = setTimeout(() => finish(null),
+                           timeoutMs || core.CHECK_TIMEOUT_MS + 500);
+  try {
+    chrome.runtime.sendMessage(message, (reply) =>
+      finish(chrome.runtime.lastError ? null : reply));
+  } catch (error) { finish(null); }
 });
 const showBanner = (tone, title, next) => {
   const banner = $("status");
@@ -30,7 +41,10 @@ const show = (status) => {
   $("build").textContent = status ? status.build : "";
   if (!status) {
     showBanner("failure",
-      "Visaly in Chrome did not answer. Close this and try again.", "");
+      "Visaly in Chrome did not answer the check in time.",
+      "Next click: “Code and Allow…” below. Diagnostic code " +
+      "(safe to send to support): " +
+      core.checkDiagnostic("status", {build: "bit49-1"}));
   } else if (status.reachable && status.permission &&
              status.permission.state !== "granted") {
     showBanner("success", status.serverLabel,
@@ -72,10 +86,12 @@ const show = (status) => {
 };
 (async () => { show(await ask({op: "status"})); })();
 $("fill").addEventListener("click", async () => {
-  const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
+  const [tab] = await core.bounded(
+    () => chrome.tabs.query({active: true, currentWindow: true}).catch(() => []),
+    core.CHECK_TIMEOUT_MS, []);
   if (!tab) return;
   $("fill").disabled = true;
-  const reply = await ask({op: "fill-tab", tabId: tab.id, url: tab.url});
+  const reply = await ask({op: "fill-tab", tabId: tab.id, url: tab.url}, 15000);
   if (reply && reply.ok) {
     showBanner("success",
       "Visaly is looking at this page. If Visaly opened this form, " +
@@ -101,8 +117,11 @@ $("grant").addEventListener("click", async () => {
   }
 });
 $("panel").addEventListener("click", async () => {
-  const win = await chrome.windows.getCurrent();
-  await chrome.sidePanel.open({windowId: win.id}).catch(() => {});
+  const win = await core.bounded(() => chrome.windows.getCurrent().catch(() => null),
+                                 core.CHECK_TIMEOUT_MS, null);
+  if (win) await core.bounded(
+    () => chrome.sidePanel.open({windowId: win.id}).catch(() => null),
+    core.CHECK_TIMEOUT_MS, null);
   window.close();
 });
 $("options").addEventListener("click", () => chrome.runtime.openOptionsPage());

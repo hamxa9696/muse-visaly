@@ -1,11 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export async function api<T = any>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, body === undefined
-    ? { headers: { "x-visaly-app": "1" } }
-    : { method: "POST",
-        headers: { "content-type": "application/json", "x-visaly-app": "1" },
-        body: JSON.stringify(body) });
+  // Bounded: a wedged local server must become a truthful error with a
+  // retry, never an endless "checking" spinner.
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 15000);
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, body === undefined
+      ? { headers: { "x-visaly-app": "1" }, signal: stop.signal }
+      : { method: "POST",
+          headers: { "content-type": "application/json", "x-visaly-app": "1" },
+          body: JSON.stringify(body), signal: stop.signal });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") {
+      throw new Error("Visaly took too long to answer. Check again.");
+    }
+    throw e;
+  } finally { clearTimeout(timer); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
   return data as T;

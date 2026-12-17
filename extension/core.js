@@ -6,7 +6,33 @@
 // computer, capped, with no answers and no addresses carrying codes.
 globalThis.VisalyExtCore = (() => {
   const HTTPS = "https://*/*";
+  const CHECK_TIMEOUT_MS = 3000;
   const LOG_CAP = 100;
+
+  // Every user-visible check is bounded. Chrome APIs, storage, a waking
+  // service worker and localhost can each stall independently; none may
+  // strand a spinner. The fallback is a truthful "could not check" value,
+  // never a guessed success. Late replies are ignored by the race.
+  const bounded = (work, ms, fallback) => new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const fail = (error) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      reject(error);
+    };
+    const timer = setTimeout(() => finish(fallback),
+                             ms || CHECK_TIMEOUT_MS);
+    // Only a timeout yields the fallback; a real rejection stays a
+    // rejection so callers can classify it (e.g. injection CSP vs hang).
+    Promise.resolve().then(work).then(finish, fail);
+  });
   const LOG_DETAIL = 160;
 
   // Employer-site permission state. Chrome requires the candidate to grant
@@ -24,7 +50,12 @@ globalThis.VisalyExtCore = (() => {
     const declined = Boolean(input && input.declined);
     const everGranted = Boolean(input && input.everGranted);
     let state, label, detail;
-    if (https && tabs) {
+    if (input && input.unknown) {
+      state = "unknown";
+      label = "Visaly could not check Allow.";
+      detail = "Chrome did not answer the check in time. The Allow " +
+        "buttons below still work, and “Fill this tab” still works.";
+    } else if (https && tabs) {
       state = "granted";
       label = "✓ Done. Visaly can work on employer sites.";
       detail = "Forms fill as they open. Visaly can see tab names, " +
@@ -57,6 +88,8 @@ globalThis.VisalyExtCore = (() => {
         "Allow. Forms then fill as they open.";
     }
     return {state, https, tabs, canAutoFill: https, label, detail,
+            unknown: state === "unknown",
+            checkFailed: Boolean(input && input.checkFailed),
             recommended: !(https && tabs)};
   };
 
@@ -190,6 +223,34 @@ globalThis.VisalyExtCore = (() => {
                             "only when you click “Fill this tab” in " +
                             "the Visaly popup. You can turn Allow on " +
                             "here any time."}});
+      case "unknown":
+        return Object.assign(base, {
+          tone: "failure",
+          title: "Visaly could not check Allow.",
+          detail: "Chrome did not answer within 3 seconds, so " +
+                  "Visaly will not guess. The buttons below are " +
+                  "still usable: click Allow, or check again. " +
+                  "“Fill this tab” works either way.",
+          next: "Next click: “Check Allow again” below. Or click " +
+                "“Allow Visaly on employer sites”, then click Allow.",
+          choices: {
+            recommended: p.https
+              ? off("Employer sites were already allowed when last checked.")
+              : on("Ask Chrome to allow employer sites and tab names."),
+            all: p.https
+              ? off("Employer sites were already allowed when last checked.")
+              : on("Employer sites without tab names."),
+            tabs: p.tabs
+              ? off("Tab names were already allowed when last checked.")
+              : on("Tab names without employer sites."),
+            decline: on("Skip Allow and use “Fill this tab”.")},
+          continue: cont(true, paired ? "Continue with “Fill this tab”" :
+                                      "Continue to the code step"),
+          summary: {title: "✓ You are set up — with “Fill this tab”.",
+                    detail: "Allow could not be checked, so Visaly " +
+                            "fills a form only when you click “Fill " +
+                            "this tab”. You can check Allow again " +
+                            "here any time."}});
       default:  // not-asked
         return Object.assign(base, {
           tone: "info",
@@ -293,6 +354,14 @@ globalThis.VisalyExtCore = (() => {
       "-" + (Number.isInteger(o.status) ? o.status : "none") +
       "-P" + (Number.isInteger(o.port) ? o.port : "-") +
       "-E" + clean(o.build) + "-A" + clean(o.appBuild);
+  };
+
+  const checkDiagnostic = (stage, opts) => {
+    const o = opts || {};
+    const clean = (v) => String(v == null ? "" : v)
+      .replace(/[^a-z0-9-]/gi, "").slice(0, 24) || "-";
+    return "VIS-CHECK-" + clean(stage).toUpperCase() + "-" +
+      clean(o.reason || "timeout").toUpperCase() + "-E" + clean(o.build);
   };
 
   // One truthful result for every pairing outcome, with the reason and the
@@ -490,9 +559,11 @@ globalThis.VisalyExtCore = (() => {
            now - last.at >= 0 && now - last.at < 3000;
   };
 
-  return {HTTPS, LOG_CAP, permissionState, permissionUx, serverState,
+  return {HTTPS, CHECK_TIMEOUT_MS, bounded, LOG_CAP, permissionState,
+          permissionUx, serverState,
           cleanCode,
           pairingPorts, isVisalyPage, isVisalyIdentity, diagnostic,
+          checkDiagnostic,
           pairingResult, retryDelay,
           reconnectDelay, classifyInjectError, logEntry, capLog, isDuplicate};
 })();

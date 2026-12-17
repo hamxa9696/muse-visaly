@@ -10,10 +10,63 @@
 // comes from core.js so popup, options and the worker never disagree.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
-const ask = (message) => new Promise((resolve) => {
-  chrome.runtime.sendMessage(message, (reply) =>
-    resolve(chrome.runtime.lastError ? null : reply));
+// The worker may be waking, wedged or gone: every message races a bound.
+// A timeout resolves null and the page renders a truthful failure with a
+// next click — it never waits on a spinner forever.
+const ask = (message, timeoutMs) => new Promise((resolve) => {
+  let done = false;
+  const finish = (value) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    resolve(value);
+  };
+  const timer = setTimeout(() => finish(null),
+                           timeoutMs || core.CHECK_TIMEOUT_MS + 500);
+  try {
+    chrome.runtime.sendMessage(message, (reply) =>
+      finish(chrome.runtime.lastError ? null : reply));
+  } catch (error) { finish(null); }
 });
+const containsPermission = (want) => new Promise((resolve) => {
+  let done = false;
+  const finish = (value) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    resolve(value);
+  };
+  const timer = setTimeout(() => finish(null), core.CHECK_TIMEOUT_MS);
+  try {
+    const maybePromise = chrome.permissions.contains(want, (granted) =>
+      finish(chrome.runtime.lastError ? null : Boolean(granted)));
+    if (maybePromise && typeof maybePromise.then === "function") {
+      maybePromise.then((granted) => finish(Boolean(granted)),
+                        () => finish(null));
+    }
+  } catch (error) { finish(null); }
+});
+// Allow is rendered from Chrome directly, in parallel with the worker's
+// hello — a slow app or sleeping worker can no longer strand step 2.
+const directPermission = async () => {
+  const [https, tabs, kept] = await Promise.all([
+    containsPermission({origins: [core.HTTPS]}),
+    containsPermission({permissions: ["tabs"]}),
+    core.bounded(() => chrome.storage.local.get(
+      ["permAsked", "permDeclined", "permEverGranted"]).catch(() => ({})),
+      core.CHECK_TIMEOUT_MS, {}),
+  ]);
+  const unknown = https === null || tabs === null;
+  const permission = core.permissionState({
+    https: Boolean(https), tabs: Boolean(tabs), unknown,
+    checkFailed: unknown, asked: kept.permAsked,
+    declined: kept.permDeclined, everGranted: kept.permEverGranted});
+  if (unknown) {
+    permission.diagnostic = core.checkDiagnostic("permission",
+      {build: $("build").textContent || "bit49-1"});
+  }
+  return permission;
+};
 // One banner shape everywhere: big title, plain reason, bold next click.
 const fillBanner = (banner, tone, title, detail, next) => {
   banner.className = "banner " + (tone || "info");
@@ -40,7 +93,16 @@ const showPermission = (permission, status) => {
   const ux = core.permissionUx(permission,
     {paired: status && status.paired, reachable: status && status.reachable});
   lastUx = ux;
-  fillBanner($("perm-state"), ux.tone, ux.title, ux.detail, ux.next);
+  const banner = fillBanner($("perm-state"), ux.tone, ux.title,
+                            ux.detail, ux.next);
+  if (permission.diagnostic) {
+    const line = document.createElement("p");
+    line.className = "banner-detail";
+    line.textContent = "Diagnostic code (safe to send to support): " +
+                       permission.diagnostic;
+    banner.appendChild(line);
+  }
+  $("perm-retry").hidden = permission.state !== "unknown";
   $("allow-choices").hidden = !ux.showChoices;
   const buttons = {"grant-recommended": ux.choices.recommended,
                    "grant-all": ux.choices.all,
@@ -89,13 +151,28 @@ const showSummary = (status, scroll) => {
     $("done-close").focus({preventScroll: true});
   }
 };
+let refreshSeq = 0;
 const refresh = async (autoAdvance) => {
-  const status = await ask({op: "status"});
+  const seq = ++refreshSeq;
+  const directPromise = directPermission();
+  const statusPromise = ask({op: "status"});
+  const direct = await directPromise;  // bounded: at most 3 seconds
+  if (seq !== refreshSeq) return null;  // a newer refresh owns the page
+  showPermission(direct, lastStatus);
+  const status = await statusPromise;  // bounded: at most 3.5 seconds
+  if (seq !== refreshSeq) return null;
   if (!status) {
     $("server-state").textContent =
-      "Visaly in Chrome did not answer. Close this page and open " +
-      "it again.";
+      "Visaly in Chrome did not answer the check in time. " +
+      "Diagnostic code (safe to send to support): " +
+      core.checkDiagnostic("status", {build: "bit49-1"}) +
+      ". Next click: “Check Allow again” above, or close this " +
+      "page and open it again. The Allow buttons still work.";
     return null;
+  }
+  if ((!status.permission || status.permission.state === "unknown") &&
+      direct.state !== "unknown") {
+    status.permission = direct;  // Chrome answered here; do not regress
   }
   lastStatus = status;
   $("build").textContent = status.build || "";
@@ -117,9 +194,11 @@ const refresh = async (autoAdvance) => {
   return status;
 };
 (async () => {
-  const kept = await chrome.storage.local.get(["port", "token"]);
-  if (kept.port) $("port").value = kept.port;
-  if (kept.token) $("saved-hint").hidden = false;
+  core.bounded(() => chrome.storage.local.get(["port", "token"]).catch(() => ({})),
+               core.CHECK_TIMEOUT_MS, {}).then((kept) => {
+    if (kept.port) $("port").value = kept.port;
+    if (kept.token) $("saved-hint").hidden = false;
+  });
   const status = await refresh(false);
   if (status && status.paired && status.reachable && lastUx &&
       (lastUx.autoAdvance || status.permission.state === "declined")) {
@@ -154,10 +233,10 @@ $("save").addEventListener("click", async () => {
   banner.scrollIntoView({block: "nearest"});
   // The raw paste goes to the worker, which cleans it (spaces, line
   // breaks, quotes) before checking. Nothing is written to storage here.
-  const reply = await ask({op: "pair", code: $("token").value, port: port});
+  const reply = await ask({op: "pair", code: $("token").value, port: port}, 45000);
   $("save").disabled = false;
   const result = reply && reply.title ? reply : core.pairingResult("error", {});
-  const banner = showBanner("result", result.tone, result.title,
+  const resultBanner = showBanner("result", result.tone, result.title,
                             result.detail, result.next);
   if (result.diagnostic) {
     // Safe to send to support: stage/status/number/builds, never the code.
@@ -175,9 +254,9 @@ $("save").addEventListener("click", async () => {
         copy.textContent = "Copied — paste it to support.";
       } catch { copy.textContent = result.diagnostic; }
     });
-    banner.append(line, copy);
+    resultBanner.append(line, copy);
   }
-  banner.scrollIntoView({block: "nearest"});
+  resultBanner.scrollIntoView({block: "nearest"});
   if (result.ok) {
     $("token").value = "";  // clear only on success; failure keeps the code
     if (result.port) $("port").value = result.port;
@@ -197,13 +276,37 @@ $("save").addEventListener("click", async () => {
 const request = async (want) => {
   // chrome.permissions.request must come from this click; Chrome shows its
   // own confirmation. Visaly cannot grant this silently and does not try.
-  const granted = await chrome.permissions.request(want).catch(() => false);
+  for (const id of ["grant-recommended", "grant-all", "grant-tabs",
+                    "decline"]) $(id).disabled = true;
+  showBanner("grant-result", "checking", "Chrome is asking…",
+    "Click Allow in Chrome's own box. If no box appeared, wait a " +
+    "moment — this message changes by itself.",
+    "Next click: Allow in Chrome's box.");
+  const requestPromise = chrome.permissions.request(want)
+    .catch(() => false);
+  const slow = setTimeout(() => {
+    showBanner("grant-result", "info", "Still waiting for Chrome.",
+      "Chrome has not answered yet. Look for Chrome's Allow box; " +
+      "if there is none, close this page, open it again, and " +
+      "click Allow once more.",
+      "Diagnostic code (safe to send to support): " +
+      core.checkDiagnostic("allow-request", {build: "bit49-1"}));
+  }, 10000);
+  const granted = await requestPromise;
+  clearTimeout(slow);
   await ask({op: "permission-asked", declined: !granted});
   $("step-allow").classList.remove("next-step");
   $("grant-result").hidden = true;
   const status = await refresh(true);  // banner + auto-advance tell the truth
   if (!granted && status) $("continue").focus({preventScroll: false});
 };
+$("perm-retry").addEventListener("click", async () => {
+  $("perm-retry").disabled = true;
+  showBanner("perm-state", "checking", "Checking Allow again…",
+    "This takes at most 3 seconds.", "");
+  await refresh(false);
+  $("perm-retry").disabled = false;
+});
 $("grant-recommended").addEventListener("click", () => request(
   {origins: ["https://*/*"], permissions: ["tabs"]}));
 $("grant-all").addEventListener("click", () => request(

@@ -245,6 +245,32 @@ class ExtensionTests(unittest.TestCase):
                 self.assertEqual(new, handoff.token())  # kept, not re-rolled
 
     @unittest.skipUnless(shutil.which("node"), "node not available")
+    def test_every_extension_script_parses_and_checks_are_bounded(self):
+        # Bit 49 live bug: options.js declared `banner` twice, so Chrome
+        # refused the whole script and step 2 stayed on the initial
+        # "Checking…" forever. Every shipped script must parse, and the
+        # user-visible checks must carry their 3s bounds + retry.
+        for script in sorted(EXT.glob("*.js")):
+            done = subprocess.run(["node", "--check", str(script)],
+                                  capture_output=True, text=True,
+                                  timeout=30, check=False)
+            self.assertEqual(0, done.returncode,
+                             f"{script.name}: {done.stderr}")
+        options = (EXT / "options.html").read_text("utf-8")
+        options_js = (EXT / "options.js").read_text("utf-8")
+        worker = (EXT / "service-worker.js").read_text("utf-8")
+        core = (EXT / "core.js").read_text("utf-8")
+        self.assertIn('id="perm-retry"', options)
+        self.assertIn("Check Allow again", options)
+        self.assertIn("CHECK_TIMEOUT_MS = 3000", core)
+        self.assertIn('"unknown"', core)
+        self.assertIn("directPermission", options_js)
+        self.assertIn("containsPermission", options_js)
+        self.assertIn("containsPermission", worker)
+        self.assertIn("storageGet", worker)
+        self.assertIn("checkDiagnostic", core)
+
+    @unittest.skipUnless(shutil.which("node"), "node not available")
     def test_robustness_harness(self):
         harness = Path(__file__).resolve().parent / "extension_harness.js"
         done = subprocess.run(
@@ -278,7 +304,7 @@ class ExtensionBrowserTests(unittest.TestCase):
                 page.wait_for_function(
                     "document.getElementById('status').textContent.includes('Your code is not in yet')",
                     timeout=10000)
-                self.assertIn("bit30", page.inner_text("#build"))
+                self.assertIn("bit49-1", page.inner_text("#build"))
                 # permission state is visible in the popup, grant offered
                 page.wait_for_function(
                     "document.getElementById('perm').textContent"

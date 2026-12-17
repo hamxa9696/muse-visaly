@@ -15,7 +15,7 @@ const results = {};
 const check = (name, cond, extra) => {
   results[name] = cond ? "pass" : "FAIL " + JSON.stringify(extra || "");
 };
-const flush = async () => { for (let i = 0; i < 30; i++) await new Promise(setImmediate); };
+const flush = async () => { for (let i = 0; i < 120; i++) await new Promise(setImmediate); };
 
 function makeWorld(shared) {
   // shared: {local:{}, session:{}} survives a simulated worker restart.
@@ -172,6 +172,16 @@ function makeWorld(shared) {
   u = ux({https: true, tabs: true, asked: true, everGranted: true});
   check("ux_revoked_then_regranted", u.state === "granted" &&
         !u.showChoices && u.continue.enabled, u);
+  u = ux({unknown: true, checkFailed: true});
+  check("ux_unknown_check_timeout_usable", u.state === "unknown" &&
+        u.showChoices && u.showDecline &&
+        u.choices.recommended.enabled && u.choices.all.enabled &&
+        u.choices.tabs.enabled && u.choices.decline.enabled &&
+        u.continue.show && u.continue.enabled &&
+        /could not check/i.test(u.title) &&
+        /check allow again/i.test(u.next) &&
+        core.checkDiagnostic("permission", {build: "bit49-1"}) ===
+          "VIS-CHECK-PERMISSION-TIMEOUT-Ebit49-1", u);
   check("ux_every_disabled_says_why",
         [{}, {asked: true, declined: true}, {https: true, tabs: true},
          {https: true}, {tabs: true}, {asked: true, everGranted: true}]
@@ -237,7 +247,7 @@ function makeWorld(shared) {
   check("install_opens_onboarding", world.openedOptions === 1);
   let status = (await world.message({op: "status"})).reply;
   check("status_unpaired_not_asked", status.server === "unpaired" &&
-        status.permission.state === "not-asked" && status.build === "bit48-1",
+        status.permission.state === "not-asked" && status.build === "bit49-1",
         status);
 
   // --- declined, then granted (partial -> full), open tabs injected ---
@@ -376,7 +386,7 @@ function makeWorld(shared) {
     return w;
   };
   const identity = (build) => ({app: "Visaly", pairing_protocol: 2,
-    extension_build: build || "bit48-1", pairing_ready: true});
+    extension_build: build || "bit49-1", pairing_ready: true});
   const visalyAt = (ports, goodCode) => (url, opts) => {
     const port = Number(url.match(/127\.0\.0\.1:(\d+)/)[1]);
     if (!ports.includes(port)) return new Error("connection refused");
@@ -480,7 +490,7 @@ function makeWorld(shared) {
   check("pair_stale_extension_named", paired.state === "stale-extension" &&
         /reload/i.test(paired.next) && /load unpacked/i.test(paired.next) &&
         pw.fetchCalls.every((c) => !JSON.stringify(c).includes("secret-code-xyz")) &&
-        /^VIS-PAIR-HANDSHAKE-none-P8765-Ebit48-1-Abit99-1$/.test(paired.diagnostic),
+        /^VIS-PAIR-HANDSHAKE-none-P8765-Ebit49-1-Abit99-1$/.test(paired.diagnostic),
         paired);
 
   // stale app: no identity answer but Visaly front page; code not sent
@@ -512,7 +522,7 @@ function makeWorld(shared) {
   check("pair_server_error_taxonomy", paired.state === "server-error" &&
         paired.status === 500 && helloHits === 2 &&
         pw.shared.local.token === "old-good-code" &&
-        paired.diagnostic === "VIS-PAIR-HELLO-500-P8765-Ebit48-1-Abit48-1" &&
+        paired.diagnostic === "VIS-PAIR-HELLO-500-P8765-Ebit49-1-Abit49-1" &&
         !paired.diagnostic.includes("fresh-code"), paired);
 
   // timeout: identity ok, hello never answers (fetch rejects), retried
@@ -557,6 +567,41 @@ function makeWorld(shared) {
         !JSON.stringify(pairLog.entries).includes("fresh-code") &&
         pairLog.entries.some((e) => e.kind === "pairing-saved-unverified"),
         pairLog.entries);
+
+  // --- Bit 49: hanging Chrome APIs cannot strand Checking ---
+  // Reproduces the live screenshot: permissions.contains never answers.
+  let hang = makeWorld({local: {port: 8765, token: "code"}, session: {}}).load();
+  hang.chrome.permissions.contains = () => new Promise(() => {});
+  let hangPending = hang.messageAsync({op: "status"});
+  await flush(); await hang.fireTimers(3000); await flush();
+  status = (await hangPending).reply;
+  check("status_permission_hang_times_out_unknown",
+        status.permission.state === "unknown" &&
+        status.permission.diagnostic ===
+          "VIS-CHECK-PERMISSION-TIMEOUT-Ebit49-1" &&
+        hang.core.permissionUx(status.permission,
+          {paired: true, reachable: true}).continue.enabled,
+        status.permission);
+
+  // Storage never answers either: pairing/permission fall back, status replies.
+  hang = makeWorld({local: {}, session: {}}).load();
+  hang.chrome.storage.local.get = () => new Promise(() => {});
+  hang.chrome.storage.session.get = () => new Promise(() => {});
+  hangPending = hang.messageAsync({op: "status"});
+  await flush(); await hang.fireTimers(3000); await flush();
+  status = (await hangPending).reply;
+  check("status_storage_hang_still_replies", Boolean(status) &&
+        status.permission.state === "not-asked", status);
+
+  // Callback-only contains (no promise returned) is honoured.
+  hang = makeWorld({local: {port: 8765, token: "code"}, session: {}}).load();
+  hang.chrome.permissions.contains = (want, callback) => {
+    callback(true);
+    return undefined;
+  };
+  status = (await hang.message({op: "status"})).reply;
+  check("status_callback_only_permissions_granted",
+        status.permission.state === "granted", status.permission);
 
   console.log(JSON.stringify(results, null, 1));
   if (Object.values(results).some((v) => v !== "pass")) process.exit(1);

@@ -11,10 +11,19 @@
     if (cls) { el.className = cls; }
     return el;
   };
+  const bounded = (work, fallback) => new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
+    const timer = setTimeout(() => finish(fallback), 3500);
+    Promise.resolve().then(work).then(finish, () => finish(fallback));
+  });
   const ask = (message) => new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
+    const timer = setTimeout(() => finish(null), 3500);
     try {
-      chrome.runtime.sendMessage(message, (reply) => resolve(chrome.runtime.lastError ? null : reply));
-    } catch (error) { resolve(null); }
+      chrome.runtime.sendMessage(message, (reply) => finish(chrome.runtime.lastError ? null : reply));
+    } catch (error) { finish(null); }
   });
   const call = (path, body) => ask({op: 'call', path: path, body: body});
   const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
@@ -24,12 +33,12 @@
   // the application the web page in front belongs to (set by the helper when it filled the
   // page). Opened as a tab of its own, the panel looks at the last web page used before it.
   const inFront = async () => {
-    const tabs = (await chrome.tabs.query({currentWindow: true}))
+    const tabs = (await bounded(() => chrome.tabs.query({currentWindow: true}).catch(() => []), []))
       .filter((t) => /^https?:/.test(t.url || ''));
     const tab = tabs.find((t) => t.active) ||
       tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
     if (!tab) { return null; }
-    const claims = (await chrome.storage.session.get('claims')).claims || {};
+    const claims = (await bounded(() => chrome.storage.session.get('claims').catch(() => ({})), {})).claims || {};
     return claims[tab.id] || null;
   };
 
