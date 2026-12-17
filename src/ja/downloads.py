@@ -175,9 +175,21 @@ def save(folder, data, suggested="", *, kind="document", company="",
                     "bytes": len(data), "sha256": digest, "already": True}
         target = documents / f"{Path(name).stem} ({digest[:8]}){ext}"
     tmp = documents / f".{target.name}.part"
-    tmp.write_bytes(data)
-    os.chmod(tmp, 0o600)
-    tmp.replace(target)
+    try:
+        tmp.write_bytes(data)
+        os.chmod(tmp, 0o600)
+        tmp.replace(target)
+    except OSError as error:
+        # Disk full / permission: park in plain words, leave no partial
+        # file behind that a later run could mistake for the copy.
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise ValueError(
+            "there was not enough space on your computer to keep this "
+            "copy, so Visaly did not save it; free some disk space and "
+            "download it yourself from the site if you need it") from error
     return {"file": str(target), "name": target.name, "kind": kind,
             "bytes": len(data), "sha256": digest, "already": False}
 

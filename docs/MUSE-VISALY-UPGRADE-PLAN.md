@@ -886,3 +886,21 @@ failure returns the step to the three in-page witnesses. Measured on
 the fixture: 8 entries in about 16 ms. Proof: `tests/test_cdp_ledger.py`
 (mock AX tree + real Chromium), bench/zoo gate. Bits 11/12 remain
 PENDING live proof.
+
+### Bit 26 — DONE
+
+`src/ja/chaos.py` (`ja forms chaos --soak 50 [--out report.md]`):
+deterministic chaos scenarios on throwaway folders with a fictional
+candidate — browser killed mid-fill (lease freed, answers intact, new
+tab claims), 20 duplicate resume triggers (exactly one claim), app
+restart mid-session, network drop (bounded retry then plain park),
+hanging AI (only its questions park), database locked (WAL readers
+unblocked), corrupt database copy (no crash, no overwrite), disk full
+on save, and 30 expired sessions reaped. One failure exposed and
+fixed: a disk-full download save raised a raw OS error and left a
+`.part` file; it now parks in plain words and cleans up
+(`downloads.save`). Soak: 50 forms back-to-back in about 0.42s
+(8.4 ms/form), peak memory about 46 MB in this environment, all 50
+done. Longer soak on the candidate's computer:
+`ja forms chaos --soak 500`. Proof: `tests/test_chaos.py`, bench/zoo
+gate. Bits 11/12 remain PENDING live proof; next Bit 27.

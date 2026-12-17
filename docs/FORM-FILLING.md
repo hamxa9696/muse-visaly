@@ -1303,3 +1303,15 @@ surface is clicked, read or dismissed. Proof: `tests/test_downloads.py`
 plus a real-Chromium download/print fixture. Limits: helper-path
 downloads in the candidate's own browser remain theirs to press; live
 confirmation pages are Bits 11/12 evidence.
+
+## Chaos and soak (Bit 26)
+
+`ja forms chaos --soak 50` runs the deterministic chaos subset —
+browser killed mid-fill, duplicate resume triggers, app restart,
+network drop, hanging AI, locked/corrupt database, disk full,
+long-session cleanup — on throwaway folders with a fictional
+candidate, then a back-to-back form soak reporting wall time and
+peak memory. Nothing is submitted and real candidate data is never
+touched. A longer run on your computer: `ja forms chaos --soak 500
+--out chaos-report.md`. A disk-full save parks in plain words and
+leaves no partial file.

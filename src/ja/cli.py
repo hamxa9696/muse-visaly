@@ -266,6 +266,16 @@ def parser():
                               help="only the first N cases (real proposers)")
     vision_bench.add_argument("--out", type=Path,
                               help="write the markdown report here")
+    # Chaos/soak (Bit 26): fictional candidate, throwaway folders.
+    chaos_cmd = form_steps.add_parser(
+        "chaos", parents=[shared],
+        help="chaos/soak proof: browser killed, network drop, restart, "
+             "duplicate triggers, hanging AI, locked/corrupt database, "
+             "disk full, plus a back-to-back form soak (nothing sent)")
+    chaos_cmd.add_argument("--soak", type=int, default=50,
+                           help="forms in the soak (default 50)")
+    chaos_cmd.add_argument("--out", type=Path,
+                           help="write the markdown report here")
     # Non-web forms (Bit 14): PDF/DOCX filled copies, email drafts.
     # Nothing is submitted or sent; the candidate reviews and sends.
     document = form_steps.add_parser(
@@ -485,6 +495,14 @@ def execute(args):
         return 0, resolve_market(job, languages).summary()
     if args.command == "forms" and args.action == "vision-bench":
         return _vision_bench(args)  # fictional cases; no candidate needed
+    if args.command == "forms" and args.action == "chaos":
+        from . import chaos  # noqa: PLC0415 - throwaway folders only
+
+        report = chaos.run(forms=max(1, args.soak))
+        text = chaos.markdown(report)
+        if args.out:
+            args.out.write_text(text, encoding="utf-8")
+        return (0 if report["ok"] else 2), {"report": text, **report}
     default_candidate = os.environ.get("JA_CANDIDATE")
     current = data_root() / ".current"
     if not default_candidate and current.is_file():
