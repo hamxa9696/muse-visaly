@@ -1,10 +1,13 @@
 """Portal-triggered extension placement (dashboard button).
 
 The candidate follows one guided sequence in Visaly — the same words
-everywhere: choose your Chrome profile (only when you have several,
-asked once before anything opens) -> Developer mode on -> Load
-unpacked -> choose the Visaly-extension folder -> pair -> Allow on
-employer sites -> done. Visaly stages/builds the extension, copies its
+everywhere: get the Visaly folder ready (Step 1, explicit: Visaly
+makes a folder named Visaly-extension on the person's own computer;
+nothing downloads, nothing uploads) -> choose your Chrome profile
+(only when you have several, asked once before anything opens) ->
+Developer mode on -> Load unpacked -> choose the folder named
+Visaly-extension -> pair -> Allow on employer sites -> done. Visaly
+stages/builds the extension, copies its
 folder path to the clipboard, and opens the person's own, already-used
 Chrome profile at chrome://extensions via a validated
 --profile-directory, so Chrome never shows its "which profile?"
@@ -266,6 +269,12 @@ def status(folder=None):
         "system": helper.system_name(),
         "store_url": store_url(folder),
         "staged_folder": str(staged),
+        "folder_ready": bool(helper.folder_ready(staged))
+                        if hasattr(helper, "folder_ready") else False,
+        "folder_name": staged.name,
+        "folder_where": ("in your home folder"
+                         if staged.parent == Path.home()
+                         else f"in {staged.parent}"),
         "chrome_found": bool(helper.find_chrome()),
         "honest_limit": "Chrome cannot silently install an unpacked "
                         "extension; the guided clicks finish it. The "
@@ -280,8 +289,8 @@ def status(folder=None):
     return value
 
 
-GUIDE_STEPS = ("profile", "developer", "load", "folder", "pair",
-               "allow", "done")
+GUIDE_STEPS = ("prepare", "profile", "developer", "load", "folder",
+               "pair", "allow", "done")
 
 
 def guide_state(value, manual=()):
@@ -300,6 +309,7 @@ def guide_state(value, manual=()):
                          and not value.get("chosen_profile")))
     store = bool(value.get("store_url"))
     done = {
+        "prepare": store or installed or bool(value.get("folder_ready")),
         "profile": bool(value.get("chosen_profile"))
                    or not value.get("needs_profile_choice"),
         "developer": store or installed
@@ -369,6 +379,11 @@ def _steps(system, staged, copied):
             + " Click Select ONCE; do not double-click it or look "
               "inside it.")
     return [
+        "Get the Visaly folder ready: click “Get the folder ready” in "
+        "Visaly. Visaly makes a folder on your computer. Nothing "
+        f"downloads. Nothing uploads. ✓ Folder ready: "
+        f"Visaly-extension ({staged}). Path copied — you will paste "
+        "it in step 5.",
         "Click “Open Manage extensions in my Chrome” in Visaly. Or, in "
         "Chrome itself: click the ⋮ menu at the top right, then "
         "Extensions, then Manage extensions. (Or click the address bar, "
@@ -379,7 +394,7 @@ def _steps(system, staged, copied):
         "becoming a developer, and you can turn it off again after.",
         "Click “Load unpacked” — it appears at the top left of the "
         "Manage extensions page.",
-        folder_step,
+        "Choose the folder named Visaly-extension. " + folder_step,
         "Visaly opens its set-up page in Chrome: paste the pairing code "
         "below and click Save.",
         "Click “Allow Visaly on employer sites”, then Allow when Chrome "
@@ -436,7 +451,13 @@ def prepare(folder, profile_directory=None):
         "mode": "unpacked", "opened": False,
         "chrome_found": bool(chrome), "chosen_profile": chosen,
         "chrome_profiles": profiles, "system": system,
-        "staged_folder": str(staged), "path_copied": copied,
+        "staged_folder": str(staged),
+        "folder_ready": bool(helper.folder_ready(staged))
+                        if hasattr(helper, "folder_ready") else False,
+        "folder_name": staged.name,
+        "folder_where": ("in your home folder"
+                         if staged.parent == Path.home()
+                         else f"in {staged.parent}"), "path_copied": copied,
         "pairing": _pairing(folder),
         "steps": _steps(system, staged, copied),
         "honest_limit": "Chrome cannot silently install an unpacked "
@@ -501,11 +522,66 @@ def open_manage_extensions(folder, opener=None, explicit=False,
 
 def copy_folder_path(folder=None):
     """Re-copy the staged folder path (the clipboard may have been
-    overwritten since prepare). Never opens Chrome or a file window:
-    revealing the folder in Finder/Explorer would add exactly the
-    popup chaos the person complained about, and the still picture
-    plus this copy button already prove the folder exists."""
+    overwritten since prepare). Never opens Chrome or a file window;
+    revealing the folder happens only from the explicit
+    "Show me the folder" button (show_folder)."""
     helper = _helper()
     staged = helper.stage()
     copied = helper.copy_to_clipboard(str(staged))
     return {"copied": copied, "staged_folder": str(staged), "opened": False}
+
+
+def prepare_folder(folder=None, helper=None):
+    """Guide Step 1: make the Visaly-extension folder, visibly.
+
+    Stages + verifies the folder on the person's own computer and
+    copies its path. Nothing downloads from the internet and nothing
+    uploads; Chrome never opens. Failure is one short line the guide
+    shows with a retry, never a paragraph or a traceback.
+    """
+    helper = helper or _helper()
+    try:
+        staged = helper.stage()
+        ready = (bool(helper.folder_ready(staged))
+                 if hasattr(helper, "folder_ready") else True)
+        if not ready:
+            raise RuntimeError("folder incomplete")
+    except Exception:
+        return {"folder_ready": False, "opened": False,
+                "error": "Visaly could not make the folder. "
+                         "Try again, or copy diagnostics for help."}
+    copied = helper.copy_to_clipboard(str(staged))
+    return {"folder_ready": True, "opened": False,
+            "staged_folder": str(staged), "folder_name": staged.name,
+            "folder_where": ("in your home folder"
+                             if staged.parent == Path.home()
+                             else f"in {staged.parent}"),
+            "path_copied": copied, "pairing": _pairing(folder)}
+
+
+def show_folder(folder=None, explicit=False, runner=None, helper=None):
+    """Reveal the ready folder in Finder/File Explorer, selected.
+
+    Only from the person's explicit "Show me the folder" click, so
+    they can see the folder exists before Load unpacked asks for it.
+    Recorded in launch diagnostics like every window Visaly opens.
+    """
+    if not explicit:
+        return {"opened": False,
+                "error": "The folder window opens only from the "
+                         "“Show me the folder” button."}
+    helper = helper or _helper()
+    staged = Path.home() / "Visaly-extension"
+    ready = (bool(helper.folder_ready(staged))
+             if hasattr(helper, "folder_ready") else staged.is_dir())
+    if not ready:
+        return {"opened": False, "folder_ready": False,
+                "error": "Get the folder ready first."}
+    system = helper.system_name()
+    command = helper.show_folder_command(system, staged)
+    (runner or subprocess.Popen)(command)
+    launch = record_launch(
+        folder, "portal button: Show me the folder", command[1:],
+        system=system)
+    return {"opened": True, "folder_ready": True,
+            "staged_folder": str(staged), "launch": launch}

@@ -256,6 +256,11 @@ class ChromeProfiles(unittest.TestCase):
         self.assertIn("just a switch Chrome", mac)
         self.assertIn("Chrome Web Store", mac)
         self.assertIn("pairing code", mac)
+        self.assertIn("1. Get the Visaly folder ready", mac)
+        self.assertIn("Nothing downloads. Nothing uploads.", mac)
+        self.assertIn("✓ Folder ready: Visaly-extension", mac)
+        self.assertIn("paste it in step 5", mac)
+        self.assertIn("5. Choose the folder named Visaly-extension", mac)
         win = "\n".join(place.steps(Path(r"C:\Users\t\Visaly-extension"),
                                     True, "windows", "Work"))
         self.assertIn("Select Folder", win)
@@ -280,6 +285,8 @@ class GuidedPlace(unittest.TestCase):
         helper.launch_command.side_effect = place.launch_command
         helper.developer_mode.return_value = None
         helper.installed_in_chrome.return_value = []
+        helper.folder_ready.return_value = True
+        helper.show_folder_command.side_effect = place.show_folder_command
         return helper
 
     def test_several_profiles_asks_once_and_opens_nothing(self):
@@ -396,7 +403,8 @@ class GuidedPlace(unittest.TestCase):
 
     def test_guide_state_advances_on_proof(self):
         from ja import extension_place
-        base = {"chosen_profile": {"directory": "Default", "name": "P"},
+        base = {"folder_ready": True,
+                "chosen_profile": {"directory": "Default", "name": "P"},
                 "needs_profile_choice": False, "developer_mode": None,
                 "installed": False, "installed_in_chosen": False,
                 "paired": False, "permission_state": None,
@@ -421,6 +429,13 @@ class GuidedPlace(unittest.TestCase):
         choosing = extension_place.guide_state(
             {**base, "chosen_profile": None, "needs_profile_choice": True})
         self.assertEqual(choosing["current"], "profile")
+        # Step 1 first: no folder yet means prepare is current, even
+        # before profile choice.
+        self.assertEqual(extension_place.guide_state(
+            {**base, "folder_ready": False})["current"], "prepare")
+        self.assertEqual(extension_place.guide_state(
+            {**base, "folder_ready": False, "chosen_profile": None,
+             "needs_profile_choice": True})["current"], "prepare")
 
     def test_ui_contract_one_guide_screen_still_pictures(self):
         """Live frustration, corrected spec: the extension guide stays
@@ -443,7 +458,13 @@ class GuidedPlace(unittest.TestCase):
         self.assertIn("The picture never changes by itself", ui)
         self.assertEqual(ui.count("data-picture="), 1)
         # Short plain lines naming every place to click.
-        for words in ("Open Manage extensions in my Chrome", "explicit_open",
+        for words in ("Get the Visaly folder ready", "Get the folder ready",
+                      "Nothing downloads. Nothing uploads.",
+                      "✓ Folder ready: Visaly-extension",
+                      "Prepare again", "Show me the folder",
+                      "prepare-folder", "show-folder", "explicit_show",
+                      "Choose the folder named Visaly-extension",
+                      "Open Manage extensions in my Chrome", "explicit_open",
                       "Turn ON “Developer mode”", "Top right corner",
                       "Click “Load unpacked”", "Top left",
                       "Not an upload", "Select",
@@ -499,6 +520,72 @@ class GuidedPlace(unittest.TestCase):
                 ("src/ja/web/app.py", "app start: open Visaly dashboard"),
                 ("scripts/place_extension.py", "script: place_extension.py")):
             self.assertIn(caller, (ROOT / rel).read_text("utf-8"), rel)
+
+    def test_prepare_folder_stages_verifies_copies_and_failure_is_plain(self):
+        from unittest import mock
+        from ja import extension_place
+        helper = self._fake_helper(
+            [{"directory": "Default", "name": "Personal"}])
+        with tempfile.TemporaryDirectory() as tmp:
+            result = extension_place.prepare_folder(Path(tmp), helper=helper)
+            self.assertTrue(result["folder_ready"])
+            self.assertFalse(result["opened"])
+            self.assertEqual(result["folder_name"], "Visaly-extension")
+            helper.stage.assert_called_once_with()
+            helper.folder_ready.assert_called_once()
+            helper.copy_to_clipboard.assert_called_once_with(
+                "/tmp/Visaly-extension")
+            helper.open_extensions_page.assert_not_called()
+            # Failure: one short line, no traceback, nothing opened.
+            helper.stage.side_effect = OSError("disk full at /home/x")
+            failed = extension_place.prepare_folder(Path(tmp), helper=helper)
+            self.assertFalse(failed["folder_ready"])
+            self.assertIn("could not make the folder", failed["error"])
+            self.assertNotIn("/home/x", failed["error"])
+            self.assertNotIn("Traceback", failed["error"])
+
+    def test_folder_ready_detection_is_read_only_proof(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            staged = place.stage(Path(tmp) / "Visaly-extension")
+            self.assertTrue(place.folder_ready(staged))
+            (staged / "popup.js").unlink()
+            self.assertFalse(place.folder_ready(staged))
+            self.assertFalse(place.folder_ready(Path(tmp) / "missing"))
+
+    def test_show_folder_only_on_explicit_click_and_recorded(self):
+        from unittest import mock
+        from ja import extension_place
+        helper = self._fake_helper(
+            [{"directory": "Default", "name": "Personal"}])
+        # Mac reveals selected in Finder; Windows in File Explorer.
+        self.assertEqual(
+            place.show_folder_command("mac", "/Users/t/Visaly-extension"),
+            ["open", "-R", "/Users/t/Visaly-extension"])
+        self.assertEqual(
+            place.show_folder_command(
+                "windows", r"C:\Users\t\Visaly-extension"),
+            ["explorer", r"/select,C:\Users\t\Visaly-extension"])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            refused = extension_place.show_folder(folder, helper=helper)
+            self.assertFalse(refused["opened"])
+            opened = []
+            result = extension_place.show_folder(
+                folder, explicit=True, runner=opened.append, helper=helper)
+            self.assertTrue(result["opened"])
+            self.assertEqual(len(opened), 1)
+            self.assertEqual(opened[0][0], "open")
+            self.assertEqual(opened[0][1], "-R")
+            text = extension_place.diagnostics(folder, profiles=[],
+                                               chosen=None, helper=helper)
+            self.assertIn("caller=portal button: Show me the folder", text)
+            # Not ready yet: plain refusal, no window.
+            helper.folder_ready.return_value = False
+            not_ready = extension_place.show_folder(
+                folder, explicit=True, runner=opened.append, helper=helper)
+            self.assertFalse(not_ready["opened"])
+            self.assertIn("Get the folder ready first", not_ready["error"])
+            self.assertEqual(len(opened), 1)
 
 
 class StorePack(unittest.TestCase):

@@ -45,7 +45,12 @@ person can copy to you if anything stops.
    there are several, before opening anything), opens that exact profile —
    never a test browser, never Chrome's profile picker — and shows one
    screen with short lines and still pictures that never change
-   by themselves (manual picture tabs only). Chrome opens
+   by themselves (manual picture tabs only). Step 1 on that screen is
+   "Get the Visaly folder ready": Visaly makes the Visaly-extension
+   folder on the person's computer (nothing downloads, nothing
+   uploads), shows "✓ Folder ready: Visaly-extension" proof, copies the
+   path, and "Show me the folder" reveals it in Finder/File Explorer
+   only on their click. Chrome opens
    only from the one explicit button "Open Manage extensions in my
    Chrome", once per click — never from polling, check-again or
    re-entering the screen. Teach the route explicitly: ⋮ menu top right
@@ -53,8 +58,8 @@ person can copy to you if anything stops.
    mode switch in the top right corner of that page (explain it is just
    a switch Chrome requires until Visaly is in the Chrome Web Store, and
    reversible), Load unpacked at the top left, then the folder window:
-   it is not an upload, there is no file to pick, choose the one
-   Visaly-extension folder (path already copied and re-copied on that
+   it is not an upload, there is no file to pick, choose the folder named
+   Visaly-extension (path already copied and re-copied on that
    step; Mac Cmd+Shift+G, paste, Return, Select ONCE — never
    double-click or look inside; Windows paste into the folder box,
    Select Folder ONCE), paste the pairing code, then

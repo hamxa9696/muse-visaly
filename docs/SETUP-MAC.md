@@ -32,7 +32,12 @@ anything wrong.
 
 Visaly shows every click on one screen, in order, with still
 pictures that never change by themselves — you switch pictures
-by clicking their names. If you have more than one Chrome profile, Visaly asks once
+by clicking their names. **Step 1: click “Get the folder ready.”**
+Visaly makes a folder on your computer. Nothing downloads. Nothing
+uploads. It shows **“✓ Folder ready: Visaly-extension”** in your home
+folder and copies the path — you paste it later. **“Show me the
+folder”** opens Finder with the folder highlighted, if you want to
+see it first. If you have more than one Chrome profile, Visaly asks once
 which one you use for job sites — before opening anything. Chrome then
 opens only when you click the one button **“Open Manage extensions in my
 Chrome”**, in that exact profile, so Chrome never asks you to pick and no

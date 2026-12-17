@@ -1686,6 +1686,32 @@ def setup_extension_place(body: dict = Body(default={})):
     return extension_place.prepare(folder, profile_directory=profile)
 
 
+@app.post("/api/setup/extension/prepare-folder")
+def setup_extension_prepare_folder(body: dict = Body(default={})):
+    """Guide Step 1: make the Visaly-extension folder on this
+    computer, verify it, copy its path. Nothing downloads, nothing
+    uploads, Chrome never opens."""
+    from .. import extension_place
+
+    if body:
+        fail("Nothing to choose here — Visaly makes the folder itself.")
+    _, folder = firstrun.current()
+    return extension_place.prepare_folder(folder)
+
+
+@app.post("/api/setup/extension/show-folder")
+def setup_extension_show_folder(body: dict = Body(default={})):
+    """Explicit "Show me the folder" click only: reveal the ready
+    Visaly-extension folder in Finder/File Explorer, selected."""
+    from .. import extension_place
+
+    if set(body) - {"explicit_show"} or body.get("explicit_show") is not True:
+        fail("The folder window opens only from the "
+             "“Show me the folder” button.")
+    _, folder = firstrun.current()
+    return extension_place.show_folder(folder, explicit=True)
+
+
 @app.post("/api/setup/extension/open")
 def setup_extension_open(body: dict = Body(default={})):
     """The one explicit button: "Open Manage extensions in my Chrome".

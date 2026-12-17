@@ -12,6 +12,7 @@ type Status = {
   paired: boolean; permission_state: string | null;
   system: "mac" | "windows" | "other"; store_url: string | null;
   staged_folder: string; chrome_found: boolean; honest_limit: string;
+  folder_ready?: boolean; folder_name?: string; folder_where?: string;
   launch_count?: number; diagnostics?: string;
   guide: { current: string | null; complete: boolean;
     steps: { key: string; state: string }[] };
@@ -19,10 +20,13 @@ type Status = {
 type Placed = { mode: "store" | "unpacked" | "choose-profile";
   opened: boolean; already_open?: boolean; steps?: string[];
   staged_folder?: string; path_copied?: boolean; honest_limit?: string;
+  folder_ready?: boolean; folder_name?: string; folder_where?: string;
+  error?: string;
   chosen_profile?: Profile | null; chrome_profiles?: Profile[];
   pairing?: { port: number; code: string } };
 
 const PICTURES = [
+  ["folder-ready", "Folder ready"],
   ["route", "Route there"],
   ["developer", "Developer mode"],
   ["load", "Load unpacked"],
@@ -51,12 +55,14 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   const [loadConfirmed, setLoadConfirmed] = useState(false);
   const [picture, setPicture] = useState<PictureKey | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
+  const [prepareError, setPrepareError] = useState<string | null>(null);
 
   const store = Boolean(data?.store_url);
   const installed = Boolean(data?.installed);
   const paired = Boolean(data?.paired);
   const granted = data?.permission_state === "granted";
   const developerOn = data?.developer_mode === true || installed;
+  const folderReady = Boolean(data?.folder_ready) || installed;
 
   // Default picture chosen ONCE when data first arrives. After that,
   // only the person's own tab clicks change it — proof arriving while
@@ -64,10 +70,11 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   useEffect(() => {
     if (!data || picture !== null) return;
     setPicture(store ? "route"
+      : !folderReady ? "folder-ready"
       : !developerOn ? "developer"
       : !installed ? "load"
       : !paired ? "pair" : "allow");
-  }, [data, picture, store, developerOn, installed, paired]);
+  }, [data, picture, store, folderReady, developerOn, installed, paired]);
 
   if (!data) return (
     <section aria-label="Add Visaly to Chrome" className="card mb-4 p-6">
@@ -140,6 +147,43 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
     } catch (e) { toast((e as Error).message, "error"); }
   };
 
+  // Step 1: make the folder on this computer, visibly. No download,
+  // no upload, Chrome never opens.
+  const prepareFolder = async () => {
+    if (busy) return;
+    setBusy(true); setPrepareError(null);
+    try {
+      const result = await api<Placed>("/setup/extension/prepare-folder", {});
+      if (result.folder_ready) {
+        setPlaced((old) => ({ ...(old ?? { mode: "unpacked", opened: false }),
+          ...result }));
+        toast("Folder ready: Visaly-extension. Path copied.", "ok");
+      } else {
+        setPrepareError(result.error
+          ?? "Visaly could not make the folder. Try again.");
+      }
+      onChange?.(); await reload();
+    } catch (e) {
+      setPrepareError("Visaly could not make the folder. Try again, "
+        + "or copy diagnostics for help.");
+      toast((e as Error).message, "error");
+    } finally { setBusy(false); }
+  };
+
+  // Only his click opens a file window, folder selected, so he can
+  // see Visaly-extension exists before Chrome asks for it.
+  const showFolder = async () => {
+    try {
+      const result = await api<{ opened: boolean; error?: string }>(
+        "/setup/extension/show-folder", { explicit_show: true });
+      toast(result.opened
+        ? "Your file window is open. Visaly-extension is highlighted."
+        : result.error ?? "The folder window did not open.",
+        result.opened ? "ok" : "error");
+      await reload();
+    } catch (e) { toast((e as Error).message, "error"); }
+  };
+
   const copyDiagnostics = async () => {
     const text = data.diagnostics ?? "No diagnostics yet.";
     try {
@@ -160,6 +204,36 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
       : rows.every((r) => r.state === "done") ? "next" : "todo";
     rows.push({ ...row, state });
   };
+
+  const folderStep = data.needs_profile_choice ? 6 : 5;
+  if (!store) {
+    push({ key: "prepare", title: "Get the Visaly folder ready",
+      line: folderReady
+        ? `✓ Folder ready: Visaly-extension — ${data.folder_where ?? "in your home folder"}. Path copied — paste it in step ${folderStep}.`
+        : "Visaly makes a folder on your computer. Nothing downloads. Nothing uploads.",
+      done: folderReady,
+      action: (
+        <span className="flex flex-wrap items-center gap-2">
+          <button className={folderReady ? "btn btn-ghost h-11 px-5 text-base"
+              : "btn btn-primary h-12 px-6 text-base"}
+            disabled={busy} onClick={prepareFolder}>
+            {busy ? <Spinner className="size-5" />
+              : <FolderOpen className="size-5" />}
+            {folderReady ? "Prepare again" : "Get the folder ready"}</button>
+          {folderReady && (
+            <button className="btn btn-ghost h-11 px-5 text-base"
+              onClick={showFolder}>
+              <FolderOpen className="size-4" />
+              Show me the folder — opens {mac ? "Finder" : "File Explorer"}</button>)}
+          {prepareError && (
+            <span role="alert" className="flex flex-wrap items-center gap-2 text-base font-semibold text-red-700">
+              {prepareError}
+              <button className="btn btn-ghost h-11 px-4 text-base"
+                onClick={copyDiagnostics}>
+                <Copy className="size-4" />Copy diagnostics</button>
+            </span>)}
+        </span>) });
+  }
 
   if (data.needs_profile_choice) {
     push({ key: "profile", title: "Choose your Chrome profile",
@@ -204,7 +278,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         <button className="btn btn-ghost h-11 px-5 text-base"
           onClick={() => { setLoadConfirmed(true); }}>
           A folder window opened</button>) : undefined });
-    push({ key: "folder", title: "Choose the Visaly-extension folder",
+    push({ key: "folder", title: "Choose the folder named Visaly-extension",
       line: mac
         ? `Not an upload. Cmd+Shift+G → paste → Return → ${selectLabel} once.`
         : `Not an upload. Paste in the bottom box → ${selectLabel} once.`,
@@ -245,7 +319,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
       data-guide="one-screen">
       <h2 className="flex items-center gap-2 text-2xl font-bold">
         <Puzzle className="size-6 text-teal" />Add Visaly to Chrome</h2>
-      <p className="mt-1 text-lg">Do these clicks in Chrome, in order.
+      <p className="mt-1 text-lg">Do these in order. First in Visaly, then Chrome.
         Visaly ticks each one off by itself.</p>
 
       <ol className="mt-5 space-y-3">
@@ -254,7 +328,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
             className={`rounded-2xl p-4 ring-1 ${row.state === "next"
               ? "bg-teal-50 ring-teal-300"
               : row.state === "done" ? "bg-emerald-50/60 ring-emerald-200"
-              : "bg-white ring-line"}`}>
+              : "bg-white opacity-75 ring-line"}`}>
             <div className="flex items-start gap-3">
               <span aria-hidden="true"
                 className={`flex size-9 shrink-0 items-center justify-center rounded-full text-base font-bold ${row.state === "done"
@@ -289,8 +363,11 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
           aria-label="Picture showing where to click in Chrome"
           className="mt-3 overflow-hidden rounded-2xl ring-2 ring-teal-600/40">
           <figcaption className="bg-teal-700 px-4 py-2 text-base font-bold text-white">
-            PICTURE — do this in your Chrome window</figcaption>
+            {shown === "folder-ready"
+              ? "PICTURE — this folder is on your computer"
+              : "PICTURE — do this in your Chrome window"}</figcaption>
           <div aria-hidden="true" className="pointer-events-none select-none">
+            {shown === "folder-ready" && <FolderReadyPicture mac={mac} />}
             {shown === "route" && <RoutePicture />}
             {shown === "developer" && <ChromePicture highlight="developer" />}
             {shown === "load" && <ChromePicture highlight="load" />}
@@ -340,7 +417,9 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
           Chrome does not let any program install an extension silently.
           Developer mode is just a switch Chrome asks for until Visaly is
           in the Chrome Web Store — you are not becoming a developer.
-          The folder window is not an upload: you choose one folder,
+          Step 1 makes the Visaly-extension folder on your own
+          computer — nothing downloads and nothing uploads. The folder
+          window is not an upload: you choose that one folder,
           called Visaly-extension, and click {selectLabel} once.
           Allow lets Visaly fill forms as they open; you can turn it
           off any time, and you always press Submit yourself.</p>
@@ -400,6 +479,34 @@ function Toggle({ on }: { on: boolean }) {
     <span className={`relative inline-flex h-6 w-11 items-center rounded-full ${on ? "bg-[#1a73e8]" : "bg-[#bdc1c6]"}`}>
       <span className={`absolute size-5 rounded-full bg-white shadow ${on ? "left-[22px]" : "left-0.5"}`} />
     </span>
+  );
+}
+
+/** Step 1 proof: the folder Visaly made, in the home folder. Still. */
+function FolderReadyPicture({ mac }: { mac: boolean }) {
+  return (
+    <div className="bg-white">
+      <div className="flex items-center gap-2 bg-[#dee1e6] px-4 py-2.5 text-base text-[#3c4043]">
+        <FolderOpen className="size-5" />
+        {mac ? "Finder — your home folder" : "File Explorer — your home folder"}
+      </div>
+      <div className="bg-[#f8f9fa] p-4 sm:p-5">
+        <div className="rounded-xl bg-white p-3 ring-1 ring-[#e8eaed]">
+          <p className="px-3 py-2 text-base text-[#80868b]">Documents</p>
+          <Highlight className="w-full">
+            <span className="flex w-full items-center gap-2 rounded-lg bg-[#e8f0fe] px-3 py-3 text-base font-semibold text-[#202124]">
+              <FolderOpen className="size-6 text-[#1a73e8]" />
+              Visaly-extension
+              <span className="ml-auto text-sm font-normal text-[#5f6368]">
+                made by Visaly, on your computer</span>
+            </span>
+          </Highlight>
+          <p className="px-3 py-2 text-base text-[#80868b]">Downloads</p>
+        </div>
+        <p className="mt-3 text-base text-[#3c4043]">
+          Nothing was downloaded. This folder is already on your computer.</p>
+      </div>
+    </div>
   );
 }
 

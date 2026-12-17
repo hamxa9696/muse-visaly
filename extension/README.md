@@ -164,8 +164,8 @@ corner), and the folder step says plainly that it is not an upload,
 there is no file to pick, Select is clicked ONCE and the folder is
 never double-clicked or opened; the path is re-copied when that step is
 entered and from a "Copy folder path again" button. The staged folder
-is deliberately not revealed in Finder/Explorer — another popup window
-is exactly what confused people. Profile names come from
+is revealed in Finder/Explorer only from the explicit "Show me the
+folder" button, never by itself. Profile names come from
 Chrome's Local State so the person can recognise theirs; email addresses
 are never read out or stored, and cookies/history/passwords are never
 touched. Steps auto-advance on real proof (Developer-mode switch,

@@ -117,6 +117,39 @@ def stage(destination=None, build=True, runner=None):
     return destination
 
 
+def folder_ready(destination=None):
+    """Is the Visaly-extension folder already made and complete?
+
+    Read-only proof for guide Step 1: the folder exists, every file
+    is there, and the manifest is Visaly's. Nothing is built, copied
+    or downloaded by this check.
+    """
+    destination = Path(destination or (Path.home() / "Visaly-extension"))
+    try:
+        if not destination.is_dir():
+            return False
+        if any(not (destination / name).is_file() for name in FILES):
+            return False
+        manifest = json.loads(
+            (destination / "manifest.json").read_text("utf-8"))
+    except Exception:
+        return False
+    return (manifest.get("name") == NAME
+            and manifest.get("manifest_version") == 3)
+
+
+def show_folder_command(system, destination):
+    """Command that reveals the ready folder, selected, in the file
+    window (Finder on Mac, File Explorer on Windows). Only ever run
+    from the person's explicit "Show me the folder" click."""
+    destination = str(destination)
+    if system == "mac":
+        return ["open", "-R", destination]
+    if system == "windows":
+        return ["explorer", f"/select,{destination}"]
+    return ["xdg-open", str(Path(destination).parent)]
+
+
 def copy_to_clipboard(text, system=None, runner=None, which=None):
     system = system or system_name()
     which = shutil.which if which is None else which
@@ -356,9 +389,11 @@ def steps(staged, copied, system=None, profile_name=None):
     """The one truthful sequence, in plain words, one click at a time.
 
     The same words appear in the portal guide, Settings and the docs:
-    choose your Chrome profile (only if you have several) -> Developer
-    mode on -> Load unpacked -> choose the Visaly-extension folder ->
-    pair -> Allow on employer sites -> done. Chrome requires each of
+    get the Visaly folder ready (Visaly makes it on your computer;
+    nothing downloads, nothing uploads) -> choose your Chrome profile
+    (only if you have several) -> Developer mode on -> Load unpacked
+    -> choose the folder named Visaly-extension -> pair -> Allow on
+    employer sites -> done. Chrome requires each of
     these clicks until Visaly is in the Chrome Web Store.
     """
     system = system or system_name()
@@ -397,24 +432,26 @@ def steps(staged, copied, system=None, profile_name=None):
     return [
         "",
         "🧩  Add Visaly to Chrome — one click at a time",
-        f"    Visaly opens Chrome{where}.",
         "    Chrome does not let any script install an extension by",
-        "    itself; that is Chrome protecting",
-        "    you. Everything else is already done for you.",
+        "    itself; that is Chrome protecting you.",
         "",
-        "  1. In Chrome, click the ⋮ menu at the top right, then",
-        "     Extensions, then Manage extensions. (Or click the address",
-        "     bar, type chrome://extensions, and press Return.) On the",
-        "     Manage extensions page, turn ON “Developer mode” — the",
-        "     switch in the top right corner. It is just a switch Chrome",
+        "  1. Get the Visaly folder ready. Visaly makes a folder on",
+        "     your computer. Nothing downloads. Nothing uploads.",
+        f"     ✓ Folder ready: Visaly-extension ({staged})",
+        "     Path copied — you will paste it in step 5.",
+        f"  2. Open Manage extensions{where}: click the ⋮ menu at",
+        "     the top right, then Extensions, then Manage extensions.",
+        "     (Or click the address bar, type chrome://extensions, and",
+        "     press Return.)",
+        "  3. Turn ON “Developer mode” in the top right corner of",
+        "     Manage extensions. It is just a switch Chrome",
         "     asks for until Visaly is in the Chrome Web Store. You can",
         "     turn it off again afterwards.",
-        "  2. Click “Load unpacked” (it appears at the top left of the",
-        "     Manage extensions page).",
-        f"  3. {paste}",
-        "  4. Visaly appears in Chrome and opens its set-up page. Paste",
+        "  4. Click “Load unpacked” (top left of Manage extensions).",
+        f"  5. Choose the folder named Visaly-extension. {paste}",
+        "  6. Visaly appears in Chrome and opens its set-up page. Paste",
         "     the pairing code Visaly shows you, then click Save.",
-        "  5. Click “Allow Visaly on employer sites”, then Allow when",
+        "  7. Click “Allow Visaly on employer sites”, then Allow when",
         "     Chrome asks. You can turn this off any time.",
         "",
         "  That is all. Afterwards, check it worked:",
@@ -460,7 +497,7 @@ def main(argv=None):
     elif len(profiles) == 1:
         chosen = profiles[0]
     staged = stage(args.stage_dir)
-    print(f"✅ Extension ready in: {staged}")
+    print(f"✅ Folder ready: Visaly-extension ({staged})")
     chrome = find_chrome(system)
     if args.check:
         hits = installed_in_chrome(

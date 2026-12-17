@@ -207,7 +207,12 @@ def derive(checks):
               "done" if ext.get("installed") and ext.get("paired")
               and permission.get("state") == "granted"
               else "needs_you", "you",
-              [("Visaly is installed in Chrome"
+              [("✓ Folder ready: Visaly-extension "
+                + (ext.get("folder_where") or "on your computer") + "."
+                if ext.get("folder_ready") or ext.get("installed")
+                else "Folder not made yet — Step 1 in the guide makes it. "
+                     "Nothing downloads. Nothing uploads."),
+               ("Visaly is installed in Chrome"
                 + (f", in your “{ext['chosen_profile']['name']}” profile"
                    if ext.get("chosen_profile") and ext.get("installed_in_chosen")
                    else "") + "."
@@ -219,7 +224,7 @@ def derive(checks):
                 if ext.get("paired") else "Employer-site access comes after pairing, in the guide below.")],
               None if ext.get("installed") and ext.get("paired")
               and permission.get("state") == "granted"
-              else "Follow the guide below: Visaly opens your own Chrome profile and shows one click at a time, with a picture of where to click."),
+              else "Follow the guide below: Step 1 gets the Visaly folder ready on your computer, then one click at a time in your own Chrome, with a picture of where to click."),
         _step("about-you", "done" if profile_done else "needs_you", "you",
               [("Your profile is complete and confirmed." if profile_done else
                 "Your name and email are saved; finish the sections below."
