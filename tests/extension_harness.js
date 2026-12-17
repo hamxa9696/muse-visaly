@@ -180,8 +180,8 @@ function makeWorld(shared) {
         u.continue.show && u.continue.enabled &&
         /could not check/i.test(u.title) &&
         /check allow again/i.test(u.next) &&
-        core.checkDiagnostic("permission", {build: "bit51-1"}) ===
-          "VIS-CHECK-PERMISSION-TIMEOUT-Ebit51-1", u);
+        core.checkDiagnostic("permission", {build: "bit52-1"}) ===
+          "VIS-CHECK-PERMISSION-TIMEOUT-Ebit52-1", u);
   check("ux_every_disabled_says_why",
         [{}, {asked: true, declined: true}, {https: true, tabs: true},
          {https: true}, {tabs: true}, {asked: true, everGranted: true}]
@@ -200,9 +200,10 @@ function makeWorld(shared) {
         core.cleanCode("  'abc def'\n“ghi\tjkl” `mno` ") === "abcdefghijklmno" &&
         core.cleanCode(null) === "" && core.cleanCode("a_b-C9") === "a_b-C9");
   check("pairing_ports",
-        core.pairingPorts(9000).join() === "9000,8765,8766" &&
-        core.pairingPorts(8766).join() === "8766,8765" &&
-        core.pairingPorts("junk").join() === "8765,8766");
+        core.pairingPorts(9000).join() ===
+          "9000,8765,8766,8767,8768,8769,8770,8771,8772,8773,8774,8775,8776" &&
+        core.pairingPorts(8770)[0] === 8770 &&
+        core.pairingPorts("junk").length === 12);
   check("visaly_page_marker",
         core.isVisalyPage("<title>Visaly</title>") &&
         !core.isVisalyPage("<title>Some other app</title>") &&
@@ -247,7 +248,7 @@ function makeWorld(shared) {
   check("install_opens_onboarding", world.openedOptions === 1);
   let status = (await world.message({op: "status"})).reply;
   check("status_unpaired_not_asked", status.server === "unpaired" &&
-        status.permission.state === "not-asked" && status.build === "bit51-1",
+        status.permission.state === "not-asked" && status.build === "bit52-1",
         status);
 
   // --- declined, then granted (partial -> full), open tabs injected ---
@@ -386,7 +387,7 @@ function makeWorld(shared) {
     return w;
   };
   const identity = (build) => ({app: "Visaly", pairing_protocol: 2,
-    extension_build: build || "bit51-1", pairing_ready: true});
+    extension_build: build || "bit52-1", pairing_ready: true});
   const visalyAt = (ports, goodCode) => (url, opts) => {
     const port = Number(url.match(/127\.0\.0\.1:(\d+)/)[1]);
     if (!ports.includes(port)) return new Error("connection refused");
@@ -478,61 +479,125 @@ function makeWorld(shared) {
         pw.shared.local.token === "saved-code", paired);
 
   // --- Bit 48: handshake, taxonomy, diagnostic ---
-  // stale staged extension: app expects a newer build; code never sent,
-  // exact reload clicks named, diagnostic carries no code
-  pw = pairWorld({port: 8765, token: "old-good-code"}, (url) =>
-    url.endsWith("/api/filler/identity")
-      ? {status: 200, json: async () => identity("bit99-1"),
-         text: async () => "{}"}
-      : {status: 200, text: async () => "{}"});
+  // Bit 52: build mismatch is a warning, hello is authoritative.
+  // Newer app + hello accepts -> saved with reload warning.
+  pw = pairWorld({port: 8765, token: "old-good-code"}, (url, opts) => {
+    if (!url.includes(":8765/")) return new Error("connection refused");
+    if (url.endsWith("/api/filler/identity")) {
+      return {status: 200, json: async () => identity("bit99-1"),
+              text: async () => "{}"};
+    }
+    const ok = opts.headers["X-Visaly"] === "secret-code-xyz";
+    return {status: ok ? 200 : 404, json: async () => ({ok: true}),
+            text: async () => "{}"};
+  });
   paired = (await pw.message(
     {op: "pair", code: "secret-code-xyz", port: 8765})).reply;
-  check("pair_stale_extension_named", paired.state === "stale-extension" &&
-        /reload/i.test(paired.next) && /load unpacked/i.test(paired.next) &&
-        pw.fetchCalls.every((c) => !JSON.stringify(c).includes("secret-code-xyz")) &&
-        /^VIS-PAIR-HANDSHAKE-200-P8765-Ebit51-1-Abit99-1$/.test(paired.diagnostic),
+  check("pair_newer_app_saved_with_warning", paired.ok === true &&
+        paired.state === "saved" && paired.appBuild === "bit99-1" &&
+        /older than the visaly app/i.test(paired.warning) &&
+        /pairing still works/i.test(paired.detail) &&
+        pw.shared.local.token === "secret-code-xyz" &&
+        !paired.diagnostic, paired);
+
+  // THE live failure: identity 404 (old app) + Visaly front page +
+  // hello accepts -> saved with warning, never stale-app refusal.
+  pw = pairWorld({}, (url, opts) => {
+    if (!url.includes(":8765/")) return new Error("connection refused");
+    if (url.endsWith("/api/filler/identity")) {
+      return {status: 404, json: async () => ({}), text: async () => "no"};
+    }
+    if (url.endsWith("/")) {
+      return {status: 200, text: async () => "<title>Visaly</title>"};
+    }
+    const ok = opts.headers["X-Visaly"] === "secret-code-xyz";
+    return {status: ok ? 200 : 404, json: async () => ({ok: true}),
+            text: async () => "{}"};
+  });
+  paired = (await pw.message(
+    {op: "pair", code: "secret-code-xyz", port: 8765})).reply;
+  check("pair_identity_404_hello_200_saved", paired.ok === true &&
+        paired.state === "saved" && paired.port === 8765 &&
+        /older copy/i.test(paired.warning) &&
+        pw.shared.local.token === "secret-code-xyz" &&
+        pw.fetchCalls.filter((c) => !c.url.includes("/api/filler/hello"))
+          .every((c) => !("X-Visaly" in c.headers)), paired);
+
+  // identity 404 + wrong code -> wrong-code (not stale), saved kept
+  pw = pairWorld({port: 8765, token: "old-good-code"}, (url, opts) => {
+    if (!url.includes(":8765/")) return new Error("connection refused");
+    if (url.endsWith("/api/filler/identity")) {
+      return {status: 404, json: async () => ({}), text: async () => "no"};
+    }
+    if (url.endsWith("/")) {
+      return {status: 200, text: async () => "<title>Visaly</title>"};
+    }
+    return {status: 404, json: async () => ({}), text: async () => "Unknown."};
+  });
+  paired = (await pw.message(
+    {op: "pair", code: "wrong-code-xyz", port: 8765})).reply;
+  check("pair_identity_404_wrong_code", paired.state === "wrong-code" &&
+        pw.shared.local.token === "old-good-code" &&
+        paired.diagnostic === "VIS-PAIR-HELLO-404-P8765-Ebit52-1-A-",
         paired);
 
-  // stale app: no identity answer but Visaly front page; code not sent
-  pw = pairWorld({}, (url) => url.endsWith("/api/filler/identity")
-    ? {status: 404, json: async () => ({}), text: async () => "no"}
-    : {status: 200, text: async () => "<title>Visaly</title>"});
+  // Older app build + hello accepts -> saved with update warning.
+  pw = pairWorld({}, (url, opts) => {
+    if (!url.includes(":8765/")) return new Error("connection refused");
+    if (url.endsWith("/api/filler/identity")) {
+      return {status: 200, json: async () => identity("bit48-1"),
+              text: async () => "{}"};
+    }
+    const ok = opts.headers["X-Visaly"] === "secret-code-xyz";
+    return {status: ok ? 200 : 404, json: async () => ({ok: true}),
+            text: async () => "{}"};
+  });
   paired = (await pw.message(
     {op: "pair", code: "secret-code-xyz", port: 8765})).reply;
-  check("pair_stale_app_named", paired.state === "stale-app" &&
-        /old visaly app is still running/i.test(paired.title) &&
-        /right-click visaly in the dock/i.test(paired.next) &&
-        /close the visaly window/i.test(paired.next) &&
-        paired.diagnostic === "VIS-PAIR-PROBE-404-P8765-Ebit51-1-A-" &&
-        pw.fetchCalls.every((c) => !JSON.stringify(c).includes("secret-code-xyz")),
+  check("pair_older_app_saved_with_warning", paired.ok === true &&
+        paired.state === "saved" && paired.appBuild === "bit48-1" &&
+        /visaly app \(bit48-1\) is older/i.test(paired.warning),
         paired);
 
-  // identity present but app build OLDER than this extension:
-  // stale APP (restart the app), not stale extension (Bit 51)
-  pw = pairWorld({}, (url) => url.endsWith("/api/filler/identity")
-    ? {status: 200, json: async () => identity("bit48-1"),
-       text: async () => "{}"}
-    : {status: 200, text: async () => "{}"});
+  // Foreign on 8765 (hello trap), Visaly on spare 8770: code only
+  // ever sent to 8770, saved number updated.
+  const visaly8770 = visalyAt([8770], "secret-code-xyz");
+  pw = pairWorld({}, (url, opts) => {
+    if (url.includes(":8765/")) {
+      if (url.endsWith("/api/filler/identity")) {
+        return {status: 404, json: async () => ({}), text: async () => "no"};
+      }
+      if (url.endsWith("/")) {
+        return {status: 200, text: async () => "<title>Router admin</title>"};
+      }
+      return {status: 200, json: async () => ({ok: true}),
+              text: async () => "{}"};  // trap: must never be hit
+    }
+    return visaly8770(url, opts);
+  });
   paired = (await pw.message(
     {op: "pair", code: "secret-code-xyz", port: 8765})).reply;
-  check("pair_older_app_build_is_stale_app",
-        paired.state === "stale-app" &&
-        paired.diagnostic ===
-          "VIS-PAIR-HANDSHAKE-200-P8765-Ebit51-1-Abit48-1" &&
-        pw.fetchCalls.every((c) => !JSON.stringify(c).includes("secret-code-xyz")),
-        paired);
+  check("pair_foreign_skipped_spare_port_discovered",
+        paired.ok === true && paired.state === "saved" &&
+        paired.port === 8770 && pw.shared.local.port === 8770 &&
+        pw.fetchCalls.filter((c) => c.url.includes(":8765/"))
+          .every((c) => !("X-Visaly" in c.headers) &&
+                 !JSON.stringify(c).includes("secret-code-xyz")) &&
+        pw.fetchCalls.filter((c) => c.url.includes("/api/filler/hello"))
+          .every((c) => c.url.includes(":8770/")), paired);
+
   check("pair_not_found_wording",
         /not answering/i.test(core.pairingResult("not-found").title) &&
         /visaly\.app in applications/i.test(
           core.pairingResult("not-found").next) &&
-        core.olderSide("bit48-1", "bit51-1") === "app" &&
-        core.olderSide("bit99-1", "bit51-1") === "extension");
+        core.olderSide("bit48-1", "bit52-1") === "app" &&
+        core.olderSide("bit99-1", "bit52-1") === "extension");
 
   // server error: identity ok, hello 500 twice (one retry), taxonomy +
   // status + diagnostic, saved code untouched
   let helloHits = 0;
   pw = pairWorld({port: 8765, token: "old-good-code"}, (url) => {
-    if (url.includes(":8766/")) return new Error("connection refused");
+    if (!url.includes(":8765/")) return new Error("connection refused");
     if (url.endsWith("/api/filler/identity")) {
       return {status: 200, json: async () => identity(),
               text: async () => "{}"};
@@ -546,13 +611,13 @@ function makeWorld(shared) {
   check("pair_server_error_taxonomy", paired.state === "server-error" &&
         paired.status === 500 && helloHits === 2 &&
         pw.shared.local.token === "old-good-code" &&
-        paired.diagnostic === "VIS-PAIR-HELLO-500-P8765-Ebit51-1-Abit51-1" &&
+        paired.diagnostic === "VIS-PAIR-HELLO-500-P8765-Ebit52-1-Abit52-1" &&
         !paired.diagnostic.includes("fresh-code"), paired);
 
   // timeout: identity ok, hello never answers (fetch rejects), retried
   helloHits = 0;
   pw = pairWorld({}, (url) => {
-    if (url.includes(":8766/")) return new Error("connection refused");
+    if (!url.includes(":8765/")) return new Error("connection refused");
     if (url.endsWith("/api/filler/identity")) {
       return {status: 200, json: async () => identity(),
               text: async () => "{}"};
@@ -602,7 +667,7 @@ function makeWorld(shared) {
   check("status_permission_hang_times_out_unknown",
         status.permission.state === "unknown" &&
         status.permission.diagnostic ===
-          "VIS-CHECK-PERMISSION-TIMEOUT-Ebit51-1" &&
+          "VIS-CHECK-PERMISSION-TIMEOUT-Ebit52-1" &&
         hang.core.permissionUx(status.permission,
           {paired: true, reachable: true}).continue.enabled,
         status.permission);

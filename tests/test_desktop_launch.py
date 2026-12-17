@@ -344,6 +344,66 @@ class IdentityProof(LauncherCase):
         self.assertFalse(result["server_ready"])
         self.assertEqual(result["state"], "down")
 
+
+    def test_foreign_primary_falls_back_to_spare_number(self):
+        # Bit 52: 8765 held by a foreign program must not strand a
+        # fresh install — current build starts on a spare number and
+        # proves itself; nothing foreign is stopped.
+        states = {"http://127.0.0.1:8765": "other",
+                  "http://127.0.0.1:8767": "down"}
+        started = []
+        def probe_url(url):
+            state = states.get(url, "down")
+            if started and url.endswith(":8767"):
+                state = "current"
+            return {"state": state, "build": "bit52-1"
+                    if state == "current" else "",
+                    "status": 404 if state == "other" else None,
+                    "expected": "bit52-1"}
+        result = desktop_launch.ensure_current_server(
+            url="http://127.0.0.1:8765", probe_url=probe_url,
+            starter_port=lambda port: started.append(port) or FakeProc(),
+            stopper=lambda pid: self.fail("must not stop foreign"),
+            sleeper=lambda _s: None)
+        self.assertTrue(result["server_ready"])
+        self.assertEqual(result["alternate_port"], 8767)
+        self.assertEqual(result["url"], "http://127.0.0.1:8767")
+        self.assertEqual(started, [8767])
+        self.assertIn("root", result["provenance"])
+
+    def test_stale_unverifiable_falls_back_to_spare_number(self):
+        states = {"http://127.0.0.1:8765": "stale"}
+        started = []
+        def probe_url(url):
+            if started and url.endswith(":8767"):
+                state = "current"
+            else:
+                state = states.get(url, "down")
+            return {"state": state, "build": "bit52-1"
+                    if state == "current" else "",
+                    "status": 404, "expected": "bit52-1"}
+        result = desktop_launch.ensure_current_server(
+            url="http://127.0.0.1:8765", probe_url=probe_url,
+            pids_fn=lambda port: [4242],
+            command_fn=lambda pid: "mystery.exe",
+            starter_port=lambda port: started.append(port) or FakeProc(),
+            stopper=lambda pid: self.fail("unverified must not stop"),
+            sleeper=lambda _s: None)
+        self.assertTrue(result["server_ready"])
+        self.assertEqual(result["alternate_port"], 8767)
+
+    def test_self_test_names_answering_build_without_code(self):
+        def probe_url(url):
+            current = url.endswith(":8768")
+            return {"state": "current" if current else "down",
+                    "build": "bit52-1" if current else "",
+                    "status": 200 if current else None,
+                    "expected": "bit52-1"}
+        report = desktop_launch.self_test(probe_url=probe_url)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["answering"]["port"], 8768)
+        self.assertNotIn("token", str(report).lower())
+
     def test_windows_listener_parse_and_own_check(self):
         def runner(command, **kwargs):
             class Done:

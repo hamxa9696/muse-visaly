@@ -317,12 +317,17 @@ globalThis.VisalyExtCore = (() => {
   const cleanCode = (value) => String(value == null ? "" : value)
     .replace(/[\s\u200b-\u200d\ufeff"'`‘’“”«»]/g, "");
 
-  // The number on the page first, then the two numbers Visaly itself uses
-  // (8765, and 8766 for a second copy) — a stale number on the page must
-  // not strand pairing when Visaly is answering on its usual number.
+  // The number on the page first, then every number Visaly may use:
+  // 8765 normally, 8766 for a second copy, 8767-8776 when the usual
+  // number is held by a stale/foreign process and the launcher starts
+  // the current build on a spare number (Bit 52). Discovery is by
+  // identity/hello handshake on each number — the code is still only
+  // sent to a service that has shown itself to be Visaly.
   const pairingPorts = (entered) => {
     const ports = [];
-    for (const port of [Number(entered), 8765, 8766]) {
+    const candidates = [Number(entered)];
+    for (let port = 8765; port <= 8776; port++) candidates.push(port);
+    for (const port of candidates) {
       if (Number.isInteger(port) && port >= 1024 && port <= 65535 &&
           !ports.includes(port)) ports.push(port);
     }
@@ -400,7 +405,7 @@ globalThis.VisalyExtCore = (() => {
           ? "Visaly was answering on number " + o.port + ", so that " +
             "number is saved too. "
           : "") + "Your code was checked with the Visaly app and " +
-          "only then saved.",
+          "only then saved." + (o.warning ? " " + o.warning : ""),
         next: o.allowDone
           ? "You are done. Open an employer's form and Visaly " +
             "fills it as it opens."
@@ -451,7 +456,8 @@ globalThis.VisalyExtCore = (() => {
       "stale-extension": {ok: false, tone: "failure",
         title: "This copy of Visaly in Chrome is out of date.",
         detail: "The Visaly app is newer than the extension Chrome " +
-                "is running, so the code was not sent. This happens " +
+                "is running, and it did not accept the pairing " +
+                "check. This happens " +
                 "when the staged extension folder is old." + kept,
         next: "In the Visaly app, on the ‘Add Visaly to Chrome’ " +
               "screen, click “Get the folder ready”. Then in Chrome " +
@@ -463,9 +469,8 @@ globalThis.VisalyExtCore = (() => {
       "stale-app": {ok: false, tone: "failure",
         title: "An old Visaly app is still running.",
         detail: "Visaly answered, but it is an old copy from " +
-                "before the update — it did not restart when " +
-                "Visaly updated, so your code was not sent to " +
-                "it." + kept,
+                "before the update, and it did not accept the " +
+                "pairing check either." + kept,
         next: "Close Visaly completely: on a Mac, right-click " +
               "Visaly in the Dock and click Quit; on Windows, " +
               "close the Visaly window. Then open Visaly again " +
@@ -495,7 +500,8 @@ globalThis.VisalyExtCore = (() => {
               "timing out, close Visaly, open it again, and retry."},
       "saved-unverified": {ok: true, tone: "success",
         title: "✓ Code saved. One last check is still running.",
-        detail: "Visaly accepted your code and it is saved. The " +
+        detail: (o.warning ? o.warning + " " : "") +
+                "Visaly accepted your code and it is saved. The " +
                 "final confirmation hello did not finish, which " +
                 "usually means Visaly was busy for a moment.",
         next: "Click “Check and save code” once more (leave the " +

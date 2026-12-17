@@ -16,7 +16,7 @@
 // detect granted/partial/revoked, never grant it silently.
 importScripts("core.js");
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit51-1";
+const BUILD = "bit52-1";
 const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
@@ -226,24 +226,47 @@ const pair = async (message) => {
       if (!sawOther) sawOther = {port: port, status: found.status};
       continue;
     }
+    // Bit 52 — the hello is authoritative, the identity probe is not.
+    // Live failure: a complete fresh install still answered identity
+    // 404 (an older Visaly process, an older installed package, or a
+    // second copy held the number) and pairing refused before ever
+    // asking the one question that matters: does Visaly accept this
+    // code? A service that has shown itself to be Visaly (identity
+    // answer OR its own front page) always gets the hello. Build
+    // mismatch older/newer is a warning on success, never a block:
+    // the pairing protocol is backward compatible, and only a wrong
+    // code, a foreign service, or no answer may fail pairing.
+    let warning = "";
+    let appBuild = "";
     if (found.kind === "stale-app") {
       if (!sawStaleApp) sawStaleApp = {port: port, status: found.status, appBuild: ""};
-      continue;
+      warning = "Note: the Visaly app answering is an older copy " +
+        "(it has no build identity). Pairing still works; update " +
+        "and reopen Visaly when you can so both sides match.";
     }
     const identity = found.identity;
-    if (identity.extension_build && identity.extension_build !== BUILD) {
-      // Name the OLDER side: an app older than this extension is a
-      // stale app still running after an update (restart it); an
-      // app newer than this extension is a stale staged folder
-      // (reload it). The code is not sent either way.
-      const older = core.olderSide(identity.extension_build, BUILD);
-      return finish(older === "app" ? "stale-app" : "stale-extension",
-                    {port: port, stage: "handshake", status: 200,
-                     appBuild: identity.extension_build});
+    if (identity && identity.extension_build) {
+      appBuild = identity.extension_build;
+      if (identity.extension_build !== BUILD) {
+        const older = core.olderSide(identity.extension_build, BUILD);
+        warning = older === "app"
+          ? "Note: the Visaly app (" + appBuild + ") is older than " +
+            "Visaly in Chrome (" + BUILD + "). Pairing still works; " +
+            "update and reopen Visaly when you can."
+          : "Note: Visaly in Chrome (" + BUILD + ") is older than " +
+            "the Visaly app (" + appBuild + "). Pairing still " +
+            "works; reload the extension folder when you can.";
+        if (!sawStaleApp && older === "app") {
+          sawStaleApp = {port: port, status: 200, appBuild: appBuild};
+        }
+      }
     }
-    if (identity.pairing_ready === false) {
+    if (identity && identity.pairing_ready === false) {
+      // Token store unreadable: hello would refuse like a wrong code
+      // and mislead. Keep this one as a named server error, but still
+      // scan other numbers — another copy may be healthy.
       failure = {state: "server-error", status: 503, port: port,
-                 stage: "hello", appBuild: identity.extension_build};
+                 stage: "hello", appBuild: appBuild};
       continue;
     }
     // Hello, with one retry: a busy/starting Visaly (the live failure
@@ -283,10 +306,12 @@ const pair = async (message) => {
       const verified = await hello(core.CHECK_TIMEOUT_MS);
       if (!verified.reachable) {
         return finish("saved-unverified", {port: port, stage: "verify",
+          warning: warning, appBuild: appBuild,
           moved: port !== entered,
           allowDone: Boolean(permission && permission.state === "granted")});
       }
-      return finish("saved", {port: port, moved: port !== entered,
+      return finish("saved", {port: port, warning: warning,
+        appBuild: appBuild, moved: port !== entered,
         allowDone: Boolean(permission && permission.state === "granted")});
     }
     // Visaly itself refused: 401/403, or 404 "Unknown." Either way it is
@@ -296,10 +321,10 @@ const pair = async (message) => {
       sawWrongCode = true;
     } else if (timedOut) {
       failure = {state: "timeout", status: null, port: port,
-                 stage: "hello", appBuild: identity.extension_build};
+                 stage: "hello", appBuild: appBuild};
     } else {
       failure = {state: "server-error", status: status, port: port,
-                 stage: "hello", appBuild: identity.extension_build};
+                 stage: "hello", appBuild: appBuild};
     }
   }
   const fallbackPort = enteredValid ? entered : saved.port;

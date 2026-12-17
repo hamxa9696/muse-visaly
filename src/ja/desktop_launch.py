@@ -124,8 +124,13 @@ def expected_build(root=None):
 
 def _fetch(url, timeout=1.5):
     """(status, text); status None when nothing answered."""
+    # Never through a proxy: a corporate/VPN proxy env would send the
+    # loopback identity probe off-machine and it would 404/timeout
+    # even though Visaly is answering locally (Bit 52 matrix).
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as reply:
+        with opener.open(url, timeout=timeout) as reply:
             return reply.status, reply.read(65536).decode(
                 "utf-8", "replace")
     except urllib.error.HTTPError as error:
@@ -287,7 +292,7 @@ STALE_CLICKS = (
     "Visaly window, then double-click Visaly on your desktop.")
 
 
-def ensure_current_server(url=None, starter=None, log_file=None,
+def _ensure_current_server_one(url=None, starter=None, log_file=None,
                           wait_seconds=15, sleeper=None, probe=None,
                           pids_fn=None, command_fn=None,
                           stopper=None, force_stopper=None,
@@ -311,7 +316,10 @@ def ensure_current_server(url=None, starter=None, log_file=None,
     result = {"server_ready": False, "started_server": False,
               "restarted_stale": False, "build": seen.get("build"),
               "expected": seen.get("expected"), "state": seen["state"],
-              "url": url}
+              "url": url, "port": port,
+              "provenance": {"root": str(Path(root) if root
+                                         else repo_root()),
+                             "executable": sys.executable}}
     if seen["state"] == "current":
         result["server_ready"] = True
         return result
@@ -392,6 +400,71 @@ def ensure_current_server(url=None, starter=None, log_file=None,
                 f"{wait_seconds} seconds. " + STALE_CLICKS)
             return result
         sleeper(0.25)
+
+
+
+ALTERNATE_PORTS = tuple(range(8767, 8777))
+
+
+def ensure_current_server(url=None, starter=None, log_file=None,
+                          wait_seconds=15, sleeper=None, probe=None,
+                          pids_fn=None, command_fn=None,
+                          stopper=None, force_stopper=None,
+                          platform=None, root=None,
+                          start_if_down=True, probe_url=None,
+                          starter_port=None):
+    """Current-build server, proven — on the usual number if at all
+    possible, on a spare number (8767-8776) when the usual number is
+    held by a stale Visaly that cannot be proven safe to restart, a
+    foreign program, or a server that will not prove its build
+    (Bit 52). The extension discovers the spare number by scanning
+    the same range and handshaking, and the dashboard opens on the
+    number that actually proved itself — so a stuck old process can
+    no longer strand a fresh install. Nothing foreign is killed."""
+    from urllib.parse import urlparse, urlunparse
+
+    url = (url or dashboard_url()).rstrip("/")
+    primary_probe = probe or ((lambda: probe_url(url))
+                              if probe_url else None)
+    primary = _ensure_current_server_one(
+        url=url, starter=starter, log_file=log_file,
+        wait_seconds=wait_seconds, sleeper=sleeper, probe=primary_probe,
+        pids_fn=pids_fn, command_fn=command_fn, stopper=stopper,
+        force_stopper=force_stopper, platform=platform, root=root,
+        start_if_down=start_if_down)
+    if primary.get("server_ready"):
+        return primary
+    if primary.get("state") == "down" and not start_if_down:
+        return primary
+    if probe is not None and probe_url is None and starter_port is None:
+        return primary  # injected single-number probe (tests): no scan
+    parts = urlparse(url)
+    primary_port = parts.port or 8765
+    for port in ALTERNATE_PORTS:
+        if port == primary_port:
+            continue
+        alt_url = urlunparse(parts._replace(
+            netloc=f"{parts.hostname or '127.0.0.1'}:{port}"))
+        alt_probe = (lambda u=alt_url: probe_url(u)) if probe_url \
+            else (lambda u=alt_url: probe_server(u))
+        seen = alt_probe()
+        if seen.get("state") in ("other", "stale"):
+            continue  # occupied by something we must not disturb
+        alt = _ensure_current_server_one(
+            url=alt_url,
+            starter=(lambda p=port: starter_port(p))
+                    if starter_port else None,
+            log_file=log_file, wait_seconds=wait_seconds,
+            sleeper=sleeper, probe=alt_probe, pids_fn=pids_fn,
+            command_fn=command_fn, stopper=stopper,
+            force_stopper=force_stopper, platform=platform, root=root,
+            start_if_down=True)
+        if alt.get("server_ready"):
+            alt["alternate_port"] = port
+            alt["moved_from_port"] = primary_port
+            alt["primary_error"] = primary.get("error")
+            return alt
+    return primary
 
 
 def _server_env(root=None, base=None, port=None):
@@ -616,6 +689,8 @@ def main(answering=None, starter=None, opener=None, helper=None,
             pids_fn=pids_fn, command_fn=command_fn, stopper=stopper,
             force_stopper=force_stopper, platform=platform)
         started = bool(ensured.get("started_server"))
+        if ensured.get("server_ready") and ensured.get("url"):
+            url = ensured["url"]  # spare number that proved itself
         if not ensured.get("server_ready"):
             detail = ensured.get("error") or "Visaly could not start."
             _record_failure(log_file, detail)
@@ -717,7 +792,11 @@ def refresh_server(url=None, **kwargs):
         verb = ("Restarted the old Visaly. The new Visaly"
                 if result.get("restarted_stale")
                 else "Visaly")
-        print(f"✓ {verb} is answering and proved build {build}.")
+        where = (f" on number {result['alternate_port']} (the usual "
+                 "number was held by an old copy)"
+                 if result.get("alternate_port") else "")
+        print(f"✓ {verb} is answering{where} and proved build "
+              f"{build} at {result.get('url')}.")
         return 0
     if result.get("state") == "down":
         print("Visaly is not running yet. It will start, and prove "
@@ -728,6 +807,34 @@ def refresh_server(url=None, **kwargs):
     return 1
 
 
+
+def self_test(probe_url=None, url=None):
+    """End-to-end pairing handshake proof without the code (Bit 52):
+    scan the usual + spare numbers, name who answers each (current /
+    stale Visaly / foreign / down) with build and provenance. The
+    pairing code is never read, sent, or printed."""
+    from urllib.parse import urlparse, urlunparse
+
+    base = (url or dashboard_url()).rstrip("/")
+    parts = urlparse(base)
+    ports = [parts.port or 8765] + [p for p in ALTERNATE_PORTS
+                                    if p != (parts.port or 8765)]
+    rows = []
+    for port in ports:
+        target = urlunparse(parts._replace(
+            netloc=f"{parts.hostname or '127.0.0.1'}:{port}"))
+        seen = probe_url(target) if probe_url else probe_server(target)
+        rows.append({"port": port, "url": target,
+                     "state": seen.get("state"),
+                     "build": seen.get("build") or "",
+                     "status": seen.get("status")})
+    current = [r for r in rows if r["state"] == "current"]
+    return {"ok": bool(current), "expected": expected_build(),
+            "root": str(repo_root()), "executable": sys.executable,
+            "answering": current[0] if current else None,
+            "ports": rows}
+
+
 def cli(argv=None):
     """`python -m ja.desktop_launch [--ensure-server-only |
     --refresh-server]`. Exit 0 only when the server proves the
@@ -736,11 +843,32 @@ def cli(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     ensure_only = "--ensure-server-only" in args
     refresh = "--refresh-server" in args
+    selftest = "--self-test" in args
     unknown = [a for a in args
-               if a not in ("--ensure-server-only", "--refresh-server")]
+               if a not in ("--ensure-server-only", "--refresh-server",
+                            "--self-test")]
     if unknown:
         print(f"Unknown option: {unknown[0]}", file=sys.stderr)
         return 2
+    if selftest:
+        report = self_test()
+        for row in report["ports"]:
+            if row["state"] != "down":
+                print(f"Number {row['port']}: {row['state']}"
+                      + (f" build {row['build']}" if row["build"]
+                         else "")
+                      + (f" (HTTP {row['status']})"
+                         if row["status"] else ""))
+        print(f"Visaly copy: {report['root']}")
+        print(f"Python: {report['executable']}")
+        if report["ok"]:
+            print("✓ Pairing handshake proof: build "
+                  f"{report['answering']['build']} answering at "
+                  f"{report['answering']['url']}.")
+            return 0
+        print("No current Visaly answered. Open Visaly, then run "
+              "this again.", file=sys.stderr)
+        return 1
     if refresh:
         return refresh_server()
     result = main(open_window=not ensure_only)
