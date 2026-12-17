@@ -36,16 +36,32 @@ def reason_code(detail):
     return match[1] if match else "OTHER"
 
 
+def _loads_dict(text):
+    try:
+        value = json.loads(text or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) \
+        and 0 <= value <= 1_000_000 else 0
+
+
 def collect(folder, since, until=None):
     until = until or datetime.now()
+    if until < since:
+        until = since  # an empty window, never a backwards one
     local_since, local_until = (
         since.isoformat(timespec="seconds"),
         until.isoformat(timespec="seconds"),
     )
     utc_since = since.astimezone(UTC).isoformat(timespec="seconds")
+    utc_until = until.astimezone(UTC).isoformat(timespec="seconds")
     with transaction(folder) as connection:
         jobs = {
-            row["id"]: json.loads(row["job_json"])
+            row["id"]: _loads_dict(row["job_json"])  # a corrupt row hides one job, not the digest
             for row in connection.execute(
                 "SELECT a.id, j.job_json FROM applications a JOIN jobs j ON j.id = a.job_id"
             )
@@ -56,17 +72,18 @@ def collect(folder, since, until=None):
         ).fetchall()
         outcomes = connection.execute(
             "SELECT application_id, status, at, evidence_json FROM application_outcomes "
-            "WHERE at >= ? ORDER BY id",
-            (utc_since,),
+            "WHERE at >= ? AND at < ? ORDER BY id",
+            (utc_since, utc_until),
         ).fetchall()
         calls = connection.execute(
             "SELECT tier, outcome, COUNT(*) AS n, SUM(est_in + est_out) AS tokens "
-            "FROM agent_calls WHERE at >= ? GROUP BY tier, outcome",
-            (int(since.timestamp()),),
+            "FROM agent_calls WHERE at >= ? AND at < ? GROUP BY tier, outcome",
+            (int(since.timestamp()), int(until.timestamp())),
         ).fetchall()
         mail_rows = connection.execute(
-            "SELECT action, COUNT(*) AS n FROM mail_seen WHERE seen_at >= ? GROUP BY action",
-            (utc_since,),
+            "SELECT action, COUNT(*) AS n FROM mail_seen "
+            "WHERE seen_at >= ? AND seen_at < ? GROUP BY action",
+            (utc_since, utc_until),
         ).fetchall()
         totals = connection.execute(
             "SELECT o.status, COUNT(*) AS n FROM application_outcomes o WHERE o.id = "
@@ -87,18 +104,15 @@ def collect(folder, since, until=None):
         told_row = connection.execute(
             "SELECT detail FROM run_events WHERE kind = 'digest_status' "
             "ORDER BY id DESC LIMIT 1").fetchone()
-        try:
-            told = json.loads(told_row["detail"]) if told_row else {}
-        except ValueError:
-            told = {}
+        told = _loads_dict(told_row["detail"]) if told_row else {}
 
     def describe(app_id):
         job = jobs.get(app_id, {})
         return {
             "id": app_id,
-            "company": job.get("company", "?"),
-            "title": job.get("title", "?"),
-            "url": job.get("apply_url", ""),
+            "company": job.get("company") if isinstance(job.get("company"), str) else "?",
+            "title": job.get("title") if isinstance(job.get("title"), str) else "?",
+            "url": job.get("apply_url") if isinstance(job.get("apply_url"), str) else "",
         }
 
     data = {
@@ -126,7 +140,8 @@ def collect(folder, since, until=None):
         if row["status"] == "submitted":
             data["submitted"].append(item)
         else:
-            observed = json.loads(row["evidence_json"]).get("observed", "")
+            observed = _loads_dict(row["evidence_json"]).get("observed", "")
+            observed = observed if isinstance(observed, str) else ""
             data["replies"].append({**item, "status": row["status"], "evidence": observed[:200]})
     for row in events:
         kind, detail = row["kind"], row["detail"] or ""
@@ -145,35 +160,34 @@ def collect(folder, since, until=None):
         elif kind == "submit_uncertain":
             data["uncertain"].append(describe(row["ref"]))
         elif kind == "daily_done":
-            summary = json.loads(detail or "{}")
-            data["discovered"] += (
-                sum(
-                    item.get("new", 0) if isinstance(item, dict) else 0
-                    for item in summary.get("discovered", [])
-                )
-                if isinstance(summary.get("discovered"), list)
-                else 0
-            )
-            data["prepared"] += summary.get("prepared", 0)
+            summary = _loads_dict(detail)
+            discovered = summary.get("discovered")
+            if isinstance(discovered, list):
+                data["discovered"] += sum(
+                    _count(item.get("new")) if isinstance(item, dict) else 0
+                    for item in discovered)
+            data["prepared"] += _count(summary.get("prepared"))
             if summary.get("host_error"):
                 data["problems"].append(
                     "The AI CLI is not working: "
                     + str(summary["host_error"])[:160]
                     + ". Open a terminal and sign in (run `claude`, then /login)."
                 )
-            mail_state = summary.get("mail") or {}
+            mail_state = summary.get("mail")
+            mail_state = mail_state if isinstance(mail_state, dict) else {}
             if mail_state.get("status") == "error":
                 data["problems"].append(
-                    "Mailbox check failed: " + mail_state.get("error", "")[:160]
+                    "Mailbox check failed: " + str(mail_state.get("error") or "")[:160]
                 )
-            for register in summary.get("registers", []) or []:
-                if register.get("status") == "error":
+            registers = summary.get("registers")
+            for register in registers if isinstance(registers, list) else []:
+                if isinstance(register, dict) and register.get("status") == "error":
                     data["problems"].append(
-                        f"Sponsor register {register['country']} did not refresh; "
+                        f"Sponsor register {register.get('country', '?')} did not refresh; "
                         "the previous copy is still used."
                     )
         elif kind == "slot_done":
-            summary = json.loads(detail or "{}")
+            summary = _loads_dict(detail)
             if summary.get("limit"):
                 data["notes"].append(
                     "A plan usage limit was reached; the next slot continues automatically "
@@ -396,7 +410,12 @@ def last_digest(folder):
         row = connection.execute(
             "SELECT at FROM run_events WHERE kind = 'digest_done' ORDER BY id DESC LIMIT 1"
         ).fetchone()
-    return datetime.fromisoformat(row["at"]) if row else None
+    if not row:
+        return None
+    try:
+        return datetime.fromisoformat(row["at"])
+    except (TypeError, ValueError):
+        return None  # a corrupt stamp must not stop every later digest
 
 
 def notify(text):
@@ -423,13 +442,14 @@ def build(folder, *, since=None, now=None, send_notification=False):
             "INSERT INTO run_events(at, kind, ref, detail) VALUES (?, 'digest_done', ?, ?)",
             (now.isoformat(timespec="seconds"), stamp, headline(data)),
         )
-        if data.get("status_fingerprints"):
-            connection.execute(
-                "INSERT INTO run_events(at, kind, ref, detail) "
-                "VALUES (?, 'digest_status', ?, ?)",
-                (now.isoformat(timespec="seconds"), stamp,
-                 json.dumps(data["status_fingerprints"])),
-            )
+        # Always record, even when empty: clearing the told-fingerprints is
+        # what lets the same status be told again if it comes back later.
+        connection.execute(
+            "INSERT INTO run_events(at, kind, ref, detail) "
+            "VALUES (?, 'digest_status', ?, ?)",
+            (now.isoformat(timespec="seconds"), stamp,
+             json.dumps(data.get("status_fingerprints") or {})),
+        )
     notified = notify(f"{headline(data)}. Open digests/latest.html") if send_notification else False
     return {
         "headline": headline(data),

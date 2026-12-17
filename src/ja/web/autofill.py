@@ -18,6 +18,7 @@ neither is signed in. Each runs as a task in Visaly's queue (tasks.py), so one r
 """
 
 import json
+import math
 import re
 import time
 from pathlib import Path
@@ -80,7 +81,8 @@ def documents(folder, limit=12000):
     order = {"cv": 0, "linkedin": 1, "letter": 2}
     picked = []
     for path in sources.iterdir():
-        if not path.is_file() or path.suffix.lower() not in (".pdf", ".docx", ".txt", ".md"):
+        if path.is_symlink() or not path.is_file() \
+                or path.suffix.lower() not in (".pdf", ".docx", ".txt", ".md"):
             continue
         kind = kind_of(path.name, "")
         if kind in order:
@@ -136,35 +138,104 @@ def quick_details(texts):
         families.append("project_delivery")
     if families:
         found["role_families"] = families
-    if re.search(r"driving licen[cs]e|driver'?s licen[cs]e", low):
+    if _licence_evidence(low):
         found["driving_licence"] = True
     return found
 
 
+def _licence_evidence(text):
+    """A licence the documents say the candidate holds — not "no driving
+    licence", not a job ad's "driving licence required", not an expired one."""
+    text = (text or "").casefold()
+    for match in re.finditer(r"(?:driving|driver'?s) licen[cs]e", text):
+        window = text[max(0, match.start() - 60):match.end() + 40]
+        if re.search(r"\b(no|not|without|never|expired|required|essential|must have)\b"
+                     r"[^.]{0,40}$", text[max(0, match.start() - 60):match.start()]):
+            continue
+        if re.search(r"licen[cs]e[^.]{0,30}\b(expired|required|essential)\b", window):
+            continue
+        if re.search(r"\b(full|valid|clean|uk|eu|international|holds?|have|has|holder)\b"
+                     r"[^.]{0,40}$", text[max(0, match.start() - 60):match.start()]) \
+                or match.start() == 0 or text[max(0, match.start() - 2):match.start()] in ("\n", ". "):
+            return True
+        # a bare line in a list of credentials ("Driving licence, first aid")
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        if len(text[line_start:match.start()].strip(" -•·")) <= 2:
+            return True
+    return False
+
+
+COUNTRY_ALIASES = {"gb": ("gb", "uk", "united kingdom", "great britain", "england",
+                          "scotland", "wales", "northern ireland"),
+                   "ca": ("ca", "canada"), "nl": ("nl", "netherlands", "holland"),
+                   "ie": ("ie", "ireland"), "de": ("de", "germany"),
+                   "au": ("au", "australia"), "nz": ("nz", "new zealand"),
+                   "sg": ("sg", "singapore"), "ae": ("ae", "uae", "united arab emirates",
+                                                     "emirates"),
+                   "us": ("us", "usa", "united states", "america"),
+                   "uk": ("uk", "united kingdom", "great britain", "england", "scotland",
+                          "wales", "northern ireland"),
+                   "united kingdom": ("uk", "united kingdom", "great britain"),
+                   "usa": ("usa", "united states", "america"),
+                   "united states": ("usa", "united states", "america"),
+                   "uae": ("uae", "united arab emirates", "emirates"),
+                   "united arab emirates": ("uae", "united arab emirates", "emirates")}
+
+
 def check_details(result, texts):
-    """The AI's details, kept only where the documents show them."""
-    whole = re.sub(r"\s+", " ", "\n".join(texts.values())).casefold()
+    """The AI's details, kept only where the documents show them: the quoted
+    words must be in the documents and must actually contain the value
+    (a real quote beside an invented value proves nothing)."""
+    if not isinstance(result, dict):
+        return {}
+    texts = texts if isinstance(texts, dict) else {}
+    whole = re.sub(r"\s+", " ", "\n".join(
+        t for t in texts.values() if isinstance(t, str))).casefold()
     quotes = result.get("quotes") if isinstance(result.get("quotes"), dict) else {}
     kept = {}
     for key in ("city", "country", "phone", "linkedin", "nationality", "current_title", "notice_period"):
-        value = str(result.get(key) or "").strip()
+        raw = result.get(key)
+        value = raw.strip() if isinstance(raw, str) else ""
         if not value or len(value) > 120:
             continue
-        quote = re.sub(r"\s+", " ", str(quotes.get(key) or value)).casefold()
-        if key != "country" and quote not in whole and value.casefold() not in whole:
-            continue  # not in the documents: never kept
+        quote = re.sub(r"\s+", " ", str(quotes.get(key) or value)).casefold().strip()
+        names = COUNTRY_ALIASES.get(value.casefold(), (value.casefold(),)) \
+            if key == "country" else (value.casefold(),)
+        if quote not in whole or not any(name in quote for name in names):
+            continue  # not shown by the documents: never kept, country included
         kept[key] = value
+    # Languages: only what the documents' own languages line shows, never
+    # stronger than the level written there.
+    shown = quick_details({k: v for k, v in texts.items() if isinstance(v, str)}).get(
+        "languages", {})
     languages = result.get("languages")
     if isinstance(languages, dict):
-        kept["languages"] = {str(c).lower()[:2]: str(l).upper() for c, l in languages.items()
-                             if str(l).upper() in LEVELS and re.fullmatch(r"[a-z]{2}", str(c).lower()[:2])}
+        kept_languages = {}
+        for code, level in languages.items():
+            code = str(code).strip().lower()
+            code = LANGUAGES.get(code, code)
+            level = str(level).strip().upper()
+            if code in shown and level in LEVELS:
+                kept_languages[code] = LEVELS[min(LEVELS.index(level),
+                                                  LEVELS.index(shown[code]))]
+        if kept_languages:
+            kept["languages"] = kept_languages
     years = result.get("years_experience")
-    if isinstance(years, (int, float)) and 0 <= years <= 50:
-        kept["years_experience"] = int(years)
-    families = [f for f in result.get("role_families") or [] if f in FAMILIES]
+    if isinstance(years, (int, float)) and not isinstance(years, bool) \
+            and math.isfinite(years) and 0 <= years <= 50 and float(years).is_integer():
+        years = int(years)
+        quote = re.sub(r"\s+", " ", str(quotes.get("years_experience") or "")).casefold()
+        shown_years = re.search(
+            rf"\b{years}(?:\+|\s*(?:years?|yrs?))\b", whole) or (
+            quote and quote in whole and re.search(rf"\b{years}\b", quote))
+        if shown_years:
+            kept["years_experience"] = years
+    families_raw = result.get("role_families")
+    families = [f for f in families_raw if f in FAMILIES] \
+        if isinstance(families_raw, list) else []
     if families:
-        kept["role_families"] = families
-    if result.get("driving_licence") is True and re.search(r"licen[cs]e", whole):
+        kept["role_families"] = list(dict.fromkeys(families))
+    if result.get("driving_licence") is True and _licence_evidence(whole):
         kept["driving_licence"] = True
     return kept
 
@@ -243,31 +314,52 @@ def read_details(folder=None):
 
 # --- salary ------------------------------------------------------------------------------------
 
+def _amount(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) \
+        and math.isfinite(value) and 0 < value <= 100_000_000
+
+
 def check_salary(result, countries):
-    estimates = []
-    for item in result.get("estimates") or []:
+    if not isinstance(result, dict):
+        raise ValueError("give one estimate per target country")
+    countries = {str(c).upper() for c in countries or []}
+    estimates, seen = [], set()
+    raw_estimates = result.get("estimates")
+    for item in raw_estimates if isinstance(raw_estimates, list) else []:
+        if not isinstance(item, dict):
+            raise ValueError("each estimate must be an object")
         code = str(item.get("country") or "").upper()
         currency = str(item.get("currency") or "").upper()
         numbers = [item.get(k) for k in ("low", "typical", "high")]
-        if code not in countries or not re.fullmatch(r"[A-Z]{3}", currency):
+        if code not in countries:
             continue
-        if not all(isinstance(n, (int, float)) and n > 0 for n in numbers) or not numbers[0] <= numbers[1] <= numbers[2]:
+        if code in seen:
+            raise ValueError(f"one estimate per target country, not two for {code}")
+        seen.add(code)
+        expected = CURRENCY.get(code)
+        if not re.fullmatch(r"[A-Z]{3}", currency) or (expected and currency != expected):
+            raise ValueError(f"estimates for {code}: currency must be {expected or 'a currency code'}")
+        if not all(_amount(n) for n in numbers) or not numbers[0] <= numbers[1] <= numbers[2]:
             raise ValueError(f"estimates for {code}: low <= typical <= high, all positive numbers")
         estimates.append({"country": code, "currency": currency,
                           **{k: int(item[k]) for k in ("low", "typical", "high")}})
-    if not estimates:
+    if seen != countries:
         raise ValueError("give one estimate per target country")
     floor = {}
-    for currency, amount in (result.get("floor") or {}).items():
-        if isinstance(amount, (int, float)) and amount > 0 and re.fullmatch(r"[A-Z]{3}", str(currency).upper()):
-            floor[str(currency).upper()] = int(round(amount, -2))
+    raw_floor = result.get("floor")
+    for currency, amount in (raw_floor if isinstance(raw_floor, dict) else {}).items():
+        currency = str(currency).upper()
+        if _amount(amount) and re.fullmatch(r"[A-Z]{3}", currency):
+            floor[currency] = int(round(amount, -2))
     for item in estimates:  # a floor for every currency, never above the typical salary
         floor.setdefault(item["currency"], int(round((item["low"] + item["typical"]) / 2, -2)))
         floor[item["currency"]] = min(floor[item["currency"]], item["typical"])
     if "USD" not in floor:
         raise ValueError("floor needs a USD figure too")
+    sources = result.get("sources")
     return {"estimates": estimates, "floor": floor,
-            "sources": [str(s)[:80] for s in (result.get("sources") or [])][:5] or ["model knowledge"],
+            "sources": [str(s)[:80] for s in sources if isinstance(s, str)][:5]
+                       if isinstance(sources, list) else ["model knowledge"],
             "note": str(result.get("note") or "")[:240]}
 
 
@@ -315,30 +407,58 @@ def standing(folder=None):
 
     folder = _folder(folder)
     goals = _answers(folder)
+    goals = goals if isinstance(goals, dict) else {}
     found = details(folder).get("found", {})
-    pay = salary(folder) or {}
+    found = found if isinstance(found, dict) else {}
+    pay = salary(folder)
+    pay = pay if isinstance(pay, dict) else {}
     out = {}
-    for currency, amount in (pay.get("floor") or {}).items():
-        out[f"salary_floor.{currency}"] = amount
-    for currency, amount in (goals.get("salary_floor") or {}).items():
-        out[f"salary_floor.{currency}"] = amount  # what they typed wins over the estimate
-    if goals.get("notice_period"):
+    for source in (pay.get("floor"), goals.get("salary_floor")):
+        for currency, amount in (source if isinstance(source, dict) else {}).items():
+            currency = str(currency).upper()
+            if _amount(amount) and re.fullmatch(r"[A-Z]{3}", currency):
+                # estimate first, then what they typed wins over it
+                out[f"salary_floor.{currency}"] = int(amount)
+    if isinstance(goals.get("notice_period"), str) and goals["notice_period"]:
         out["notice_period"] = goals["notice_period"]
-    if goals.get("earliest_start"):
+    if isinstance(goals.get("earliest_start"), str) and goals["earliest_start"]:
         out["earliest_start"] = goals["earliest_start"]
+    # Sponsorship per country: an explicit country answer wins over the
+    # default, and per-country answers stand even with no default at all.
     sponsor = goals.get("needs_sponsorship")
-    sponsor = sponsor.get("default") if isinstance(sponsor, dict) else sponsor
-    if isinstance(sponsor, bool):
+    targets = goals.get("target_countries")
+    targets = [str(c).upper() for c in targets
+               if isinstance(c, str) and re.fullmatch(r"[A-Za-z]{2}", c)] \
+        if isinstance(targets, list) else []
+    if isinstance(sponsor, dict):
+        explicit = {}
+        for k, v in sponsor.items():
+            if not isinstance(v, bool):
+                continue
+            if str(k).casefold() == "default":
+                explicit["default"] = v
+            elif re.fullmatch(r"[A-Za-z]{2}", str(k)):
+                explicit[str(k).upper()] = v
+        if "default" in explicit:
+            out["needs_sponsorship.default"] = explicit["default"]
+        for code in dict.fromkeys([*targets, *(k for k in explicit if k != "default")]):
+            if code in explicit:
+                out[f"needs_sponsorship.{code}"] = explicit[code]
+            elif "default" in explicit:
+                out[f"needs_sponsorship.{code}"] = explicit["default"]
+    elif isinstance(sponsor, bool):
         out["needs_sponsorship.default"] = sponsor
-        for code in goals.get("target_countries") or []:
+        for code in targets:
             out[f"needs_sponsorship.{code}"] = sponsor
     if isinstance(goals.get("willing_to_relocate"), bool):
         out["willing_to_relocate"] = goals["willing_to_relocate"]
-    if found.get("nationality"):
+    if isinstance(found.get("nationality"), str) and found["nationality"]:
         out["nationality"] = found["nationality"]
-    if goals.get("city") or found.get("city"):
-        out["address"] = ", ".join(x for x in (goals.get("city") or found.get("city"), found.get("country")) if x)
-    if found.get("driving_licence"):
+    city = goals.get("city") if isinstance(goals.get("city"), str) else found.get("city")
+    country = found.get("country") if isinstance(found.get("country"), str) else None
+    if isinstance(city, str) and city:
+        out["address"] = ", ".join(x for x in (city, country) if x)
+    if found.get("driving_licence") is True:
         out["driving_licence"] = True
     if isinstance(goals.get("accept_privacy_notices"), bool):
         out["accept_privacy_notices"] = goals["accept_privacy_notices"]
@@ -354,21 +474,25 @@ def apply_standing(folder=None):
     path = folder / "answers.json"
     try:
         current = json.loads(path.read_text("utf-8")) if path.is_file() else {}
-    except ValueError:
+    except (ValueError, OSError):
+        return []
+    if not isinstance(current, dict):
         return []
     keys = {f["key"] for f in formanswers.FIELDS}
-    ever = set(_load(folder, "filled-ever.json") or [])  # emptied by the candidate: left empty
+    ever_raw = _load(folder, "filled-ever.json")
+    ever = set(ever_raw) if isinstance(ever_raw, list) else set()
     filled = []
     for key, value in standing(folder).items():
         known = key in keys or key.startswith("salary_floor.")  # any currency they target
         if not known or key in ever or formanswers._dig(current, key) not in (None, ""):
             continue
-        _put(current, key, value)
-        filled.append(key)
+        if _put(current, key, value):
+            filled.append(key)
     if filled:
         path.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", "utf-8")
         path.chmod(0o600)
-        marked = set(_load(folder, FILLED) or []) | set(filled)
+        marked_raw = _load(folder, FILLED)
+        marked = (set(marked_raw) if isinstance(marked_raw, list) else set()) | set(filled)
         _save(folder, FILLED, sorted(marked))
         _save(folder, "filled-ever.json", sorted(ever | set(filled)))
     return filled
@@ -376,20 +500,26 @@ def apply_standing(folder=None):
 
 def confirmed(folder, keys):
     """The candidate changed these answers themselves: no longer 'filled from documents'."""
-    marked = set(_load(folder, FILLED) or [])
+    raw = _load(folder, FILLED)
+    marked = set(raw) if isinstance(raw, list) else set()
     if marked & set(keys):
         _save(folder, FILLED, sorted(marked - set(keys)))
 
 
 def filled_keys(folder=None):
-    return set(_load(folder, FILLED) or [])
+    raw = _load(folder, FILLED)
+    return set(raw) if isinstance(raw, list) else set()
 
 
 def _put(data, key, value):
     parts = key.split(".")
     for part in parts[:-1]:
-        data = data.setdefault(part, {})
+        nxt = data.setdefault(part, {})
+        if not isinstance(nxt, dict):
+            return False  # a shape the candidate already has: never overwrite it
+        data = nxt
     data[parts[-1]] = value
+    return True
 
 
 # --- common questions answered from the documents --------------------------------------------------
@@ -404,7 +534,10 @@ def common_questions():
 def check_common(result, questions):
     asked = {q.casefold(): q for q in questions}
     kept = []
-    for item in result.get("answers") or []:
+    answers = result.get("answers") if isinstance(result, dict) else None
+    for item in answers if isinstance(answers, list) else []:
+        if not isinstance(item, dict):
+            continue
         question = asked.get(str(item.get("question") or "").strip().casefold())
         answer = str(item.get("answer") or "").strip()
         if not question or not answer or len(answer) > 40 or not str(item.get("evidence") or "").strip():

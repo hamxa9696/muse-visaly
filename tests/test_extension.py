@@ -29,6 +29,12 @@ from ja.web import handoff
 EXT = Path(__file__).resolve().parent.parent / "extension"
 
 
+def _stamp_build():
+    """The current build stamp, from build.json — never hardcoded here,
+    so a bump cannot leave this test asserting yesterday's build."""
+    return json.loads((EXT / "build.json").read_text("utf-8"))["build"]
+
+
 def _build_module():
     spec = importlib.util.spec_from_file_location("ext_build", EXT / "build.py")
     module = importlib.util.module_from_spec(spec)
@@ -94,6 +100,30 @@ class ExtensionTests(unittest.TestCase):
                 hashlib.sha256((EXT / name).read_bytes()).hexdigest(), digest)
         self.assertIn(stamp["build"], (EXT / "service-worker.js").read_text("utf-8"))
 
+    def test_version_stamp_is_the_same_everywhere(self):
+        # One build, one stamp: build.json is the source this test
+        # derives from, and every other copy must agree with it — the
+        # app's expected build, the builder, the worker/popup/options
+        # scripts and pages, the manifest version (bit52-1 -> 0.52.1)
+        # and the extension README's proof line. A bump that misses a
+        # copy fails here instead of on a candidate's computer.
+        build = _stamp_build()
+        match = re.fullmatch(r"bit(\d+)-(\d+)", build)
+        self.assertIsNotNone(match, build)
+        self.assertEqual(build, handoff.EXTENSION_BUILD)
+        builder = (EXT / "build.py").read_text("utf-8")
+        self.assertIn(f'"build": "{build}"', builder)
+        for script in ("service-worker.js", "popup.js", "options.js"):
+            self.assertIn(f'const BUILD = "{build}";',
+                          (EXT / script).read_text("utf-8"), script)
+        for page in ("popup.html", "options.html"):
+            self.assertIn(f"Build {build} · starting…",
+                          (EXT / page).read_text("utf-8"), page)
+        self.assertEqual(f"0.{match.group(1)}.{match.group(2)}",
+                         self.manifest["version"])
+        self.assertIn(f'"Build {build} · buttons ready ✓"',
+                      (EXT / "README.md").read_text("utf-8"))
+
     def test_zip_package_contains_only_the_extension(self):
         build = _build_module()
         with tempfile.TemporaryDirectory() as root:
@@ -105,13 +135,20 @@ class ExtensionTests(unittest.TestCase):
                     (Path(root) / name).write_text(
                         (EXT / name).read_text("utf-8"), "utf-8")
                 out = build.pack()
+                first = out.read_bytes()
                 names = zipfile.ZipFile(out).namelist()
+                # reproducible: packing the same tree again is byte-equal
+                self.assertEqual(first, build.pack().read_bytes())
         self.assertIn("manifest.json", names)
         self.assertIn("fill.js", names)
         self.assertIn("core.js", names)
         self.assertIn("icons/icon128.png", names)
         self.assertIn("panel.html", names)
         self.assertNotIn("build.py", names)
+        # the store zip carries the extension only: no README, no stamp
+        self.assertNotIn("README.md", names)
+        self.assertNotIn("build.json", names)
+        self.assertEqual(sorted(names), names)
         self.assertTrue(all(not n.startswith("/") and ".." not in n for n in names))
 
     def test_server_accepts_the_extension_home_with_the_pairing_token(self):
@@ -213,7 +250,7 @@ class ExtensionTests(unittest.TestCase):
     def test_brand_matches_the_app_and_logo_is_the_real_one(self):
         css = (EXT / "extension.css").read_text("utf-8")
         for token in ("Plus Jakarta Sans", "#06283a", "#10b981",
-                      "#14b8a6", "#2563eb", "border-radius: 18px",
+                      "rgb(20 184 166", "#2563eb", "border-radius: 18px",
                       ".banner.success", ".banner.failure",
                       ".banner.checking"):
             self.assertIn(token, css)
@@ -305,7 +342,7 @@ class ExtensionBrowserTests(unittest.TestCase):
                     "document.getElementById('status').textContent.includes('Your code is not in yet')",
                     timeout=10000)
                 # Script-alive proof: build + buttons ready, prominent.
-                self.assertIn("Build bit51-1 · buttons ready ✓",
+                self.assertIn(f"Build {_stamp_build()} · buttons ready ✓",
                               page.inner_text("#build"))
                 # permission state is visible in the popup, grant offered
                 page.wait_for_function(
@@ -319,7 +356,7 @@ class ExtensionBrowserTests(unittest.TestCase):
                 page.wait_for_function(
                     "document.getElementById('perm-state').textContent"
                     ".includes('Allow is not on yet')", timeout=10000)
-                self.assertIn("Build bit51-1 · buttons ready ✓",
+                self.assertIn(f"Build {_stamp_build()} · buttons ready ✓",
                               page.inner_text("#build"))
                 # Buttons actually work (the live dead-button bug):
                 # Not now -> Continue appears; Check Allow again resolves.

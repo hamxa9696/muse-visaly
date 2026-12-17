@@ -42,18 +42,18 @@ STEPS = [
     },
     {
         "key": "app", "icon": "🌐", "title": "Open Visaly",
-        "plain": "Visaly opens in your browser. It stays on this computer.",
+        "plain": "Visaly opens in its own window on this computer. It stays on this computer.",
         "who": "agent", "permission": None,
-        "visual": ["🌐  Your browser", "      ↓", "🏠  Visaly home page"],
-        "manual": ["Look for the Visaly page in your browser.", "If you cannot see it, copy the help words below to Claude Code or Codex."],
-        "prompt": "Start Visaly for me and open its home page in my browser. Check it answers. Tell me in plain words that it is open, or fix the problem yourself and try again.",
+        "visual": ["🪟  Visaly window", "      ↓", "🏠  Visaly home page"],
+        "manual": ["Look for the Visaly window on this computer.", "If you cannot see it, copy the help words below to Claude Code or Codex."],
+        "prompt": "Start Visaly for me and open its window on this computer. Check it answers. Tell me in plain words that it is open, or fix the problem yourself and try again.",
     },
     {
         "key": "extension", "icon": "🧩", "title": "Add Visaly to Chrome",
         "plain": "This lets Visaly fill forms in your own Chrome, where you are already signed in.",
         "who": "you", "permission": "Chrome asks for a few clicks only you can make, one at a time below. The last one is Allow. You can turn Allow off any time.",
         "visual": ["🧩  Visaly in your Chrome", "      ↓  one screen, pictures never swap", "📝  Forms fill as they open"],
-        "manual": ["Click “Get the folder ready”. Visaly makes a folder in your Downloads. It is named Visaly-extension. You will see “✓ Your folder is ready.”", "If Visaly asks which Chrome profile you use for job sites, pick it.", "Click “Open Manage extensions in my Chrome”.", "Turn ON “Developer mode”. Top right corner.", "Click “Load unpacked”. Top left. A window opens.", "Click Downloads on the left. Pick the folder named Visaly-extension. Click “Select Folder” one time. Can't see it? Press Ctrl+V in the bottom box, then Enter.", "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.", "Click “Allow Visaly on employer sites”. Then click Allow."],
+        "manual": ["Click “Get the folder ready”. Visaly makes a folder in your Downloads. It is named Visaly-extension. You will see “✓ Your folder is ready.”", "If Visaly asks which Chrome profile you use for job sites, pick it.", "Click “Open Manage extensions in my Chrome”.", "Turn ON “Developer mode”. Top right corner.", "Click “Load unpacked”. Top left. A window opens.", "Click Downloads on the left. Pick the folder named Visaly-extension. Click “Select Folder” one time. Can't see it? Press Ctrl+V in the bottom box, then Enter.", "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click “Check and save code”.", "Click “Allow Visaly on employer sites”. Then click Allow."],
         "prompt": "Set up Visaly in my Chrome for me. Read AGENTS.md and docs/SETUP-FOR-AGENTS.md in this project and follow them. Do every technical step yourself. Show me each click only I can make, one at a time, in super simple words: click “Get the folder ready” (Visaly makes a folder in my Downloads; it is named Visaly-extension), pick my Chrome profile if Visaly asks, click “Open Manage extensions in my Chrome”, turn ON “Developer mode” (top right corner), click “Load unpacked” (top left; a window opens), click Downloads on the left, pick the folder named Visaly-extension and click “Select Folder” one time, the Visaly app shows me a code here on its screen, in the highlighted box, so I can click “Copy the code”, then go to the extension page Chrome opened for me, paste the code in the box there and click “Check and save code”, wait for the green “Code saved” message, then click Continue, then click “Allow Visaly on employer sites” and Allow. Chrome must open only from that one button, never by itself. Do not ask me for technical details.",
     },
     {
@@ -80,16 +80,16 @@ SYSTEM_WORDS = {
         "computer_name": "Mac", "folder": "on your computer",
         "install_permission": "Your Mac may offer to add its helper tools, or ask: allow this? Click Install or Yes.",
         "install_manual": ["Wait while Visaly is put on your Mac.", "If your Mac asks a question, click Install or Yes."],
-        "app_manual": ["Look for the Visaly page in your browser.", "Next time, open Visaly the same way."],
-        "extension_manual": ["Click “Get the folder ready”. Visaly makes a folder in your Downloads. It is named Visaly-extension. You will see “✓ Your folder is ready.”", "If Visaly asks which Chrome profile you use for job sites, pick it.", "Click “Open Manage extensions in my Chrome”.", "Turn ON “Developer mode”. Top right corner.", "Click “Load unpacked”. Top left. A window opens.", "Click Downloads on the left. Pick the folder named Visaly-extension. Click “Select” one time. Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return.", "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.", "Click “Allow Visaly on employer sites”. Then click Allow."],
+        "app_manual": ["Look for the Visaly window on this computer.", "Next time, open Visaly.app in your Applications folder."],
+        "extension_manual": ["Click “Get the folder ready”. Visaly makes a folder in your Downloads. It is named Visaly-extension. You will see “✓ Your folder is ready.”", "If Visaly asks which Chrome profile you use for job sites, pick it.", "Click “Open Manage extensions in my Chrome”.", "Turn ON “Developer mode”. Top right corner.", "Click “Load unpacked”. Top left. A window opens.", "Click Downloads on the left. Pick the folder named Visaly-extension. Click “Select” one time. Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return.", "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click “Check and save code”.", "Click “Allow Visaly on employer sites”. Then click Allow."],
         "trouble": "on my Mac",
     },
     "windows": {
         "computer_name": "Windows computer", "folder": "on your computer",
         "install_permission": "Windows may ask: allow this app to make changes? Click Yes. A blue box may say Windows protected your PC: click More info, then Run anyway, only for Visaly's own installer.",
         "install_manual": ["Wait while Visaly is put on your Windows computer.", "If Windows asks a question, click Yes."],
-        "app_manual": ["Look for the Visaly page in your browser.", "Next time, double-click Visaly on your desktop."],
-        "extension_manual": ["Click “Get the folder ready”. Visaly makes a folder in your Downloads. It is named Visaly-extension. You will see “✓ Your folder is ready.”", "If Visaly asks which Chrome profile you use for job sites, pick it.", "Click “Open Manage extensions in my Chrome”.", "Turn ON “Developer mode”. Top right corner.", "Click “Load unpacked”. Top left. A window opens.", "Click Downloads on the left. Pick the folder named Visaly-extension. Click “Select Folder” one time. Can't see it? Press Ctrl+V in the bottom box, then Enter.", "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.", "Click “Allow Visaly on employer sites”. Then click Allow."],
+        "app_manual": ["Look for the Visaly window on this computer.", "Next time, double-click Visaly on your desktop."],
+        "extension_manual": ["Click “Get the folder ready”. Visaly makes a folder in your Downloads. It is named Visaly-extension. You will see “✓ Your folder is ready.”", "If Visaly asks which Chrome profile you use for job sites, pick it.", "Click “Open Manage extensions in my Chrome”.", "Turn ON “Developer mode”. Top right corner.", "Click “Load unpacked”. Top left. A window opens.", "Click Downloads on the left. Pick the folder named Visaly-extension. Click “Select Folder” one time. Can't see it? Press Ctrl+V in the bottom box, then Enter.", "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click “Check and save code”.", "Click “Allow Visaly on employer sites”. Then click Allow."],
         "trouble": "on my Windows computer",
     },
 }
@@ -143,7 +143,7 @@ def chrome_ready(system=None, exists=None):
     exists = exists or (lambda p: Path(p).is_file())
     places = list(CHROME_PLACES.get(system, CHROME_PLACES["other"]))
     if system == "windows":
-        for base in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        for base in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
             if os.environ.get(base):
                 places.append(str(Path(os.environ[base]) / "Google" / "Chrome" / "Application" / "chrome.exe"))
     return bool(any(exists(p) for p in places)

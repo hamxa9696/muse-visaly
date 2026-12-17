@@ -9,6 +9,7 @@ machine (the hosted-core / Mac-worker split).
 
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -28,6 +29,8 @@ KINDS = MODEL_KINDS | {"search", "careers", "submit", "jobbank", "kb", "daily", 
                        "fill_details", "fill_salary", "fill_common", "local_setup", "ahead"}
 STOP_BELOW = 8  # % free memory: stop a model child before the Mac starts swapping hard
 BATCH_MAX = 5  # cloud writes that share one Codex/Claude call
+CHILD_TIMEOUT = 4 * 3600  # no child runs forever: the longest legit task is far under this
+CHILD_OUTPUT_MAX = 16_000_000  # result lines are kilobytes; a runaway child is stopped
 GATHER_SECONDS = 8  # how long the first cloud write waits for others to join its call
 _wake = threading.Event()
 _children = {}
@@ -84,17 +87,26 @@ def add(kind, ref=None, payload=None):
         if missing:
             raise SetupNeeded("Finish set-up before applying. Still needed: " + "; ".join(missing) + ".")
     task_id = "W-" + uuid.uuid4().hex[:12]
+    payload_json = json.dumps(payload or {}, ensure_ascii=False, sort_keys=True,
+                              default=str)
     with state.db() as connection:
-        same = connection.execute(
-            "SELECT id FROM web_tasks WHERE kind=? AND ref IS ? AND status IN ('queued','running')",
-            (kind, ref),
-        ).fetchone()
-        if same:
-            return same["id"]
+        # Dedupe only the same work: same kind and ref with a different
+        # payload (another query, another application to package) is a
+        # different task and must not be swallowed by the first.
+        for row in connection.execute(
+                "SELECT id, payload_json FROM web_tasks WHERE kind=? AND ref IS ? "
+                "AND status IN ('queued','running')", (kind, ref)):
+            try:
+                existing = json.dumps(json.loads(row["payload_json"] or "{}"),
+                                      ensure_ascii=False, sort_keys=True, default=str)
+            except ValueError:
+                existing = row["payload_json"]
+            if existing == payload_json:
+                return row["id"]
         connection.execute(
             "INSERT INTO web_tasks(id, kind, ref, payload_json, status, created_at) "
             "VALUES (?, ?, ?, ?, 'queued', ?)",
-            (task_id, kind, ref, state.dumps(payload or {}), state.now()),
+            (task_id, kind, ref, payload_json, state.now()),
         )
     _wake.set()
     return task_id
@@ -102,6 +114,7 @@ def add(kind, ref=None, payload=None):
 
 def listing(limit=50, since=None):
     """Recent tasks, newest first; `since` hides older ones (the dashboard's fresh start)."""
+    limit = max(1, min(int(limit) if isinstance(limit, int) else 50, 200))
     with state.db() as connection:
         rows = connection.execute(
             "SELECT * FROM web_tasks WHERE created_at >= ? OR status IN ('queued','running') "
@@ -114,21 +127,71 @@ def listing(limit=50, since=None):
     ]
 
 
+def _kill_tree(child):
+    """Stop a task child and everything it started (writer CLIs, browsers):
+    the process group on Mac/Linux, taskkill /T on Windows. Terminating
+    only the direct child orphans the model/browser it launched."""
+    if child.poll() is not None:
+        return
+    if sys.platform == "win32":
+        try:
+            subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"],
+                           capture_output=True, timeout=10, **desktop.quiet_flags())
+        except (OSError, subprocess.TimeoutExpired):
+            child.kill()
+    else:
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except (OSError, ProcessLookupError):
+            child.terminate()
+        try:
+            child.wait(timeout=5)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            child.kill()
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def cancel(task_id):
+    """Cancel one task, truthfully: {"cancelled": bool, "status": ...}.
+    A queued task is cancelled outright; a running child is stopped with
+    its whole tree and marked cancelled so the worker cannot later record
+    it as done; a running in-thread task is marked cancelled and its
+    result discarded. Done/failed/unknown tasks report cancelled=False."""
     with state.db() as connection:
-        connection.execute(
-            "UPDATE web_tasks SET status='cancelled', finished_at=? WHERE id=? AND status='queued'",
-            (state.now(), task_id),
-        )
+        row = connection.execute(
+            "SELECT status FROM web_tasks WHERE id=?", (task_id,)).fetchone()
+        if not row or row["status"] not in ("queued", "running"):
+            return {"cancelled": False,
+                    "status": row["status"] if row else "unknown"}
+        changed = connection.execute(
+            "UPDATE web_tasks SET status='cancelled', finished_at=?, progress=NULL "
+            "WHERE id=? AND status IN ('queued','running')",
+            (state.now(), task_id)).rowcount
+    if not changed:
+        return {"cancelled": False, "status": "unknown"}
     child = _children.get(task_id)
-    if child and child.poll() is None:
-        child.terminate()
+    stopped = bool(child and child.poll() is None)
+    if stopped:
+        _kill_tree(child)
+    return {"cancelled": True, "status": "cancelled", "stopped_child": stopped}
 
 
 def _update(task_id, **fields):
+    """Update a task that is still running; a cancelled task stays cancelled
+    whatever its worker later reports. Returns whether it applied."""
     keys = ", ".join(f"{k}=?" for k in fields)
     with state.db() as connection:
-        connection.execute(f"UPDATE web_tasks SET {keys} WHERE id=?", (*fields.values(), task_id))
+        return bool(connection.execute(
+            f"UPDATE web_tasks SET {keys} WHERE id=? AND status='running'",
+            (*fields.values(), task_id)).rowcount)
 
 
 AI_DOING = {  # what a task's AI calls are doing, in the candidate's words
@@ -142,7 +205,8 @@ AI_DOING = {  # what a task's AI calls are doing, in the candidate's words
 }
 
 
-def _child(task_id, args, progress, every=False, model=True, stage=None):
+def _child(task_id, args, progress, every=False, model=True, stage=None,
+           timeout=CHILD_TIMEOUT):
     """Run a model step as its own process; stop it if memory runs out. task_id may be a list
     (a batch: cancelling any of its tasks stops the call). every=True returns every result line
     (one per job of a batch) instead of the last."""
@@ -164,7 +228,10 @@ def _child(task_id, args, progress, every=False, model=True, stage=None):
         env["VISALY_STAGE_FILE"] = stage
     # Model calls that pick a host themselves ("auto") use the candidate's chosen writer, not
     # whichever CLI happens to be first on PATH (which may not be signed in).
-    writer = policy.load(state.folder()).get("writer")
+    try:
+        writer = policy.load(state.folder()).get("writer")
+    except (ValueError, OSError):
+        writer = None  # no candidate yet: the child still runs as asked
     if writer in ("codex", "claude") and env.get("ROLECRAFT_HOST") in (None, "", "auto"):
         env["ROLECRAFT_HOST"] = writer
     # files, not pipes: a pipe read only at the end stalls the child once it is full, and on
@@ -172,28 +239,43 @@ def _child(task_id, args, progress, every=False, model=True, stage=None):
     errors = tempfile.TemporaryFile("w+", encoding="utf-8")
     output = tempfile.TemporaryFile("w+", encoding="utf-8")
     env.setdefault("PYTHONIOENCODING", "utf-8")
+    flags = dict(desktop.quiet_flags())
+    if sys.platform == "win32":
+        flags["creationflags"] = flags.get("creationflags", 0) | 0x00000200
+    else:
+        flags["start_new_session"] = True  # its own group: killable as a tree
     child = subprocess.Popen(
         [sys.executable, "-m", *args], cwd=ROOT, env=env,
         stdout=output, stderr=errors, text=True,
-        stdin=subprocess.DEVNULL, **desktop.quiet_flags(),
+        stdin=subprocess.DEVNULL, **flags,
     )
     for one in ids:
         _children[one] = child
     lowest, started = 100, time.time()
     try:
         while child.poll() is None:
+            if timeout and time.time() - started > timeout:
+                _kill_tree(child)
+                raise RuntimeError(
+                    f"Stopped: the task ran for over {int(timeout)} seconds.")
+            try:
+                if output.tell() > CHILD_OUTPUT_MAX or errors.tell() > CHILD_OUTPUT_MAX:
+                    _kill_tree(child)
+                    raise RuntimeError("Stopped: the task produced far too much output.")
+            except OSError:
+                pass
             free = free_percent()
             lowest = min(lowest, free)
             if model and free < STOP_BELOW:
-                child.kill()
+                _kill_tree(child)
                 raise RuntimeError(f"Stopped: free memory fell to {free}%.")
             progress(f"Working... {int(time.time() - started)} s" + (f", memory free {free}%" if model else ""))
             time.sleep(2)
         child.wait()
         output.seek(0)
-        out = output.read()
+        out = output.read(CHILD_OUTPUT_MAX)
         errors.seek(0)
-        err = errors.read()[-4000:]
+        err = errors.read(CHILD_OUTPUT_MAX)[-4000:]
         lines = [line for line in out.splitlines() if line.startswith("{")]
     finally:
         for one in ids:
@@ -205,8 +287,24 @@ def _child(task_id, args, progress, every=False, model=True, stage=None):
             last = [x for x in err.strip().splitlines() if x.strip()][-1:] or ["no detail"]
             raise RuntimeError(f"The model step stopped: {last[0][:300]}")
         seconds = round(time.time() - started)
-        return [{**json.loads(line), "seconds": seconds, "memory_low": lowest} for line in lines]
-    result = json.loads(lines[-1]) if lines else {}
+        parsed = []
+        for line in lines:
+            try:
+                value = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                parsed.append({**value, "seconds": seconds, "memory_low": lowest})
+        return parsed
+    result = {}
+    for line in reversed(lines):
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            result = value
+            break
     if child.returncode not in (0, None) and not result:
         last = [x for x in err.strip().splitlines() if x.strip()][-1:] or ["no detail"]
         raise RuntimeError(f"The model step stopped: {last[0][:300]}")
@@ -379,10 +477,11 @@ def claim_more(first, writer, stop=None, wait=GATHER_SECONDS):
                 if len(joined) >= BATCH_MAX - 1:
                     break
                 if row["id"] != first["id"] and cloud_writer(row) == writer:
-                    connection.execute(
+                    claimed = connection.execute(
                         "UPDATE web_tasks SET status='running', started_at=? WHERE id=? "
-                        "AND status='queued'", (state.now(), row["id"]))
-                    joined.append(dict(row))
+                        "AND status='queued'", (state.now(), row["id"])).rowcount
+                    if claimed:  # not cancelled between reading and claiming
+                        joined.append(dict(row))
         if len(joined) >= BATCH_MAX - 1 or time.time() >= deadline or (stop and stop.is_set()):
             break
         _wake.wait(1)
@@ -420,9 +519,9 @@ def run_writes(tasks, writer):
             _update(task["id"], status="failed", error=str(result["error"])[:400],
                     finished_at=state.now(), progress=None)
         else:
-            _update(task["id"], status="done", result_json=state.dumps(result),
-                    finished_at=state.now(), progress=None)
-            answer_ahead_later(task)
+            if _update(task["id"], status="done", result_json=state.dumps(result),
+                       finished_at=state.now(), progress=None):
+                answer_ahead_later(task)
 
 
 def answer_ahead_later(task):
@@ -484,11 +583,11 @@ def worker(stop, kinds=None):
                     f"SELECT * FROM web_tasks WHERE status='queued' AND {pick} "  # noqa: S608
                     "ORDER BY created_at, rowid LIMIT 1"
                 ).fetchone()
-                if task:
-                    connection.execute(
-                        "UPDATE web_tasks SET status='running', started_at=? WHERE id=?",
-                        (state.now(), task["id"]),
-                    )
+                if task and not connection.execute(
+                        "UPDATE web_tasks SET status='running', started_at=? "
+                        "WHERE id=? AND status='queued'",
+                        (state.now(), task["id"])).rowcount:
+                    task = None  # cancelled between reading and claiming
         except ValueError:  # no candidate yet
             task = None
         except (sqlite3.Error, OSError):
@@ -519,9 +618,9 @@ def worker(stop, kinds=None):
             continue
         try:
             result = _run(dict(task))
-            _update(task["id"], status="done", result_json=state.dumps(result),
-                    finished_at=state.now(), progress=None)
-            if task["kind"] == "write":
+            applied = _update(task["id"], status="done", result_json=state.dumps(result),
+                              finished_at=state.now(), progress=None)
+            if applied and task["kind"] == "write":
                 answer_ahead_later(dict(task))
         except Exception as error:  # noqa: BLE001 — every failure is shown in the app
             _update(task["id"], status="failed", error=str(error)[:400],

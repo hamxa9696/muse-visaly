@@ -546,6 +546,22 @@ def _show_failure(log_file):
     return message
 
 
+def _show_open_failure(message, platform=None):
+    """Open failures must be visible even under pythonw, where
+    stderr goes nowhere."""
+    if (platform or sys.platform) == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(
+                None, message, "Visaly", 0x00000010)
+            return message
+        except Exception:
+            pass
+    print(message, file=sys.stderr)
+    return message
+
+
 def _record_failure(log_file, detail):
     try:
         from . import extension_place
@@ -584,13 +600,66 @@ def _spawn(opener, command, platform=None):
     return opener(command)
 
 
-def _fail_closed(url, browser_name="Chrome"):
+def _release_claim(key):
+    """Give the single-flight claim back after a failed spawn, so
+    an immediate retry is not told "already opening" for a window
+    that never opened. Guarded: the record is never a blocker."""
+    try:
+        from . import extension_place
+
+        with extension_place._OPEN_LOCK, extension_place._FileLock(None):
+            session, _existed = extension_place.ensure_session(None)
+            (session.get("last_open") or {}).pop(key, None)
+            extension_place._save_session(None, session)
+    except Exception:
+        pass
+
+
+def _spawn_proof(proc, wait_seconds=0.6):
+    """Proof after spawn: a process that exits nonzero at once did
+    not open a window. Exit 0 (Chrome handing off to its running
+    copy) or still running is opened. Returns an error or None."""
+    poll = getattr(proc, "poll", None)
+    if not callable(poll):
+        return None
+    deadline = time.time() + wait_seconds
+    while True:
+        code = poll()
+        if code is not None:
+            return None if code == 0 else f"exit code {code}"
+        if time.time() >= deadline:
+            return None
+        time.sleep(0.05)
+
+
+def _open_failed(url, browser_name, detail):
     return {"opened": False, "profile": None, "url": url,
-            "window": None,
-            "error": "Visaly is running, but it did not open "
-                     f"{browser_name}: pick your {browser_name} "
-                     f"profile first. Open {url} in your own "
-                     f"{browser_name}."}
+            "window": None, "browser": browser_name,
+            "error": "Visaly is running, but its window did not "
+                     f"open in {browser_name} ({detail}). "
+                     "Click Visaly again to retry, or open "
+                     f"{url} in your own browser."}
+
+
+def _fail_closed(url, browser_name="Chrome", reason="profile"):
+    if reason == "no-browser":
+        error = ("Visaly is running, but Chrome and Edge are not "
+                 "on this computer, so its window cannot open. "
+                 "Install Google Chrome or Microsoft Edge, then "
+                 f"click Visaly again. Or open {url} in your "
+                 "own browser.")
+    elif reason == "edge-profiles":
+        error = ("Visaly is running, but Edge has more than one "
+                 "profile and Visaly will not guess which one. "
+                 "Install Google Chrome and add Visaly there, "
+                 f"or open {url} in your own Edge profile.")
+    else:
+        error = ("Visaly is running, but it did not open "
+                 f"{browser_name}: pick your {browser_name} "
+                 f"profile first. Open {url} in your own "
+                 f"{browser_name}.")
+    return {"opened": False, "profile": None, "url": url,
+            "window": None, "error": error}
 
 
 def open_dashboard(opener=None, helper=None, url=None, platform=None,
@@ -622,8 +691,10 @@ def open_dashboard(opener=None, helper=None, url=None, platform=None,
         edge = (edge_finder or desktop_app.find_edge)(platform)
         edge_profiles = (edge_profiles_fn
                          or desktop_app.edge_profiles)(system=platform)
-        if not edge or len(edge_profiles) != 1:
-            return _fail_closed(url, "Chrome")
+        if not edge:
+            return _fail_closed(url, "Chrome", reason="no-browser")
+        if len(edge_profiles) != 1:
+            return _fail_closed(url, "Edge", reason="edge-profiles")
         browser, browser_name = edge, "Edge"
         chosen = edge_profiles[0]
 
@@ -632,14 +703,23 @@ def open_dashboard(opener=None, helper=None, url=None, platform=None,
             browser, chosen["directory"], url)
     except ValueError:
         return _fail_closed(url, browser_name)
+    claim_key = f"dashboard:{chosen['directory']}"
     allowed, _why = extension_place.claim_browser_open(
-        None, CALLER, f"dashboard:{chosen['directory']}")
+        None, CALLER, claim_key)
     if not allowed:
         return {"opened": False, "already_open": True,
                 "profile": chosen, "url": url, "window": "app",
                 "browser": browser_name,
                 "error": "Visaly is already opening in its window."}
-    _spawn(opener, command, platform=platform)
+    try:
+        proof_error = _spawn_proof(_spawn(opener, command,
+                                          platform=platform))
+    except Exception as exc:
+        proof_error = str(exc) or exc.__class__.__name__
+    if proof_error:
+        _release_claim(claim_key)
+        _record_failure(log_path(), f"window open failed: {proof_error}")
+        return _open_failed(url, browser_name, proof_error)
     extension_place.record_launch(
         None, CALLER, command[1:], url=url,
         profile_directory=chosen["directory"],
@@ -666,7 +746,18 @@ def _open_mac_app(opener=None, app_path=None, url=None):
                 "app": str(app_path),
                 "error": "Visaly is already opening in its window."}
     command = ["/usr/bin/open", str(app_path)]
-    _spawn(opener, command, platform="darwin")
+    try:
+        proof_error = _spawn_proof(_spawn(opener, command,
+                                          platform="darwin"))
+    except Exception as exc:
+        proof_error = str(exc) or exc.__class__.__name__
+    if proof_error:
+        _release_claim("dashboard:mac-app")
+        _record_failure(log_path(), f"window open failed: {proof_error}")
+        failed = _open_failed(url, "Visaly.app", proof_error)
+        failed["window"] = "mac-app"
+        failed["app"] = str(app_path)
+        return failed
     extension_place.record_launch(
         None, MAC_CALLER, command[1:], url=url, system="mac")
     return {"opened": True, "profile": None, "url": url,
@@ -786,7 +877,7 @@ def main(answering=None, starter=None, opener=None, helper=None,
                                 platform=platform)
     if not result.get("opened") and not result.get("already_open"):
         result["message"] = result.get("error")
-        print(result["message"], file=sys.stderr)
+        _show_open_failure(result["message"], platform)
     result["started_server"] = started
     result["server_ready"] = True
     result["restarted_stale"] = bool(

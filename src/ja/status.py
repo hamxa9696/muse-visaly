@@ -108,22 +108,25 @@ def group_parked(parked):
     more}] — labels capped for display, count always the whole truth, so a
     long list collapses without hiding how long it is."""
     groups, order = {}, []
-    for item in parked or []:
+    for item in parked if isinstance(parked, (list, tuple)) else []:
         if isinstance(item, str):
             item = {"label": item, "reason": ""}
+        if not isinstance(item, dict):
+            item = {"label": str(item), "reason": ""}
         label = str(item.get("label") or "a question").strip() or "a question"
         key, words = _group_of(item.get("reason"))
         if key not in groups:
-            groups[key] = {"key": key, "label": words, "labels": []}
+            groups[key] = {"key": key, "label": words, "labels": [], "count": 0}
             order.append(key)
+        groups[key]["count"] += 1  # two boxes with one label are two questions
         if label not in groups[key]["labels"]:
             groups[key]["labels"].append(label)
     out = []
     for key in order:
         labels = groups[key]["labels"]
         out.append({"key": key, "label": groups[key]["label"],
-                    "count": len(labels), "labels": labels[:5],
-                    "more": max(0, len(labels) - 5)})
+                    "count": groups[key]["count"], "labels": labels[:5],
+                    "more": max(0, groups[key]["count"] - len(labels[:5]))})
     return out
 
 
@@ -140,17 +143,23 @@ def _blockers(session, parked, needs_cv):
     unaccounted for or uninspectable (Bit 2), stale steps and review
     mismatches (Bit 7), a CV that would not attach. Returns plain reasons."""
     reasons = []
-    ledger = (session or {}).get("ledger") or {}
-    if ledger and not ledger.get("filled_ok", True):
-        names = ledger.get("required_unaccounted") or []
-        reasons.append("required boxes still need you"
-                       + (f": {', '.join(names[:5])}" if names else ""))
-    for item in parked or []:
+    ledger = (session or {}).get("ledger")
+    ledger = ledger if isinstance(ledger, dict) else {}
+    names = ledger.get("required_unaccounted")
+    names = [str(n) for n in names] if isinstance(names, (list, tuple)) else []
+    if ledger and (ledger.get("filled_ok") is not True or names):
+        # filled_ok absent or contradicted by its own unaccounted list is
+        # not proof of filled: only an explicit True with none left counts.
+        if ledger.get("filled_ok") is False or names:
+            reasons.append("required boxes still need you"
+                           + (f": {', '.join(names[:5])}" if names else ""))
+    for item in parked if isinstance(parked, (list, tuple)) else []:
         if isinstance(item, dict) and item.get("required") is False:
             continue  # an optional box left empty blocks nothing
         label = item.get("label") if isinstance(item, dict) else item
         reasons.append(f"{label} still needs you")
-    graph = (session or {}).get("steps") or {}
+    graph = (session or {}).get("steps")
+    graph = graph if isinstance(graph, dict) else {}
     reasons += steps_mod.graph_verdict(graph).get("reasons") or []
     if needs_cv:
         reasons.append("attach your CV yourself: Visaly could not attach it here")
@@ -186,10 +195,16 @@ def derive(session=None, *, parked=None, ai=None, error="", connected=True,
     surface renders as-is: state, headline, detail, tone, needs_you, actions,
     parked groups, AI-marked answers, blockers, progress and a fingerprint
     for no-nagging (same state + same reasons = same fingerprint)."""
-    session = session or {}
-    state = session.get("state") or ""
-    parked = list(parked if parked is not None else session.get("parked") or [])
-    ledger = session.get("ledger") or {}
+    session = session if isinstance(session, dict) else {}
+    state = session.get("state") if isinstance(session.get("state"), str) else ""
+    parked = parked if parked is not None else session.get("parked")
+    parked = list(parked) if isinstance(parked, (list, tuple)) else []
+    trust = trust if isinstance(trust, dict) else None
+    queue = queue if isinstance(queue, dict) else None
+    waiting_ai = waiting_ai if isinstance(waiting_ai, int) \
+        and not isinstance(waiting_ai, bool) and waiting_ai > 0 else 0
+    ledger = session.get("ledger")
+    ledger = ledger if isinstance(ledger, dict) else {}
     if slow is False and isinstance(ledger.get("timing"), dict):
         slow = bool(ledger["timing"].get("slow"))
     route = route or (str(session.get("gate_kind") or "")[6:]
@@ -204,7 +219,12 @@ def derive(session=None, *, parked=None, ai=None, error="", connected=True,
     # review, a missing CV, unresolved validation or a declaration that
     # appears ticked without the candidate.
     if trust:
-        blockers = list(dict.fromkeys(blockers + list(trust.get("blockers") or [])))
+        trust_blockers = trust.get("blockers")
+        blockers = list(dict.fromkeys(blockers + (
+            [str(b) for b in trust_blockers]
+            if isinstance(trust_blockers, (list, tuple)) else [])))
+        if trust.get("ready") is not True and not trust_blockers:
+            blockers.append("the final check is not ready yet")
     groups = group_parked(parked)
     ai_items = _ai_items(ai)
     progress = _progress(session)
@@ -262,7 +282,32 @@ def derive(session=None, *, parked=None, ai=None, error="", connected=True,
                     "form. Your answers are kept: open the form and Visaly "
                     "fills it in from them, with nothing re-asked.",
                     ["resume", "dismiss"], True)
-    if state in fillsession.WAITING or gate_kind:
+    required_parked = any(
+        not (isinstance(p, dict) and p.get("required") is False) for p in parked)
+    if state == "parked" or (blockers or required_parked) and state not in (
+            "ready", "filling", "verifying"):
+        # Parked, or stopped with blockers: left for the candidate, never
+        # dressed as waiting (for a login/AI) or filled. While filling is
+        # genuinely under way the blockers are not final yet.
+        count = sum(g["count"] for g in groups)
+        headline = (f"{count} question{'s' if count != 1 else ''} need"
+                    f"{'' if count != 1 else 's'} you" if count
+                    else "Left for you to finish")
+        detail = "; ".join(blockers[:4]) + ("." if blockers else "")
+        if not detail:
+            detail = str(session.get("reason") or
+                         "Visaly could not finish this form itself.")
+        if progress:
+            detail = (detail + " " + progress + ".").strip()
+        if ai_note:
+            detail = (detail + " " + ai_note).strip()
+        if "Nothing was sent" not in detail:
+            detail = (detail + " Nothing was sent.").strip()
+        actions = ["answer", "open", "forget-learning", "dismiss"] if count \
+            else ["open", "retry", "forget-learning", "dismiss"]
+        return done("left-for-you", headline, detail, actions, True)
+    if state in fillsession.WAITING or (
+            gate_kind and state in ("ready", "filling", "verifying")):
         kind = gate_kind or "signin"
         waiting = GATE_WORDS.get(kind, GATE_WORDS["signin"])
         detail = fillsession.REASONS.get(kind, fillsession.REASONS["signin"])
@@ -279,7 +324,8 @@ def derive(session=None, *, parked=None, ai=None, error="", connected=True,
         return done("waiting-login",
                     f"Waiting for you: {waiting}", detail,
                     ["resume", "dismiss"], True)
-    if waiting_ai:
+    if waiting_ai and state in ("ready", "filling", "verifying",
+                                "waiting-login", "waiting-user"):
         return done("waiting-ai",
                     f"Waiting for the AI to answer {waiting_ai} "
                     f"question{'s' if waiting_ai != 1 else ''}",
@@ -296,22 +342,7 @@ def derive(session=None, *, parked=None, ai=None, error="", connected=True,
                     ("Working through it now." + where +
                      " It never presses Submit.").strip(),
                     ["dismiss"], False)
-    if blockers or parked and any(
-            not (isinstance(p, dict) and p.get("required") is False)
-            for p in parked):
-        count = sum(g["count"] for g in groups)
-        headline = (f"{count} question{'s' if count != 1 else ''} need"
-                    f"{'' if count != 1 else 's'} you" if count
-                    else "Left for you to finish")
-        detail = "; ".join(blockers[:4]) + ("." if blockers else "")
-        if progress:
-            detail = (detail + " " + progress + ".").strip()
-        if ai_note:
-            detail = (detail + " " + ai_note).strip()
-        actions = ["answer", "open", "forget-learning", "dismiss"] if count \
-            else ["open", "retry", "forget-learning", "dismiss"]
-        return done("left-for-you", headline, detail, actions, True)
-    if state == "done" or session.get("ok"):
+    if state == "done":
         detail = "Check everything, then press Submit yourself: Visaly never " \
                  "presses it."
         if trust and trust.get("ready"):
@@ -331,14 +362,13 @@ def derive(session=None, *, parked=None, ai=None, error="", connected=True,
                        f"{'s were' if optional != 1 else ' was'} left empty.")
         return done("filled-check", "Filled — check before you submit",
                     detail, ["open", "forget-learning", "dismiss"], True)
-    if state == "parked":
-        return done("left-for-you", "Left for you to finish",
-                    str(session.get("reason") or
-                        "Visaly could not finish this form itself.")
-                    + " Nothing was sent.",
-                    ["open", "retry", "forget-learning", "dismiss"], True)
-    return done("filling", "Visaly is working on this application",
-                "Nothing needs you right now.", ["dismiss"], False)
+    # An unknown or missing state is not work under way and not filled:
+    # say so plainly and leave it with the candidate.
+    return done("left-for-you", "Left for you to finish",
+                str(session.get("reason") or
+                    "Visaly does not know where this application stands.")
+                + " Nothing was sent.",
+                ["open", "retry", "forget-learning", "dismiss"], True)
 
 
 def _fingerprint(state, gate_kind, route, groups, blockers):
@@ -365,8 +395,8 @@ def queue_positions(sessions):
     """{app_id: {position, total, host}} for applications waiting on the same
     portal sign-in, oldest first — the order one login unblocks them in."""
     by_host = {}
-    for session in sessions or []:
-        if session.get("state") in fillsession.WAITING:
+    for session in sessions if isinstance(sessions, (list, tuple)) else []:
+        if isinstance(session, dict) and session.get("state") in fillsession.WAITING:
             by_host.setdefault(session.get("host") or "", []).append(session)
     out = {}
     for host, waiting in by_host.items():
@@ -387,8 +417,11 @@ def group_digest(items):
     grouped message naming every application behind that one sign-in.
     Returns [{key, headline, lines: [str], app_ids}]."""
     latest = {}
-    for item in items or []:
-        status = item.get("status") or {}
+    for item in items if isinstance(items, (list, tuple)) else []:
+        if not isinstance(item, dict):
+            continue
+        status = item.get("status")
+        status = status if isinstance(status, dict) else {}
         if not changed(item.get("told_fingerprint"), status):
             continue
         latest[item.get("app_id")] = item

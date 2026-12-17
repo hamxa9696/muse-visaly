@@ -46,7 +46,13 @@ RUN_KEEP = 4 * 3600  # seconds a form's run takes the steps reported for it
 SENSITIVE = re.compile(
     r"visa|sponsor|work permit|right to work|authori[sz]|eligib|citizen|nationalit|immigra|"
     r"legal|criminal|convict|offen[cs]e|background check|salary|compensation|\bpay\b|wage|"
-    r"remuneration|gehalt|salaire", re.IGNORECASE)
+    r"remuneration|gehalt|salaire|"
+    # H8: secrets, consent/declaration, assessment, payment/bank, DOB
+    r"password|passcode|\bpin\b|\botp\b|verification code|security code|"
+    r"consent|declaration|declare|i agree|agree to|certify|acknowledge|"
+    r"assessment|\btest\b|coding|work sample|case study|"
+    r"payment|card number|cvv|bank|sort code|iban|date of birth|\bdob\b",
+    re.IGNORECASE)
 # Boxes the operator never touches: passwords, codes, robot checks, files.
 NEVER_OPERATE = re.compile(
     r"password|passcode|pass code|\bpin\b|\botp\b|one.time|verification code|security code|"
@@ -55,8 +61,14 @@ NEVER_OPERATE = re.compile(
 # Controls never pressed on the AI's word: those that send or move the form on, sign in or
 # leave the form (forms.AVOID), and robot checks.
 NEVER_PRESS = re.compile(
-    r"submit|\bsend\b|\bnext\b|continue|weiter|suivant|volgende|siguiente|review|finish|"
-    r"\bapply\b|bewerben|postuler|absenden|senden|envoyer|enviar|captcha|robot|human",
+    r"submit|\bsend\b|\bnext\b|continue|proceed|weiter|suivant|volgende|siguiente|review|finish|"
+    r"\bapply\b|bewerben|postuler|absenden|senden|envoyer|enviar|captcha|robot|human|"
+    # H8: a node whose own label is a secret, a consent or a confirmation
+    # is never operated on the AI's word, whatever its role
+    r"password|passcode|\bpin\b|\botp\b|verification code|security code|"
+    r"consent|\bagree\b|confirm|declare|declaration|certify|acknowledge|"
+    r"accept (the )?(terms|offer|conditions)|\bsign\b|signature|payment|\bpay\b|bank|"
+    r"assessment|\btest\b",
     re.IGNORECASE)
 VERBS = {"click": "index", "type": "text", "select_option": "option", "toggle": "index",
          "wait_for": "index", "verify_value": "index"}
@@ -222,6 +234,18 @@ def validate_plan(result, nodes, *, answer=None, private=False):
         if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(nodes):
             raise ValueError(f"Step {n}: index {index!r} is not a node of the snapshot.")
         node = nodes[index]
+        said = " ".join([node["text"], node["aria"].get("aria-label", "")])
+        if verb in ("type", "select_option") and re.search(
+                r"password|passcode|\bpin\b|\botp\b|verification code|"
+                r"security code|consent|\bi agree\b|declare|declaration|"
+                r"certify|payment|card number|cvv|bank account|"
+                r"assessment|work sample|case study", said, re.IGNORECASE):
+            raise ValueError(f"Step {n}: node {index} ({said[:40]!r}) is a "
+                             "secret or consent box Visaly never operates.")
+        if verb in ("click", "toggle") and NEVER_PRESS.search(said):
+            raise ValueError(f"Step {n}: node {index} ({said[:40]!r}) is a "
+                             "secret, consent or confirmation control Visaly "
+                             "never presses.")
         out = {"do": verb, "index": index}
         if verb == "type":
             if step.get("text") != "ANSWER":
@@ -236,6 +260,9 @@ def validate_plan(result, nodes, *, answer=None, private=False):
             out["text"] = "ANSWER"
         if verb == "select_option":
             option = step.get("option")
+            if option != "ANSWER" and NEVER_PRESS.search(str(option)):
+                raise ValueError(f"Step {n}: {option!r} is a consent or "
+                                 "confirmation choice Visaly never picks.")
             if option != "ANSWER":
                 if private:
                     raise ValueError(f'Step {n}: for this question choose with "ANSWER" only.')
@@ -593,9 +620,9 @@ def _aliases(bank):
         if (entry or {}).get("source") != "candidate" or len(value) < 4 or YESNO.match(value) or \
                 sensitive(key) or len(value) > 200:
             continue
-        by_value[value.casefold()].add(key)
+        by_value[(value.casefold(), screening.negated(key))].add(key)
     rules = []
-    for _value, keys in by_value.items():
+    for _value, keys in by_value.items():  # key carries negation (H1)
         if len(keys) < 2:
             continue
         words = [set(w for w in key.split() if len(w) >= 4) for key in keys]
@@ -667,7 +694,7 @@ def learn(folder):
                     "forms that were sent; traits: runs where the CV did not go in"}
     _write_json(folder / LEARNED, out)
     for rule in traits:  # site habits join the structure database once (Bit 9)
-        if not structure.has_trait(folder, rule["host"], rule["trait"]):
+        if not structure.trait_known(folder, rule["host"], rule["trait"]):
             structure.note_trait(folder, rule["host"], rule["trait"],
                                  ok=not rule["quarantined"])
             if not rule["quarantined"]:
@@ -692,6 +719,8 @@ def synonym_for(folder, answer, options):
 
 def alias_answer(folder, label, bank=None):
     """The candidate's answer to a question in another wording the compiler joined to this one."""
+    if sensitive(label):
+        return None
     key = input_key(str(label or ""))
     bank = bank if bank is not None else screening.load_bank(folder)
     for rule in learned(folder).get("aliases") or []:
@@ -699,7 +728,8 @@ def alias_answer(folder, label, bank=None):
             continue
         for other in rule["labels"]:
             value = (bank.get(other) or {}).get("value")
-            if other != key and value:
+            if other != key and value \
+                    and screening.negated(other) == screening.negated(key):
                 return value
     return None
 

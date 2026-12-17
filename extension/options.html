@@ -5,7 +5,7 @@
 <header class="brand">
   <img src="icons/icon128.png" alt="">
   <span class="wordmark"><b>Visaly</b><span class="sub">Work abroad, applied well</span></span>
-  <span id="build" role="status">Build bit52-1 · starting…</span>
+  <span id="build" role="status">Build bit53-1 · starting…</span>
 </header>
 <p class="lede">Visaly talks only to Visaly on this computer. It fills forms for
 you. It never presses Submit. You check every answer. You press
@@ -19,11 +19,11 @@ Submit yourself.</p>
 </section>
 
 <section class="card" id="step-code">
-<h2><span class="step">1</span> Paste the code from the Visaly app here</h2>
+<h2><span class="step" aria-hidden="true">1</span> Paste the code from the Visaly app here</h2>
 <p>The code is in the Visaly app, on the ‘Add Visaly to Chrome’
 screen. Copy it there. Paste it here.</p>
 <label>Paste the code from the Visaly app here <input id="token" type="password" autocomplete="off"
-  placeholder="Paste the code here"></label>
+  placeholder="Paste the code here" aria-describedby="saved-hint"></label>
 <p class="tip" id="saved-hint" hidden>A code is already saved. Leave the box
 empty and click “Check and save code” to check it again, or paste a new code
 to replace it. A code that does not work never replaces your saved code.</p>
@@ -33,7 +33,7 @@ to replace it. A code that does not work never replaces your saved code.</p>
 </section>
 
 <section class="card" id="step-allow">
-<h2><span class="step">2</span> Allow Visaly on employer sites</h2>
+<h2><span class="step" aria-hidden="true">2</span> Allow Visaly on employer sites</h2>
 <p>Click the big button. Then click Allow.</p>
 <div id="perm-state" class="banner checking" role="status" aria-live="polite">
   <p class="banner-title">Checking…</p>
@@ -49,6 +49,7 @@ knows which form is where.</p>
 <p class="tip" id="allow-why" aria-live="polite"></p>
 </div>
 <button id="continue" type="button" hidden>Continue</button>
+<p class="tip" id="continue-why" aria-live="polite"></p>
 <div id="grant-result" class="banner" role="status" aria-live="polite" hidden></div>
 <p class="tip">Visaly does not read your emails. It does not read
 your passwords. Your answers stay on this computer.</p>
@@ -59,7 +60,7 @@ works.</p>
 </section>
 
 <section class="card next-step" id="step-done" hidden>
-<h2><span class="step">✓</span> <span id="done-title">You are set up.</span></h2>
+<h2><span class="step" aria-hidden="true">✓</span> <span id="done-title">You are set up.</span></h2>
 <p id="done-detail"></p>
 <ul id="done-proof" class="proof"></ul>
 <button id="done-close" type="button">Done — close this page</button>
@@ -73,7 +74,7 @@ close this tab yourself. Visaly is ready either way.</p>
 <p class="tip">Visaly keeps a short list on this computer of what
 went wrong. Nothing is sent anywhere.</p>
 <button id="show-log" type="button" class="quiet">Show the list</button>
-<pre id="log" hidden></pre>
+<pre id="log" hidden aria-live="polite" aria-label="Problem list"></pre>
 </section>
 <script src="core.js"></script>
 <script src="options.js"></script>

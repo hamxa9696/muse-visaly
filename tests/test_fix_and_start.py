@@ -1,7 +1,7 @@
 """One-double-click Windows repair+start script contract.
 
 The person double-clicks "Fix and Start Visaly.cmd" and relays
-nothing to anyone: it updates, runs the 29 extension checks, retires
+nothing to anyone: it updates, runs the extension checks, retires
 the hand-made launcher by renaming (never deleting), points the
 desktop shortcut at the official launcher, starts Visaly once, and
 saves a plain report. These tests pin that contract and the safety
@@ -30,7 +30,7 @@ class FixAndStart(unittest.TestCase):
     def test_steps_in_order_plain_words(self):
         markers = [
             "Step 1 of 6: Updating Visaly",
-            "Step 2 of 6: Running the 29 checks",
+            "Step 2 of 6: Running the extension checks",
             "Step 3 of 6: Tidying the old start files",
             "Step 4 of 6: Making the desktop Visaly button work",
             "Step 5 of 6: Starting Visaly",
@@ -47,7 +47,7 @@ class FixAndStart(unittest.TestCase):
         self.assertIn("git pull --ff-only", self.text)
         self.assertIn("Nothing else was changed", self.text)
 
-    def test_runs_the_29_checks_and_says_all_good_or_wrong(self):
+    def test_runs_the_extension_checks_and_says_all_good_or_wrong(self):
         self.assertIn("tests.test_place_extension", self.text)
         self.assertIn("PYTHONUTF8", self.text)
         self.assertIn("PASS: checks all good", self.text)
@@ -68,8 +68,15 @@ class FixAndStart(unittest.TestCase):
         self.assertIn("WScript.Shell", self.text)
 
     def test_starts_once_and_waits_for_the_port(self):
-        self.assertEqual(self.text.count("Start-Process"), 1)
-        self.assertIn("8765", self.text)
+        # proof via the official launcher's exit code, not a hidden
+        # Start-Process claim; the port honours VISALY_PORT
+        self.assertEqual(self.text.count("Start-Process"), 0)
+        self.assertIn("-m ja.desktop_launch", self.text)
+        self.assertIn("VISALY_PORT", self.text)
+        self.assertNotIn("29 checks", self.text)
+        self.assertNotIn("Documents\\ChatGPT", self.text)
+        self.assertIn("A step above failed, so Visaly was not started",
+                      self.text)
 
     def test_report_saved_with_diagnostics(self):
         self.assertIn("Visaly-fix-log.txt", self.text)

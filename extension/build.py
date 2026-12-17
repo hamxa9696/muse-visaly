@@ -215,7 +215,7 @@ def build():
     for size in (16, 32, 48, 128):
         (ROOT / "icons" / f"icon{size}.png").write_bytes(_icon(size))
     stamp = {
-        "build": "bit52-1",
+        "build": "bit53-1",
         "sources": {name: hashlib.sha256(text.encode("utf-8")).hexdigest()
                     for name, text in sorted(files.items())},
     }
@@ -224,16 +224,24 @@ def build():
 
 
 def pack():
+    """Pack the store zip reproducibly: sorted names, fixed timestamps
+    and permissions, so the same tree always gives the same bytes (and
+    the same SHA-256 to record for the upload). README.md and the
+    build.json stamp stay in the folder, out of the store zip."""
     build()
     out = ROOT / "visaly-extension.zip"
-    names = ["manifest.json", "service-worker.js", "core.js",
-             "popup.html", "popup.js",
-             "options.html", "options.js", "extension.css", "fill.js", "agent.js",
-             "panel.html", "panel.js", "build.json", "README.md"] + \
-            [f"icons/icon{s}.png" for s in (16, 32, 48, 128)]
+    names = sorted(["manifest.json", "service-worker.js", "core.js",
+                    "popup.html", "popup.js",
+                    "options.html", "options.js", "extension.css", "fill.js",
+                    "agent.js", "panel.html", "panel.js"]
+                   + [f"icons/icon{s}.png" for s in (16, 32, 48, 128)])
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as bundle:
         for name in names:
-            bundle.write(ROOT / name, name)
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o644 << 16
+            bundle.writestr(info, (ROOT / name).read_bytes())
     return out
 
 

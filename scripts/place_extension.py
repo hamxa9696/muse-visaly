@@ -762,7 +762,7 @@ def steps(staged, copied, system=None, profile_name=None):
         "     The code is in the box below.",
         "     Click “Copy the code”.",
         "     Go to the extension page. Chrome opened it for you.",
-        "     Paste the code in the box there. Click Save.",
+        "     Paste the code in the box there. Click “Check and save code”.",
         "  7. Click “Allow Visaly on employer sites”. Then click Allow.",
         "",
         "  Done? Check it worked:",

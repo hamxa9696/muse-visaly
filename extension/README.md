@@ -1,13 +1,17 @@
-# Visaly browser extension (Bits 29-30)
+# Visaly browser extension
+
+The current build stamp lives in `build.json` (and must match the
+app, the scripts, the pages and `manifest.json` — a test checks all
+of them agree). This file describes the extension as it works today;
+the Bit numbers in it are the history of how each piece arrived.
 
 ## How it works — and where it sits
 
-Today Visaly opens forms in its own test browser (a plain Chromium with a
-generated helper inside), because Google Chrome no longer loads a helper
-from a folder. This extension is the same helper packaged properly, so it
-can live in **your own Chrome** instead: your profile, your sign-ins, your
-cookies. Forms then fill in the browser you already use, which is also the
-browser sites are least likely to block (Bit 19, helper-first).
+Forms fill in **your own Chrome** through this extension: your profile,
+your sign-ins, your cookies — also the browser sites are least likely to
+block (Bit 19, helper-first). It is the same helper Visaly's own browser
+window carries, packaged properly for Chrome; that window remains the
+fallback when the extension is not installed or not allowed on a site.
 
 The pieces:
 
@@ -123,7 +127,7 @@ always works, one explicit click at a time.
   application ids redacted, no answers ever recorded, nothing sent
   anywhere — there is no telemetry.
 
-## Wrapper recommendation (assessed Bit 30, not built)
+## Wrapper recommendation (assessed Bit 30; desktop window and PWA since built)
 
 Should Visaly's web app get a lightweight local wrapper instead of
 "localhost web app + extension"? Trade-offs on an 8 GB Mac/Windows PC:
@@ -131,18 +135,18 @@ Should Visaly's web app get a lightweight local wrapper instead of
 | Option | Size / RAM | Install & update | Security / risk |
 |---|---|---|---|
 | **Current: localhost app + own Chrome + extension** | No extra runtime; reuses candidate's Chrome | Python/Chromium install friction; updates via verified release manifest (Bit 28) | Smallest new surface; extension grant is candidate-controlled; filling in own profile is least likely blocked |
-| PWA (installable localhost page) | ~0; browser window chrome only | Cheap to add; still needs local server running | Same localhost boundary; no native APIs gained that matter |
+| PWA (installable localhost page) — **built** | ~0; browser window chrome only | Already shipped (`web/public/sw.js`); still needs local server running | Same localhost boundary; shell cached, `/api` data never cached |
+| Desktop window (`desktop/`) — **built** | Small native wrapper (Mac Swift/WKWebView, Windows counterpart); no second Chromium | Installed by the same installer; see `docs/DESKTOP-APP.md` | Localhost-only navigation; forms still open in the person's own browser |
 | Tauri shell + Python sidecar | ~5-15 MB shell + sidecar; OS webview RAM | Native window, signed auto-update possible; but Rust toolchain, macOS notarisation + Windows signing, sidecar packaging (PyInstaller-class) for both OSes | New native surface + signing keys to protect; webview differences (WKWebView/WebView2) to test |
 | Electron | ~150-300 MB, second Chromium, heavy RAM on 8 GB | Mature auto-update/signing story | Largest surface; duplicates the browser the candidate already has |
 
-**Recommendation: stay with localhost web app + extension.** The
-wrapper would not remove the Python backend, the pairing, or the
-extension grant — it would only re-skin the dashboard window at real
-packaging/signing cost. Revisit only if Bits 11/12 live proof shows
-install/update friction is the measured blocker; then the candidate
-is a Tauri shell around the existing localhost UI (Bit 31 candidate,
-below), never Electron on 8 GB machines. A PWA manifest is a cheap
-interim nicety, not a strategy.
+**Recommendation stands: localhost web app + extension**, with the
+desktop window and PWA as window dressing around the same server. A
+heavier wrapper would not remove the Python backend, the pairing, or
+the extension grant — it would only re-skin the dashboard window at
+real packaging/signing cost. Revisit only if live proof shows
+install/update friction is the measured blocker; never Electron on
+8 GB machines.
 
 ## Install from the Visaly portal (the normal way)
 
@@ -236,7 +240,9 @@ accounts without the owner's explicit go-ahead.
 
 - [x] Submission pack prepared: `python3
       scripts/package_store_extension.py` builds and verifies
-      `extension/visaly-extension.zip`; paste-ready listing copy,
+      `extension/visaly-extension.zip` (reproducible bytes; the zip
+      carries the extension only — no `README.md`, no `build.json`);
+      paste-ready listing copy,
       privacy-policy draft, reviewer notes and screenshot checklist in
       `extension/store/`; owner steps in `docs/CHROME-WEB-STORE-PACK.md`.
 - [ ] Owner decision: publish unlisted; developer account, one-time fee,
@@ -288,5 +294,5 @@ in any of them (or an old hello) and shows **Repair Visaly in Chrome**:
 one click restages everything and opens Manage extensions; the person
 then clicks Remove → Load unpacked → Downloads/Visaly-extension.
 Success is proven by the extension page header reading
-"Build bit52-1 · buttons ready ✓" (a dead script leaves "starting…")
+"Build bit53-1 · buttons ready ✓" (a dead script leaves "starting…")
 and by the new build's hello — never assumed.

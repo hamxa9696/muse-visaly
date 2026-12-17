@@ -15,7 +15,6 @@ Usage: python3 scripts/package_store_extension.py
 import hashlib
 import importlib.util
 import json
-import sys
 import zipfile
 from pathlib import Path
 
@@ -24,7 +23,7 @@ EXTENSION = ROOT / "extension"
 EXPECTED = ["manifest.json", "service-worker.js", "core.js",
             "popup.html", "popup.js", "options.html", "options.js",
             "extension.css", "fill.js", "agent.js", "panel.html",
-            "panel.js", "build.json", "README.md"] + \
+            "panel.js"] + \
            [f"icons/icon{s}.png" for s in (16, 32, 48, 128)]
 
 

@@ -9,7 +9,6 @@ Checks are about truth (figures, names, employer claims, placeholders), not word
 is free to argue a case. Anything that fails falls back to the candidate's confirmed text.
 """
 
-import functools
 import re
 from pathlib import Path
 from datetime import date

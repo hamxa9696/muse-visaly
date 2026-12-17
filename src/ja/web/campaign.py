@@ -413,7 +413,6 @@ def _next_job(data, country, lane):
     allowed = {c["id"] for c in listed} if listed is not None else None
     cards = [c for c in jobs(country=country, family=True, blue=any_role, limit=200)["jobs"]
              if c["route_kind"] in kinds and (allowed is None or c["id"] in allowed)]
-    mine = set(fresh.settings(state.folder())["categories"])
     cards = [c for c in cards if c["saved"] != "hidden" and c["id"] not in tried
              and same(c) not in tried_jobs
              and per_company.get(c["company"], 0) < cap]

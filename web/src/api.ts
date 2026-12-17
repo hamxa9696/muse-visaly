@@ -16,30 +16,47 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
     if ((e as Error).name === "AbortError") {
       throw new Error("Visaly took too long to answer. Check again.");
     }
-    throw e;
+    throw new Error("Visaly did not answer. Is Visaly open on this computer?");
   } finally { clearTimeout(timer); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
   return data as T;
 }
 
-/** Fetch a path, optionally re-fetching every `every` ms. */
+/** Fetch a path, optionally re-fetching every `every` ms. Polls never
+ *  overlap, a slow older reply never overwrites a newer one, and a
+ *  failed refresh keeps the last good data (named via `error`). */
 export function useApi<T = any>(path: string | null, every = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const live = useRef(true);
+  const seq = useRef(0);
+  const inFlight = useRef(false);
   const load = useCallback(async () => {
-    if (!path) return;
-    try { const d = await api<T>(path); if (live.current) { setData(d); setError(null); } }
-    catch (e) { if (live.current) setError((e as Error).message); }
-    finally { if (live.current) setLoading(false); }
+    if (!path || inFlight.current) return;
+    inFlight.current = true;
+    const mine = ++seq.current;
+    setLoading(true);
+    try {
+      const d = await api<T>(path);
+      if (live.current && mine === seq.current) { setData(d); setError(null); }
+    } catch (e) {
+      if (live.current && mine === seq.current) setError((e as Error).message);
+    } finally {
+      inFlight.current = false;
+      if (live.current && mine === seq.current) setLoading(false);
+    }
   }, [path]);
   useEffect(() => {
-    live.current = true; setLoading(true); load();
+    live.current = true;
+    seq.current += 1;
+    setData(null); setError(null); setLoading(Boolean(path));
+    if (!path) return;
+    load();
     const t = every ? setInterval(load, every) : undefined;
     return () => { live.current = false; if (t) clearInterval(t); };
-  }, [load, every]);
+  }, [load, every, path]);
   return { data, error, loading, reload: load, setData };
 }
 
@@ -61,6 +78,7 @@ export type Task = {
 export function ago(iso?: string | null) {
   if (!iso) return "";
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (!Number.isFinite(s)) return "";
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;

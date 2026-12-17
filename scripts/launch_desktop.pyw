@@ -12,7 +12,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from ja.desktop_launch import main  # noqa: E402
+from ja.desktop_launch import _show_open_failure, main  # noqa: E402
 
 if __name__ == "__main__":
-    main()
+    try:
+        result = main()
+    except Exception as exc:  # pythonw: nothing may fail silently
+        _show_open_failure(
+            "Visaly could not start (" + str(exc) + "). "
+            "Run the Visaly installer again, then click Visaly.")
+        raise SystemExit(1)
+    if not (result.get("opened") or result.get("already_open")
+            or result.get("server_ready")):
+        raise SystemExit(1)

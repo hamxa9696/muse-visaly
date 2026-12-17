@@ -122,6 +122,47 @@ AUTOMATION_ANSWER = re.compile(
     r"^\s*(yes,? )?i am (a )?(human( being)?|real person|person)\s*\.?\s*$", re.I)
 
 
+# Never-touch fields (C1): passwords and one-time/verification codes are
+# the candidate's alone. They are parked before bank, rules or AI, so an
+# "Email verification code" box can never be filled with the email address
+# (the email rule matches the word "email" in it), and a code is never
+# asked of a model, banked or learned.
+NEVER_TOUCH = re.compile(
+    r"\b(password|passcode|pass code|current password|new password|"
+    r"confirm password|otp|one[- ]time (code|passcode|password|pin)|"
+    r"verification code|security code|authentication code|auth code|"
+    r"confirmation code|access code|login code|sign[- ]in code|"
+    r"two[- ]factor|2fa|authenticator( code)?|captcha|recaptcha|"
+    r"hcaptcha|turnstile|robot check|enter the code|code (sent|emailed|"
+    r"texted)|verif\w* (code|pin)|email verification|phone verification|"
+    r"\bpin\b)\b", re.IGNORECASE)
+NEVER_TOUCH_WHY = ("a password or verification code: only you can enter "
+                   "this — Visaly never types, asks for or keeps codes")
+
+
+def _spaced_words(value):
+    """CamelCase / snake_case field names as words ("OTPCode" -> "OTP Code")."""
+    text = re.sub(r"[_.\-]+", " ", str(value or ""))
+    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)
+    text = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", text)
+    return " ".join(text.split())
+
+
+def never_touch(label, field=None):
+    """True for a password / OTP / verification-code field, by its label,
+    its type, or what the page coded it as (autocomplete/name/id)."""
+    field = field or {}
+    if str(field.get("type") or "").lower() == "password":
+        return True
+    coded = " ".join(str(field.get(k) or "") for k in
+                     ("auto", "autocomplete", "code", "name", "id"))
+    if re.search(r"one-time-code|current-password|new-password|"
+                 r"\bpassword\b|\botp\b|verification[-_ ]?code",
+                 coded, re.IGNORECASE):
+        return True
+    return bool(NEVER_TOUCH.search(_spaced_words(label)))
+
+
 def automation_check(label, options=None, value=None):
     """True for a question that checks whether a person or a program fills in the form, or an
     answer that speaks about that. Visaly leaves these to the candidate."""
@@ -262,7 +303,7 @@ def misplaced(label, value, answers):
     kind of phone, a country code), or the salary the candidate is looking for given for what
     they earn now, or any answer about who fills in the form (a person or a program): written
     by an earlier, looser rule. Not used again."""
-    if automation_check(label, value=value):
+    if automation_check(label, value=value) or never_touch(label):
         return True
     if re.fullmatch(r"\+?\s*\d{1,4}", str(value).strip()) and \
             re.search(r"\bcountry\b|\bnationality\b|\bcitizenship\b", input_key(label)) and \
@@ -285,42 +326,106 @@ def misplaced(label, value, answers):
     return len(digits) >= 7 and (digits in numbers or bool(about_phone))
 
 
+# Classify traps (M5): wordings a plain rule would misread. Years with a
+# named skill is not total years; the job's city is not the candidate's
+# city; a previous employer/salary is not the current one. Returning no
+# category leaves these to the AI / the candidate, never to a wrong rule.
+CLASSIFY_TRAP = re.compile(
+    r"\b(previous|former|prior|last) (employer|company|job title|role)\b|"
+    r"\b(job|role|position|office) (city|location)\b|"
+    r"\bcity (of|for) (the )?(job|role|position)\b|"
+    r"\bwhere is (the )?(job|role|position) (based|located)\b")
+
+
+
+def classify_trap(label):
+    key = input_key(_spaced_words(label))
+    if CLASSIFY_TRAP.search(key):
+        return True
+    # "years of experience with Python" / "in Java": a named skill, unless
+    # the question plainly asks for the total
+    if "total" not in key and re.search(
+            r"\byears?\b[^?]{0,60}\b(with|using)\s+[a-z]", key):
+        return True
+    if "total" not in key and re.search(
+            r"\byears? of (professional |work |relevant )?experience in\s+"
+            r"(?!(total|all|your career|the field)\b)[a-z]", key):
+        return True
+    return False
+
+
 def rule_category(key):
+    if never_touch(key) or classify_trap(key):
+        return None
     for category, pattern in RULES:
         if re.search(pattern, key):
             return category
     return questions.category(key)  # the wider catalogue: essays, profile facts, standing answers
 
 
+_LONG_CONSEQUENTIAL = re.compile(
+    r"\b(agree|consent|confirm|declare|certify|acknowledge|accept|terms|"
+    r"sponsor\w*|visa|authori\w*|eligible|right to work|convict\w*|criminal)\b")
+
+
+def _bare_yes_no(target):
+    return target in ("yes", "no", "y", "n", "true", "false",
+                      "oui", "non", "ja", "nein", "nee", "si")
+
+
 def pick_option(options, wanted):
-    """Return the option matching `wanted` (exact, then contains), else None."""
+    """Return the option matching `wanted` (exact, then contains), else None.
+
+    Exact duplicate options park (None): two identical choices are two
+    different controls, and picking the first is a guess. A bare Yes/No
+    never picks a long consent/sponsorship/authorisation option: "Yes"
+    from another question must not become "Yes, I agree…" or "Yes, I
+    will require sponsorship"."""
     if not options:
         return wanted
-    folded = {input_key(option): option for option in options if option.strip()}
+    pairs = [(input_key(option), option) for option in options if option.strip()]
     target = input_key(wanted)
-    if target in folded:
-        return folded[target]
+    exact = [option for key, option in pairs if key == target]
+    if len(exact) > 1:
+        return None
+    if exact:
+        return exact[0]
+    folded = {}
+    for key, option in pairs:
+        folded.setdefault(key, option)
+    hits = []
     for key, option in folded.items():
         if not target:
             break
+        if _bare_yes_no(target) and len(key.split()) > 3 \
+                and _LONG_CONSEQUENTIAL.search(key):
+            continue
         if len(target) <= 4 or target.isdigit():  # "92" is not inside "guyana 592"
             if re.search(rf"(^| ){re.escape(target)}( |$)", key):
-                return option
+                hits.append(option)
             continue
         if target in key or key in target:
-            return option
-    return None
+            hits.append(option)
+    return hits[0] if len(hits) == 1 else None
 
 
 def yes_no(options, value):
     word = "yes" if value else "no"
     if not options:
         return word.capitalize()
+    plain = [option for option in options
+             if input_key(option) == word or input_key(option) in (
+                 {"oui", "ja", "si"} if value else {"non", "nein", "nee"})]
+    if len(plain) > 1:
+        return None  # exact duplicates: which control is a guess
+    if plain:
+        return plain[0]
     for option in options:
         key = input_key(option)
-        if key.startswith(word) or key in (
-            {"oui", "ja", "si"} if value else {"non", "nein", "nee"}
-        ):
+        # a short "Yes, I do" is a yes; a long consent/sponsorship
+        # sentence starting with Yes is a declaration, never a bare yes
+        if key.startswith(word + " ") and len(key.split()) <= 4 \
+                and not _LONG_CONSEQUENTIAL.search(key):
             return option
     if not value:  # options that say it in words: "I do not have a licence"
         for option in options:
@@ -558,12 +663,12 @@ def rule_answer(category, field, facts):
         return values.format_phone(number, country=country) if number else None
     if category == "phone_country":  # from the candidate's own number: "+92 303..." -> "+92"
         number = str(facts.get("phone") or facts.contact(r"^\+?[\d ()-]{7,}$") or "")
-        code = re.match(r"\s*\+\s*(\d{1,3})", number)
-        if not code:
+        dial = values.dial_code(number, country=country)
+        if not dial:
             return None
         if not options:
-            return "+" + code.group(1)
-        for digits in (code.group(1)[:n] for n in (3, 2, 1)):
+            return "+" + dial
+        for digits in (dial,):
             hit = [o for o in options if re.search(rf"\+\s*{digits}(?!\d)|\(0*{digits}\)|^0*{digits}$", o)]
             if len(hit) == 1 or (hit and len({re.sub(r"\W", "", h) for h in hit}) == 1):
                 return hit[0]
@@ -733,6 +838,19 @@ def _stem(word):
     return word
 
 
+_NEGATION_WORDS = {"not", "never", "unable", "ineligible", "without",
+                   "cannot", "cant", "dont", "doesnt", "didnt", "wont",
+                   "wouldnt", "havent", "hasnt", "isnt", "arent"}
+
+
+def negated(text):
+    """Whether a question is asked in the negative. A banked answer to the
+    plain question must never answer its negated twin (H1)."""
+    words = input_key(str(text or "")).split()
+    return bool(_NEGATION_WORDS & set(words)) or bool(NEGATED.search(
+        input_key(str(text or ""))))
+
+
 def meaning(key):
     """The words of a question that carry its meaning, lightly stemmed."""
     return frozenset(_stem(word) for word in key.split() if word not in FILLER)
@@ -748,9 +866,11 @@ def same_meaning(bank, key, options=None):
 def same_meaning_entry(bank, key, options=None):
     """same_meaning's answer and the bank entry it came from: (None, {}) when there is none."""
     wanted = meaning(key)
-    if len(wanted) < 2:
+    if len(wanted) < 2 or never_touch(key):
         return None, {}
     for saved, entry in bank.items():
+        if never_touch(saved) or negated(saved) != negated(key):
+            continue
         if saved != key and meaning(saved) == wanted and entry.get("value"):
             value = pick_option(options, entry["value"]) if options else entry["value"]
             if value:
@@ -763,6 +883,7 @@ def load_bank(folder):
     bank = json.loads(path.read_text("utf-8")) if path.is_file() else {}
     wrong = [key for key, entry in bank.items()
              if automation_check(key, entry.get("options"), entry.get("value"))
+             or never_touch(key)
              or misplaced(key, entry.get("value") or "", {})]
     if wrong:  # an answer about who fills in the form is never kept or used again
         for key in wrong:
@@ -810,6 +931,8 @@ def bankable(label, section=None):
     other-person answers are used on the form they were given for and no
     further."""
     key = input_key(label or "")
+    if never_touch(label):
+        return False, "a password or verification code: never banked or kept"
     if adjacent.never_bank(label, section):
         return False, ("sensitive onboarding, assessment or referee-consent "
                        "answer: never banked, learned or shared")
@@ -979,6 +1102,9 @@ def validator(questions, facts, salvage=None):
                 if unsupported and not question.get("options"):
                     raise ValueError(
                         f"{question['key']}: numbers {sorted(unsupported)} are not in the evidence.")
+                if never_touch(question.get("label") or question["key"]):
+                    raise ValueError(
+                        f"{question['key']}: a password or code is never answered.")
                 if re.search(r"https?://|www\.|@", value):
                     raise ValueError(f"{question['key']}: no links or email addresses.")
             except (TypeError, ValueError) as error:
@@ -1067,13 +1193,14 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
     # checkbox groups of export-control statements: tick what is true, "None" only if nothing is
     groups, done_groups = {}, set()
     for field in fields:
-        if field["type"] == "checkbox":
+        if field["type"] == "checkbox" and not never_touch(field["label"], field):
             verdict = export_tick(field["label"], facts)
             if verdict is not None:
                 groups.setdefault(field.get("group") or "", []).append((field, verdict))
     chose_none = False
     for field in fields:
-        if field["type"] == "radio" and field.get("options"):
+        if field["type"] == "radio" and field.get("options") \
+                and not never_touch(field["label"], field):
             verdicts = [(option, export_tick(option, facts)) for option in field["options"]]
             if not any(v is not None for _, v in verdicts):
                 continue
@@ -1101,10 +1228,20 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
         for field, _ in members:
             seen.add(input_key(field["label"]))
         done_groups |= {f.get("group") for f, _ in members}
+    seen_context = {}  # label key -> (section, type, options) first seen
     for field in fields:
         if field["type"] == "file":
             continue
         key = input_key(field["label"])
+        if never_touch(field["label"], field):
+            # C1: parked before bank/rules/AI, whatever the label also
+            # mentions ("Email verification code" is not an email box)
+            if ("never-touch", key, field.get("section")) not in seen:
+                seen.add(("never-touch", key, field.get("section")))
+                report["parked"].append({"label": field["label"],
+                                         "reason": "NEVER_TOUCH",
+                                         "why": NEVER_TOUCH_WHY})
+            continue
         # Adjacent steps (Bit 15): assessments, sensitive onboarding,
         # referee consent and slot choice park before bank/rules/AI —
         # never answered, never learned from. Page kind from the section
@@ -1129,9 +1266,22 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
             seen.add(key)  # who is at the form: only the candidate answers this
             report["parked"].append({"label": field["label"], "reason": "AUTOMATION_QUESTION"})
             continue
-        if not key or key in seen:
+        if not key:
+            continue
+        context = (input_key(field.get("section") or ""), field.get("type"),
+                   tuple(input_key(o) for o in field.get("options") or []))
+        if key in seen:
+            if seen_context.get(key) not in (None, context) and \
+                    ("duplicate", key, context) not in seen:
+                seen.add(("duplicate", key, context))
+                report["parked"].append(
+                    {"label": field["label"], "reason": "DUPLICATE_LABEL",
+                     "why": "the same question words in a different part "
+                            "of the form: only you can say whether it asks "
+                            "the same thing"})
             continue
         seen.add(key)
+        seen_context[key] = context
         if "sponsor" in key:
             note_sponsorship_question(field, facts)
         sensitive = sensitive_category(key)

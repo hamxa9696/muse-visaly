@@ -475,7 +475,11 @@ globalThis.visalyFill = async (data) => {
 };
   var ledgerCheck = (outcomes) => {
   outcomes = outcomes || {};
-  const filledLabels = new Set((outcomes.filled || []).map(x => String(x).toLowerCase()));
+  const filledCounts = {};
+  for (const x of outcomes.filled || []) {
+    const k = String(x).toLowerCase();
+    filledCounts[k] = (filledCounts[k] || 0) + 1;
+  }
   const reasons = outcomes.reasons || {};
   const squash = t => String(t || '').replace(/\s+/g, ' ').trim();
   const up = node => node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
@@ -781,13 +785,13 @@ globalThis.visalyFill = async (data) => {
       }
     }
     if (entry.question && valuePresent(el)) entry.value_present = true;
-    if (entry.question && filledLabels.has(label.toLowerCase()) &&
+    if (entry.question && filledCounts[label.toLowerCase()] &&
         (['file', 'listbox', 'combobox', 'radio', 'checkbox'].includes(type) ||
          ['combobox', 'listbox', 'radio', 'checkbox', 'switch'].includes(role) ||
          ['listbox', 'menu'].includes(el.getAttribute('aria-haspopup') || '')))
-      entry.filled = true;
+      entry.filled_candidate = true;
     if (entry.question && reasons[label] && !entry.parked_reason)
-      entry.parked_reason = String(reasons[label]).slice(0, 300);
+      entry.parked_candidate = String(reasons[label]).slice(0, 300);
     if (inDom) add('dom', entry);
     if (inA11y) add('a11y', entry);
     if (inTab) add('tab', entry);
@@ -803,6 +807,12 @@ globalThis.visalyFill = async (data) => {
       held.value_present = held.value_present || e.value_present;
       held.sensitive = held.sensitive || e.sensitive;
       held.filled = held.filled || e.filled;
+      held.filled_candidate = held.filled_candidate || e.filled_candidate;
+      held.parked_candidate = held.parked_candidate || e.parked_candidate;
+      held.parked_reason = held.parked_reason || e.parked_reason;
+      held.uninspectable = held.uninspectable || e.uninspectable;
+      held.signature = held.signature || e.signature;
+      held.honeypot = held.honeypot || e.honeypot;
       if (e.label && (!held.label ||
           (key.startsWith('group:phone:') && /country code|calling code/i.test(held.label)) ||
           (!key.startsWith('group:') && e.label.length > held.label.length)))
@@ -810,6 +820,39 @@ globalThis.visalyFill = async (data) => {
       merged.set(key, held);
     }
   }
+  // H4: a label-keyed filled/reason outcome accounts duplicates only
+  // when its count matches the duplicate count exactly.
+  const labelTotals = {};
+  for (const e of merged.values()) {
+    const k = String(e.label || '').toLowerCase();
+    labelTotals[k] = (labelTotals[k] || 0) + 1;
+  }
+  for (const e of merged.values()) {
+    const k = String(e.label || '').toLowerCase();
+    if (e.filled_candidate && filledCounts[k] >= labelTotals[k]) e.filled = true;
+    if (e.parked_candidate && !e.parked_reason &&
+        (labelTotals[k] <= 1 || filledCounts[k] === undefined))
+      e.parked_reason = e.parked_candidate;
+    delete e.filled_candidate; delete e.parked_candidate;
+  }
+  const reasonCode = (reason) => {
+    const t = String(reason || '').toLowerCase();
+    if (/password|passcode|\botp\b|verification code|security code|one[- ]time|never types|never handles/.test(t)) return 'never_touch';
+    if (/captcha|robot check|human verification/.test(t)) return 'captcha';
+    if (/assessment|measures your own ability|take the test/.test(t)) return 'assessment';
+    if (/declaration|consent|never agrees|never declares|only you can tick/.test(t)) return 'declaration';
+    if (/bank|payment|card number|cvv|sort code|iban/.test(t)) return 'payment';
+    if (/another person|their details/.test(t)) return 'other_person';
+    if (/who is filling|human or|automation question/.test(t)) return 'automation';
+    if (/sensitive|diversity|personal question|identity or right-to-work/.test(t)) return 'sensitive';
+    if (/could not read|cannot read|needs your eyes|hidden on the page/.test(t)) return 'unread';
+    if (/signature|sign it|only you can sign/.test(t)) return 'signature';
+    if (/cannot look inside|could not look inside/.test(t)) return 'uninspectable';
+    if (/one way but not another/.test(t)) return 'disagreement';
+    if (/required box is still empty/.test(t)) return 'required_empty';
+    return 'left';
+  };
+  const DECLARATION = /\bi (confirm|declare|agree|consent|certify|understand|acknowledge|accept)\b|declaration|\bconsent\b|privacy (notice|policy)|terms (and|&|of)|i have read|truthful|accurate and complete|gdpr|data protection/i;
   const counts = {filled: 0, parked: 0, honeypot: 0, 'not-a-question': 0, uninspectable: 0};
   const parked = [];
   for (const e of merged.values()) {
@@ -817,9 +860,13 @@ globalThis.visalyFill = async (data) => {
     if (e.honeypot) disposition = 'honeypot';
     else if (e.signature) { disposition = 'parked'; reason = 'this asks for a signature: only you can sign it'; code = 'signature'; }
     else if (!e.question) disposition = 'not-a-question';
-    else if (e.filled || e.value_present) disposition = 'filled';
+    else if (DECLARATION.test(e.label || '') && !e.filled) {
+      disposition = 'parked'; code = 'declaration';
+      reason = 'a declaration or consent: only you can tick this, if it is true';
+    }
     else if (e.uninspectable) { disposition = 'uninspectable'; reason = e.uninspectable; code = 'uninspectable'; }
-    else if (e.parked_reason) { disposition = 'parked'; reason = e.parked_reason; code = 'left'; }
+    else if (e.parked_reason) { disposition = 'parked'; reason = e.parked_reason; code = reasonCode(e.parked_reason); }
+    else if (e.filled || e.value_present) disposition = 'filled';
     else if ((e.disabled || e.readonly) && !e.required) disposition = 'not-a-question';
     else if (e.disabled || e.readonly) { disposition = 'parked'; reason = 'this box is switched off on the page: check it yourself'; code = 'disabled'; }
     else if ((e.expected || []).some(s => !e.sources.includes(s))) {
@@ -838,7 +885,7 @@ globalThis.visalyFill = async (data) => {
                    // unreadable remainder only, never signature or sensitive
                    assistable: ['uninspectable', 'unread', 'disagreement'].includes(code) &&
                      !e.sensitive &&
-                     !/card number|credit card|cvv|bank account|payment|password|captcha|robot/i
+                     !/card number|credit card|cvv|bank|sort code|iban|payment|password|passcode|otp|verification code|security code|captcha|robot|declaration|consent|agree|certify|assessment|\btests?\b|coding|work sample|case study|date of birth|dob|signature/i
                        .test((e.label || '') + ' ' + (e.kit_hint || ''))});
   }
   const requiredUnaccounted = parked.filter(p => p.required).map(p => p.label);
@@ -847,7 +894,10 @@ globalThis.visalyFill = async (data) => {
     required_unaccounted: requiredUnaccounted, parked: parked.slice(0, 20),
     complete: true, filled_ok: !requiredUnaccounted.length,
     submit_ok: !requiredUnaccounted.length &&
-      !parked.some(p => ['disagreement', 'uninspectable', 'signature'].includes(p.reason_code))};
+      !parked.some(p => ['disagreement', 'uninspectable', 'signature', 'unread',
+        'declaration', 'consent', 'assessment', 'sensitive', 'never_touch',
+        'payment', 'captcha', 'other_person', 'automation',
+        'required_empty'].includes(p.reason_code))};
   return {inventories, summary, parked};
 };
   var lastLedger = null;
@@ -2055,8 +2105,18 @@ globalThis.visalyFill = async (data) => {
     accountConfirmed = true;
   }
   var answers = {};
+  var NEVER_FIELD = /password|passcode|pass code|\bpin\b|\botp\b|one[- ]time (code|passcode|password)|verification code|security code|authentication code|confirmation code|access code|login code|two[- ]factor|2fa|authenticator|captcha|robot check|enter the code|code (was )?(sent|emailed|texted)|\bassessment\b|\btests?\b|\bcoding\b|work sample|case study|\bexam\b|\bquiz\b/i;
+  var neverField = function (label, f) {
+    var spaced = String(label || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
+    if (NEVER_FIELD.test(spaced)) { return true; }
+    if (f && (f.type === 'password' ||
+        /one-time-code|current-password|new-password/i.test(
+          String(f.auto || '') + ' ' + String(f.code || '')))) { return true; }
+    return false;
+  };
   var learn = function (given) {
     Object.keys(given || {}).forEach(function (label) {
+      if (neverField(label)) { return; }
       var value = String(given[label] == null ? '' : given[label]).trim();
       if (value) { answers[key(label)] = value; }
     });
@@ -2216,15 +2276,20 @@ globalThis.visalyFill = async (data) => {
       hits = hits.filter(function (h, n) { return hits.indexOf(h) === n; });
       return hits.length === 1 ? hits[0] : -1;
     };
-    var exact = choices.filter(function (c) { return c.k === want; })[0];
-    if (exact) { return exact.i; }
+    var exact = choices.filter(function (c) { return c.k === want; });
+    if (exact.length > 1) { return -1; }  // H10: exact duplicates park
+    if (exact.length) { return exact[0].i; }
     var group = sameGroup(want);
-    var same = group && choices.filter(function (c) { return group.indexOf(c.k) >= 0; })[0];
-    if (same) { return same.i; }
+    var same = group ? choices.filter(function (c) { return group.indexOf(c.k) >= 0; }) : [];
+    if (same.length > 1) { return -1; }
+    if (same.length) { return same[0].i; }
     var variants = [want].concat(group && group !== SAME[0] && group !== SAME[1]
       ? group.filter(function (v) { return v !== want; }) : []);
     var starts = [];
+    var consequential = /\b(agree|consent|confirm|declare|certify|acknowledge|accept|terms|sponsor\w*|visa|authori\w*|eligible|right to work|convict\w*|criminal)\b/;
     choices.forEach(function (c) {
+      if (['yes', 'no', 'y', 'n'].indexOf(want) >= 0 &&
+          c.k.split(' ').length > 3 && consequential.test(c.k)) { return; }
       variants.forEach(function (v) { if (c.k.indexOf(v + ' ') === 0 && agree(want, c.k)) { starts.push(c.i); } });
     });
     if (starts.length) { return one(starts); }
@@ -2255,7 +2320,12 @@ globalThis.visalyFill = async (data) => {
     var fits = function (choice) {
       var k = key(choice);
       if (!k || !w) { return false; }
-      if (k === w || (k.indexOf(w + ' ') === 0 && agree(w, k))) { return true; }
+      if (k === w) { return true; }
+      if (k.indexOf(w + ' ') === 0 && agree(w, k) &&
+          !(['yes', 'no', 'y', 'n'].indexOf(w) >= 0 && k.split(' ').length > 3 &&
+            /\b(agree|consent|confirm|declare|certify|acknowledge|accept|terms|sponsor\w*|visa|authori\w*|eligible|right to work|convict\w*|criminal)\b/.test(k))) {
+        return true;
+      }
       if (bestOption([choice], want) === 0) { return true; }
       if (degree && degreeFits(choice, want)) { return true; }
       if (edu && w.length > 5 && k.indexOf(w) >= 0) { return true; }
@@ -2593,7 +2663,7 @@ globalThis.visalyFill = async (data) => {
   var handledEls = {}, candidateWords = {}, fieldByEl = new WeakMap();
   var editPending = {}, editTimer = null;
   var rememberCandidate = function (label, value, markName) {
-    if (!label || /password|passcode|\botp\b|one[- ]time|verification code|security code|captcha/i.test(label)) { return; }
+    if (!label || neverField(label)) { return; }
     value = String(value == null ? '' : value).slice(0, 8000);
     if (markName) { candidateWords[markName] = value; }
     if (value.trim()) { answers[key(label)] = value; } else { delete answers[key(label)]; }
@@ -2706,7 +2776,8 @@ globalThis.visalyFill = async (data) => {
   };
   var more = async function (list, best) {
     var need = list.filter(function (f) {
-      return f.type !== 'file' && f.type !== 'password' && key(f.label) && empty(f) &&
+      return f.type !== 'file' && f.type !== 'password' && !neverField(f.label, f) &&
+        key(f.label) && empty(f) &&
         !(f.named && !f.required && !f.auto && !best) && (!answers[key(f.label)] || f.tried || best);
     });
     trace('more', need.length + ' of ' + list.length);
@@ -2763,6 +2834,11 @@ globalThis.visalyFill = async (data) => {
     if (why === 'page') { return 'the page did not take Visaly\'s answer'; }
     if (why === 'suggest') { return 'this box only takes one of its own suggestions: type and pick one'; }
     if (why === 'unread') { return 'Visaly could not read this box — it needs your eyes: fill it in yourself'; }
+    if (why === 'never') {
+      return /assessment|\btests?\b|coding|work sample|case study|exam|quiz/i.test(String(f.label || ''))
+        ? 'this measures your own ability: take the test yourself'
+        : 'Visaly never types passwords or verification codes: enter it yourself';
+    }
     var said = aiSaid[key(f.label)];
     if (said === 'unknown') { return 'only you know this: it is not in your profile or documents'; }
     if (said === 'busy') { return 'waiting for the AI'; }
@@ -3075,6 +3151,7 @@ globalThis.visalyFill = async (data) => {
           options: (f.options || []).slice(0, 40), required: !!f.required});
       }
       if (otherPerson(f, el, done)) { continue; }  // a referee's details: never the candidate's
+      if (neverField(f.label, f)) { leave(f, el, 'never'); continue; }  // C1/H2
       try {
         if (f.type === 'file') {
           var near = key([el && el.id, el && el.name, el && el.getAttribute('data-ui'), around(el), marked(el)].join(' '));
@@ -3754,7 +3831,8 @@ globalThis.visalyFill = async (data) => {
   var learnedWait = async function () {
     if (data.upload_wait && !uploadWaited) { uploadWaited = true; await wait(4000); }
   };
-  var OP_NEVER = /password|passcode|pass code|\bpin\b|\botp\b|one.time|verification code|security code|captcha|robot|human|\bbot\b|sign.?in|log.?in|upload|attach|\bfile\b|resume|\bcv\b/i;
+  var OP_NEVER = /password|passcode|pass code|\bpin\b|\botp\b|one.time|verification code|security code|authentication code|captcha|robot|human|\bbot\b|sign.?in|log.?in|upload|attach|\bfile\b|resume|\bcv\b|consent|declaration|declare|certify|acknowledge|\bagree\b|terms|payment|card number|\bcvv\b|bank|sort code|iban|assessment|\btests?\b|coding|work sample|case study|date of birth|\bdob\b/i;
+  var OP_PRESS_NEVER = /\b(confirm|agree|consent|declare|certify|acknowledge|accept|submit|send|apply|proceed|continue|finish|complete|pay|payment|sign)\b|password|\botp\b|verification code|security code|captcha|assessment|\btests?\b|coding|work sample|case study/i;
   var opName = function (el) {  // as unread() names it
     return String((el.labels && el.labels[0] && words(el.labels[0])) || el.getAttribute('aria-label') ||
       el.getAttribute('placeholder') || el.name || 'a required box').replace(/\s*\*\s*$/, '').trim().slice(0, 70);
@@ -3814,7 +3892,9 @@ globalThis.visalyFill = async (data) => {
     return fnv(0x811c9dc5) + fnv(0x9747b28c);
   };
   var opPress = function (n) {
-    if (sends(n) || (n.tagName === 'A' && n.getAttribute('href') && n.getAttribute('href') !== '#')) { return false; }
+    if (sends(n) || OP_PRESS_NEVER.test(words(n)) ||
+        OP_PRESS_NEVER.test(String(n.getAttribute('aria-label') || '')) ||
+        (n.tagName === 'A' && n.getAttribute('href') && n.getAttribute('href') !== '#')) { return false; }
     n.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
     n.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0}));
     n.dispatchEvent(new MouseEvent('mouseup', {bubbles: true, cancelable: true, button: 0}));
@@ -3839,7 +3919,11 @@ globalThis.visalyFill = async (data) => {
       if (st.do === 'click' || st.do === 'toggle') {
         if (!opPress(n)) { return false; }
       } else if (st.do === 'type' && st.text === 'ANSWER') {
-        if (n.readOnly || n.disabled || /^(password|file|hidden)$/i.test(n.type || '')) { return false; }
+        if (n.readOnly || n.disabled || /^(password|file|hidden)$/i.test(n.type || '') ||
+            OP_NEVER.test(String(n.getAttribute('aria-label') || '') + ' ' +
+              String(n.getAttribute('placeholder') || '') + ' ' + String(n.name || ''))) {
+          return false;
+        }
         if (n.tagName === 'INPUT' || n.tagName === 'TEXTAREA') { put(n, want); }
         else if (n.isContentEditable) { write(n, want); } else { return false; }
       } else if (st.do === 'select_option') {
@@ -3854,7 +3938,7 @@ globalThis.visalyFill = async (data) => {
     await until(function () { return opHolds(el, want); }, 300, 30);
     return opHolds(el, want);
   };
-  var HEAL_NEVER = /password|passcode|\bpin\b|\botp\b|verification code|security code|captcha|robot|sign.?in|log.?in|signature|sign here|payment|card number|bank|sort code|iban|tax|national insurance|declaration|declare|consent|agree to|upload|attach|\bfile\b|resume|\bcv\b/i;
+  var HEAL_NEVER = /password|passcode|\bpin\b|\botp\b|verification code|security code|authentication code|captcha|robot|sign.?in|log.?in|signature|sign here|payment|card number|credit card|\bcvv\b|bank|sort code|iban|tax|national insurance|declaration|declare|consent|\bagree\b|certify|acknowledge|assessment|\btests?\b|coding|work sample|case study|date of birth|\bdob\b|upload|attach|\bfile\b|resume|\bcv\b/i;
   var healTokens = function (s) {
     var out = {}; key(s).split(' ').forEach(function (w) { if (w.length > 1) { out[w] = 1; } });
     return out;
@@ -4103,7 +4187,17 @@ globalThis.visalyFill = async (data) => {
       });
       trace('ledger', JSON.stringify(got.summary.counts) +
         ' parked ' + got.parked.length);
-    } catch (error) { trace('ledger-failed', String(error).slice(0, 80)); }
+    } catch (error) {
+      trace('ledger-failed', String(error).slice(0, 80));
+      lastLedger = {counts: {}, parked: [], required_unaccounted: [],
+                    filled_ok: false, submit_ok: false, failed: true};
+      out.ledger = lastLedger;
+      var msg = 'Visaly could not check every box on this form';
+      if (out.left.indexOf(msg) < 0) {
+        out.left.push(msg);
+        out.reasons[msg] = 'check every box yourself before you submit';
+      }
+    }
   };
   var guidedResults = [];
   var guideFingerprint = function (item) {

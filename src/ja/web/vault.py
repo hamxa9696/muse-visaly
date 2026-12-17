@@ -13,6 +13,7 @@ import json
 import re
 import shutil
 import sys
+import uuid
 import time
 from pathlib import Path
 
@@ -45,9 +46,11 @@ FOLDERS = "folders.json"  # document name -> the folder it was given from ("Cert
 
 def _folders():
     try:
-        return json.loads((_sources().parent / FOLDERS).read_text("utf-8"))
+        data = json.loads((_sources().parent / FOLDERS).read_text("utf-8"))
     except (OSError, ValueError):
         return {}
+    return {str(k): v for k, v in data.items() if isinstance(v, str)} \
+        if isinstance(data, dict) else {}
 
 
 def kind_of(name, text):
@@ -75,8 +78,30 @@ def _kind(name, text):
 
 
 def _kb():
+    """kb.yaml as a dict with list-of-dict sections, whatever is on disk:
+    a corrupt or hand-mangled file reads as empty sections, never a crash."""
     path = _kb_path()
-    return (yaml.safe_load(path.read_text("utf-8")) or {}) if path.is_file() else {}
+    if not path.is_file() or path.is_symlink():
+        return {}
+    try:
+        kb = yaml.safe_load(path.read_text("utf-8"))
+    except (OSError, yaml.YAMLError):
+        return {}
+    if not isinstance(kb, dict):
+        return {}
+    for key in ("facts", "stories", "values", "motivation", "inferences"):
+        items = kb.get(key)
+        kb[key] = [i for i in items if isinstance(i, dict)] \
+            if isinstance(items, list) else []
+        for item in kb[key]:
+            for field in ("skills", "families", "when", "evidence"):
+                if field in item and not isinstance(item[field], list):
+                    item[field] = []
+    if not isinstance(kb.get("gaps"), list):
+        kb["gaps"] = []
+    if not isinstance(kb.get("answers"), dict):
+        kb["answers"] = {}
+    return kb
 
 
 def documents():
@@ -104,11 +129,30 @@ def documents():
             "supported": sorted(onboard.SUPPORTED)}
 
 
+WINDOWS_RESERVED = {"con", "prn", "aux", "nul",
+                    *(f"com{n}" for n in range(1, 10)),
+                    *(f"lpt{n}" for n in range(1, 10))}
+
+
+def _clean_name(name):
+    """A document filename safe on Mac and Windows alike, or ValueError in
+    plain words: separators from either system, no drive/ADS colon, no
+    reserved device names, no trailing dots/spaces Windows would strip."""
+    name = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    if not name or name != name.strip() or name.startswith(".") or ":" in name \
+            or any(ord(c) < 0x20 or c in '<>"|?*' for c in name) \
+            or name != name.rstrip(". ") \
+            or Path(name).stem.casefold() in WINDOWS_RESERVED \
+            or len(name.encode("utf-8")) > 200:
+        raise ValueError("Give the file a normal name.")
+    return name
+
+
 def upload(name, data, folder=None):
-    name = Path(str(name)).name.strip()
+    name = _clean_name(name)
     folder = "/".join(part for part in str(folder or "").replace("\\", "/").split("/")
                       if part and part not in (".", ".."))[:200]
-    if not name or name.startswith(".") or name.endswith(".txt") and name.startswith("candidate-"):
+    if name.endswith(".txt") and name.startswith("candidate-"):
         raise ValueError("Give the file a normal name.")
     if Path(name).suffix.lower() not in onboard.SUPPORTED:
         raise ValueError("Visaly reads PDF, Word (.docx), text and Markdown files. Save images "
@@ -132,17 +176,24 @@ def upload(name, data, folder=None):
         except UnicodeDecodeError as error:
             raise ValueError("That text file is not readable text.") from error
     target = _sources() / name
-    if target.is_file():
+    if target.is_file() and not target.is_symlink():
         if target.read_bytes() == raw:  # the same document again (a folder given twice)
             return {"name": name, "same": True, "characters": 0, "warning": None}
+    if target.exists() or target.is_symlink():
         stem, suffix = Path(name).stem, Path(name).suffix
-        tag = Path(folder).name if folder else ""
+        tag = _clean_name(folder) if folder else ""
+        tag = Path(tag).stem if tag else ""
         for n in range(2, 500):  # another document of the same name, from another folder
             name = f"{stem} ({tag})" + suffix if n == 2 and tag else f"{stem} ({n}){suffix}"
             target = _sources() / name
-            if not target.exists():
+            if not target.exists() and not target.is_symlink():
                 break
-    target.write_bytes(raw)
+        else:
+            # every numbered name taken: a unique one, never an overwrite
+            name = f"{stem} ({uuid.uuid4().hex[:8]}){suffix}"
+            target = _sources() / name
+    with target.open("xb") as handle:  # exclusive: a race cannot overwrite
+        handle.write(raw)
     target.chmod(0o600)
     try:
         content = onboard.extract_text(target).strip()
@@ -150,6 +201,8 @@ def upload(name, data, folder=None):
         target.unlink(missing_ok=True)
         raise ValueError(f"Could not read {name}: {str(error)[:120]}") from error
     text_file = target.parent.parent / f"{name}.txt"
+    if text_file.is_symlink():
+        text_file.unlink()
     text_file.write_text(content, "utf-8")
     text_file.chmod(0o600)
     if folder:
@@ -165,14 +218,19 @@ def upload(name, data, folder=None):
 
 def remove(name):
     """Move a document out of use (kept in onboarding/removed, never deleted)."""
-    name = Path(str(name)).name
+    name = _clean_name(name)
     sources = _sources()
     shelf = sources.parent / "removed"
+    if shelf.is_symlink():
+        raise ValueError("No such document.")
     shelf.mkdir(mode=0o700, exist_ok=True)
     found = False
     for path in (sources / name, sources.parent / f"{name}.txt"):
-        if path.is_file():
-            shutil.move(str(path), shelf / path.name)
+        if path.is_file() and not path.is_symlink():
+            destination = shelf / path.name
+            if destination.exists() or destination.is_symlink():
+                destination = shelf / f"{path.stem} ({uuid.uuid4().hex[:8]}){path.suffix}"
+            shutil.move(str(path), destination)
             found = True
     if not found:
         raise ValueError("No such document.")
@@ -200,9 +258,10 @@ def answer_gap(question, answer):
 def _answered():
     path = state.folder() / "writer" / "gap-answers.json"
     try:
-        return json.loads(path.read_text("utf-8"))
+        data = json.loads(path.read_text("utf-8"))
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 SEEN = "kb-confirmed-items.json"  # the wording of every item the candidate last confirmed
@@ -216,9 +275,10 @@ def _item_key(item):
 
 def _confirmed_seen():
     try:
-        return set(json.loads((state.folder() / "writer" / SEEN).read_text("utf-8")))
+        data = json.loads((state.folder() / "writer" / SEEN).read_text("utf-8"))
     except (OSError, ValueError):
         return None
+    return {str(item) for item in data} if isinstance(data, list) else None
 
 
 def knowledge():
@@ -226,7 +286,8 @@ def knowledge():
     if not kb:
         return {"built": False}
     seen = _confirmed_seen()
-    stamp = kb.get("confirmed") or {}
+    stamp = kb.get("confirmed")
+    stamp = stamp if isinstance(stamp, dict) else {}
     if seen is None and stamp and all(i.get("confirmed") for key in ("stories", "values", "motivation", "inferences")
                                       for i in kb.get(key, [])):
         # confirmed before this record existed: what is there now is what was confirmed
@@ -305,9 +366,19 @@ EDITS = "kb-edits.json"  # the candidate's own changes, put back after every upd
 
 def _edits():
     try:
-        return json.loads((state.folder() / "writer" / EDITS).read_text("utf-8"))
+        data = json.loads((state.folder() / "writer" / EDITS).read_text("utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    for section in SECTIONS:
+        if not isinstance(data.get(section), dict):
+            data.pop(section, None)
+    if not isinstance(data.get("added"), list):
+        data.pop("added", None)
+    else:
+        data["added"] = [i for i in data["added"] if isinstance(i, dict)]
+    return data
 
 
 def _write_json(name, value):
@@ -332,6 +403,17 @@ def _remember_seen(items):
     _write_json(SEEN, sorted(seen | {_item_key(i) for i in items}))
 
 
+def _restamp(kb):
+    """The candidate's own edit/addition is their confirmation of the base
+    as it now stands: refresh the recorded digest so the writer's
+    digest check does not reject their own words."""
+    stamp = kb.get("confirmed")
+    if isinstance(stamp, dict) and stamp.get("digest"):
+        from ..writer import kb as kbmod  # noqa: PLC0415
+
+        stamp["digest"] = kbmod.content_digest(kb)
+
+
 def edit(section, key, change=None, delete=False):
     """Change or remove one item the candidate sees on the Documents page. The change is kept
     and put back after every update of what Visaly knows."""
@@ -344,7 +426,8 @@ def edit(section, key, change=None, delete=False):
     found = next((i for i in items if _item_key(i) == key), None)
     if found is None:
         raise ValueError("That item has changed since the page was loaded: reload and try again.")
-    change = {f: v for f, v in (change or {}).items() if f in SECTIONS[section]}
+    change = {f: v for f, v in (change.items() if isinstance(change, dict) else [])
+              if f in SECTIONS[section]}
     if not delete and not any(str(v).strip() for v in change.values()):
         raise ValueError("Write something, or remove the item instead.")
     edits = _edits()
@@ -357,6 +440,7 @@ def edit(section, key, change=None, delete=False):
         found["edited_from"] = origin
         edits.setdefault(section, {})[origin] = {**edits.get(section, {}).get(origin, {}), **change}
         _remember_seen([found])
+    _restamp(kb)
     kbmod.save(_kb_path(), kb)
     _write_json(EDITS, edits)
     return knowledge()
@@ -378,6 +462,7 @@ def add_fact(kind, text):
     edits = _edits()
     edits.setdefault("added", []).append(item)
     _remember_seen([item])
+    _restamp(kb)
     kbmod.save(_kb_path(), kb)
     _write_json(EDITS, edits)
     return knowledge()
@@ -408,6 +493,8 @@ def reapply_edits():
         if item.get("id") not in have:
             kb.setdefault("facts", []).append(item)
             changed.append(item)
+    if changed:
+        _restamp(kb)
     kbmod.save(_kb_path(), kb)
     if changed:
         _remember_seen(changed)

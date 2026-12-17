@@ -44,7 +44,7 @@ itself.
 4. Click “Load unpacked”. Top left. A window opens.
 5. Click Downloads on the left. Pick the folder named
    Visaly-extension. Click “Select” one time. Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return.
-6. The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.
+6. The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click “Check and save code”.
 7. Click “Allow Visaly on employer sites”. Then click Allow.
 
 Done. Visaly can now fill forms in your Chrome. You can turn

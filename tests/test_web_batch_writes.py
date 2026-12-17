@@ -23,11 +23,11 @@ class Queue:
         yield self.connection
         self.connection.commit()
 
-    def add(self, task_id, ref, payload, kind="write", n=0):
+    def add(self, task_id, ref, payload, kind="write", n=0, status="queued"):
         self.connection.execute(
             "INSERT INTO web_tasks(id, kind, ref, payload_json, status, created_at) "
-            "VALUES (?, ?, ?, ?, 'queued', ?)", (task_id, kind, ref, json.dumps(payload),
-                                                 f"2026-12-11T10:00:0{n}"))
+            "VALUES (?, ?, ?, ?, ?, ?)", (task_id, kind, ref, json.dumps(payload),
+                                          status, f"2026-12-11T10:00:0{n}"))
 
     def row(self, task_id):
         return dict(self.connection.execute("SELECT * FROM web_tasks WHERE id=?",
@@ -66,8 +66,8 @@ class BatchWritesTest(unittest.TestCase):
 
     def test_each_task_gets_its_own_result(self):
         q = self.queue
-        for n in (1, 2, 3):
-            q.add(f"W-{n}", f"J-{n}", {"app_id": f"APP-{n}"}, n=n)
+        for n in (1, 2, 3):  # claimed by the worker before the call, as in life
+            q.add(f"W-{n}", f"J-{n}", {"app_id": f"APP-{n}"}, n=n, status="running")
         seen = {}
 
         def child(ids, args, _progress, every=False):
@@ -87,8 +87,8 @@ class BatchWritesTest(unittest.TestCase):
 
     def test_whole_call_failure_marks_every_task(self):
         q = self.queue
-        q.add("W-1", "J-1", {"app_id": "APP-1"})
-        q.add("W-2", "J-2", {"app_id": "APP-2"}, n=1)
+        q.add("W-1", "J-1", {"app_id": "APP-1"}, status="running")
+        q.add("W-2", "J-2", {"app_id": "APP-2"}, n=1, status="running")
 
         def child(*_a, **_k):
             raise RuntimeError("Codex usage limit")

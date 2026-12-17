@@ -5,6 +5,7 @@ web page elsewhere can't drive it (DNS-rebinding and cross-site protection).
 """
 
 import glob
+import hashlib
 import json
 import os
 from collections import Counter
@@ -20,7 +21,6 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from .. import (desktop, discovery, keystore, library, naming, policy, run, sponsors,
                 structure, tracking)
-from ..roles import resolve_family
 from ..writer import crystalbank
 from . import (assistant, autopilot, campaign, daily, decline, desk, firstrun, formanswers, fresh, handoff, inbox, places, sources, state,
                tasks, vault)
@@ -131,8 +131,9 @@ async def local_only(request: Request, call_next):
         length = int(request.headers.get("content-length") or 0)
     except ValueError:
         length = MAX_BODY + 1
-    if length > MAX_BODY:
-        return JSONResponse({"detail": "That request is too large."}, 413)
+    if length < 0 or length > MAX_BODY:
+        return JSONResponse({"detail": "That request is too large."}, 413,
+                            headers=SECURITY_HEADERS)
     path = request.url.path
     filler = _filler_request(request) or _extension_pairing_request(request)
     origin = request.headers.get("origin")
@@ -147,6 +148,22 @@ async def local_only(request: Request, call_next):
             and not (request.method == "GET" and path.startswith(FILE_GETS)) \
             and request.headers.get("x-visaly-app") != "1":
         return JSONResponse({"detail": "Cross-site request refused."}, 403)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        # The declared length is not the cap: a chunked body (or a lying
+        # header) is counted as it streams, and refused past the cap
+        # before any handler sees it. The counted body is replayed.
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > MAX_BODY:
+                return JSONResponse({"detail": "That request is too large."}, 413,
+                                    headers=SECURITY_HEADERS)
+        counted = bytes(body)
+
+        async def replay():
+            return {"type": "http.request", "body": counted, "more_body": False}
+
+        request._receive = replay  # noqa: SLF001 - Starlette's body channel
     try:
         response = await call_next(request)
     except ValueError as error:
@@ -366,12 +383,22 @@ def _forms():
 _PARSED, _CARDS = {}, {}  # each job's parsed record and card, until the job itself changes
 
 
+def _fingerprint(text):
+    return hashlib.sha256((text or "").encode("utf-8", "replace")).hexdigest()
+
+
 def _parsed(row):
-    key = (row["id"], hash(row["vacancy_json"]))
+    """A vacancy record, or None when the stored JSON is corrupt: one bad
+    row hides one job, never the whole list."""
+    key = (row["id"], _fingerprint(row["vacancy_json"]))
     if key not in _PARSED:
         if len(_PARSED) > 30_000:
             _PARSED.clear()
-        _PARSED[key] = json.loads(row["vacancy_json"])
+        try:
+            value = json.loads(row["vacancy_json"])
+        except (TypeError, ValueError):
+            value = None
+        _PARSED[key] = value if isinstance(value, dict) else None
     return _PARSED[key]
 
 
@@ -379,9 +406,14 @@ def _vacancy_card(row, data, saved, postings=1, mine=(), forms=None):
     """A job's card, worked out once until the job, its saved state, its employer's count of
     openings or the candidate's categories change (the Jobs page asks every 15 s: building
     2,500 cards each time took seconds while a search was running beside it)."""
-    key = (row["id"], hash(row["vacancy_json"]) if "vacancy_json" in row.keys() else id(data),
-           row["first_seen"], row["last_seen"] if "last_seen" in row.keys() else None,
-           saved.get(row["id"]), postings, tuple(sorted(mine)), len(forms or ()))
+    record = _fingerprint(row["vacancy_json"]) if "vacancy_json" in row.keys() \
+        else _fingerprint(json.dumps(data, sort_keys=True, default=str))
+    evidence = _fingerprint(json.dumps(
+        {str(k): v for k, v in (forms or {}).items()}, sort_keys=True, default=str)) \
+        if forms else ""
+    key = (row["id"], record, row["first_seen"],
+           row["last_seen"] if "last_seen" in row.keys() else None,
+           saved.get(row["id"]), postings, tuple(sorted(mine)), evidence)
     if key not in _CARDS:
         if len(_CARDS) > 30_000:
             _CARDS.clear()
@@ -390,37 +422,54 @@ def _vacancy_card(row, data, saved, postings=1, mine=(), forms=None):
 
 
 def _build_card(row, data, saved, postings=1, mine=(), forms=None):
-    tier = discovery.tier_of(data["sponsorship"])
-    loc = data.get("structured_location") or {}
-    location = data.get("location") or ", ".join(filter(None, [loc.get("city"),
-                                                               loc.get("country")]))
-    country = places.country_of(loc.get("country"), location, row["board"])
-    route, route_kind = places.route_of(data["sponsorship"], country)
+    data = data if isinstance(data, dict) else {}
+    title = data.get("title") if isinstance(data.get("title"), str) else ""
+    company = data.get("company") if isinstance(data.get("company"), str) else ""
+    sponsorship = data.get("sponsorship")
+    sponsorship = sponsorship if isinstance(sponsorship, dict) else {}
+    try:
+        tier = discovery.tier_of(sponsorship)
+    except (KeyError, TypeError, AttributeError):
+        tier = None
+    loc = data.get("structured_location")
+    loc = loc if isinstance(loc, dict) else {}
+    city = loc.get("city") if isinstance(loc.get("city"), str) else None
+    loc_country = loc.get("country") if isinstance(loc.get("country"), str) else None
+    location = data.get("location") if isinstance(data.get("location"), str) \
+        else ", ".join(filter(None, [city, loc_country]))
+    country = places.country_of(loc_country, location, row["board"])
+    route, route_kind = places.route_of(sponsorship, country)
     form = None
     if route_kind == "none" and forms:  # the third kind of evidence: the form asks
-        form = sponsors.form_evidence(data["company"], country, forms)
+        form = sponsors.form_evidence(company, country, forms)
         if form:
             route, route_kind = places.FORM_ROUTE, "form"
-    postings = max(postings, int(data.get("board_size") or 0))  # every open job on its board
+    board_size = data.get("board_size")
+    postings = max(postings, board_size if isinstance(board_size, int)
+                   and not isinstance(board_size, bool) and board_size > 0 else 0)
+    jobbank = data.get("jobbank")
+    jobbank = jobbank if isinstance(jobbank, dict) else {}
+    description = data.get("description")
     card = {
-        "id": row["id"], "title": data["title"], "company": data["company"],
+        "id": row["id"], "title": title, "company": company,
         "location": location, "country": country,
         "country_name": places.COUNTRY_NAMES.get(country, country or "Country not stated"),
-        "remote": bool(data.get("remote")),
+        "remote": data.get("remote") is True,
         "tier": tier, "tier_label": route, "route_kind": route_kind,
-        "category": places.category_of(data["title"]),
-        "collar": places.collar_of(data["title"]),
-        "sponsorship": data["sponsorship"].get("category"),
+        "category": places.category_of(title),
+        "collar": places.collar_of(title),
+        "sponsorship": sponsorship.get("category"),
         "source": data.get("source"), "board": row["board"],
-        "family": places.family_of(data["title"]),
+        "family": places.family_of(title),
         "first_seen": row["first_seen"], "saved": saved.get(row["id"]),
         "last_seen": row["last_seen"] if "last_seen" in row.keys() else None,
         "posted_at": data.get("posted_at"),
-        "closes_at": data.get("closes_at") or (data.get("jobbank") or {}).get("until"),
+        "closes_at": data.get("closes_at") or jobbank.get("until"),
         "url": data.get("apply_url"),
-        "restriction": places.restriction(row["id"], data["title"], data.get("description")),
+        "restriction": places.restriction(
+            row["id"], title, description if isinstance(description, str) else ""),
         "size": places.size_of(postings),
-        "evidence": form or data["sponsorship"].get("evidence"),
+        "evidence": form or sponsorship.get("evidence"),
     }
     card["chance"] = places.chance(card, postings, mine)
     return card
@@ -433,6 +482,9 @@ def jobs(q: str = "", tier: int = 0, remote: bool = False, family: bool = False,
     """Jobs since the fresh start, grouped by country in the candidate's order, best visa route
     first within each country. `family` keeps the candidate's categories; `category` picks one."""
     limit = max(1, min(limit, 200))
+    offset = max(0, offset)
+    tier = max(0, min(tier, 9))
+    q = (q or "")[:200]
     marks = fresh.settings(state.folder())
     order, wanted = marks["countries"], set(marks["categories"])
     with state.read() as connection:
@@ -444,8 +496,9 @@ def jobs(q: str = "", tier: int = 0, remote: bool = False, family: bool = False,
             (marks["jobs_since"] or "",)).fetchall()
     words = [w for w in q.lower().split() if w]
     cards, everywhere = [], []
-    loaded = [(row, _parsed(row)) for row in rows]
-    firm = lambda data: (data["company"] or "").casefold().strip()  # noqa: E731
+    loaded = [(row, data) for row in rows if (data := _parsed(row)) is not None]
+    firm = lambda data: (data.get("company") if isinstance(data.get("company"), str)
+                         else "").casefold().strip()  # noqa: E731
     postings = Counter(firm(data) for _, data in loaded)  # open jobs per employer
     forms = _forms()
     for row, data in loaded:
@@ -455,11 +508,13 @@ def jobs(q: str = "", tier: int = 0, remote: bool = False, family: bool = False,
             continue
         if view == "hidden" and saved.get(row["id"]) != "hidden":
             continue
-        if data["sponsorship"].get("category") == "D":
+        sponsorship = data.get("sponsorship")
+        if isinstance(sponsorship, dict) and sponsorship.get("category") == "D":
             continue
         if words:
-            hay = f"{data['title']} {data['company']} {data.get('location', '')}".lower()
-            if not all(w in hay or w in data["description"][:4000].lower() for w in words):
+            text = lambda key: data.get(key) if isinstance(data.get(key), str) else ""  # noqa: E731
+            hay = f"{text('title')} {text('company')} {text('location')}".lower()
+            if not all(w in hay or w in text("description")[:4000].lower() for w in words):
                 continue
         card = _vacancy_card(row, data, saved, postings[firm(data)], wanted, forms)
         if family and card["restriction"]:  # citizens only, or a security clearance
@@ -498,7 +553,8 @@ def jobs(q: str = "", tier: int = 0, remote: bool = False, family: bool = False,
         if card["route_kind"] in group:
             group[card["route_kind"]] += 1
     groups = sorted(by_country.values(), key=lambda g: places.country_rank(g["country"], order))
-    return {"total": len(cards), "jobs": cards if every else cards[offset: offset + limit],
+    return {"total": len(cards),
+            "jobs": cards[:5000] if every else cards[offset: offset + limit],
             "countries": [g["country"] for g in groups if g["country"]], "groups": groups,
             "categories": places.CATEGORIES, "since": marks["jobs_since"]}
 
@@ -513,8 +569,12 @@ def job(vacancy_id: str):
         prepared = connection.execute(
             "SELECT j.id AS job_id, a.id AS app_id, a.state FROM jobs j LEFT JOIN applications a "
             "ON a.job_id=j.id WHERE j.external_id=?", (external,)).fetchone()
-    return {**_vacancy_card(row, data, saved), "description": data["description"],
-            "sponsorship_detail": data["sponsorship"],
+    data = data if isinstance(data, dict) else {}
+    return {**_vacancy_card(row, data, saved),
+            "description": data.get("description") if isinstance(
+                data.get("description"), str) else "",
+            "sponsorship_detail": data.get("sponsorship") if isinstance(
+                data.get("sponsorship"), dict) else {},
             "prepared": dict(prepared) if prepared else None}
 
 
@@ -867,6 +927,51 @@ def strategy_build():
     return {"task": tasks.add("strategy")}
 
 
+
+# --- file routes: one contained, non-link file, served with a safe type ---
+_FILE_TYPES = {
+    ".pdf": "application/pdf",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/plain; charset=utf-8",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+}
+_FILE_INLINE = (".pdf", ".txt", ".md", ".png", ".jpg", ".jpeg")
+
+
+def _safe_file(root, *parts):
+    """root/parts as a real file, or None: every part one plain segment
+    (no separators from either system, no ..), no symlink component on
+    the way, and the resolved file inside the resolved root. Anything
+    else — html/svg/js included — is never served inline same-origin."""
+    root = Path(root)
+    if root.is_symlink():
+        return None
+    current = root
+    for part in parts:
+        if not isinstance(part, str) or not part or part in (".", "..") \
+                or "/" in part or "\\" in part or "\x00" in part:
+            return None
+        current = current / part
+        if current.is_symlink():
+            return None
+    if not current.is_file():
+        return None
+    if not current.resolve().is_relative_to(root.resolve()):
+        return None
+    return current
+
+
+def _serve_file(path, download=False, filename=None):
+    suffix = path.suffix.lower()
+    inline = not download and suffix in _FILE_INLINE
+    return FileResponse(
+        path, media_type=_FILE_TYPES.get(suffix, "application/octet-stream"),
+        filename=filename or path.name,
+        content_disposition_type="inline" if inline else "attachment")
+
+
 @app.get("/api/library")
 def library_list(path: str = ""):
     """One folder of the candidate's Documents folder (their documents and every application's
@@ -883,28 +988,25 @@ def library_file(path: str, download: bool = False):
         found = library.file_path(state.folder(), path)
     except ValueError as error:
         fail(str(error), 404)
-    kinds = {".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8",
-             ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
-    inline = not download and found.suffix.lower() in (".pdf", ".txt", ".md")
-    return FileResponse(found, media_type=kinds.get(found.suffix.lower(), "application/octet-stream"),
-                        filename=found.name, content_disposition_type="inline" if inline else "attachment")
+    root = state.folder() / library.ROOT
+    try:
+        parts = found.relative_to(root).parts
+    except ValueError:
+        fail("Not found.", 404)
+    if _safe_file(root, *parts) is None:
+        fail("Not found.", 404)
+    return _serve_file(found, download)
 
 
 @app.get("/api/documents/file")
 def documents_file(name: str, download: bool = False):
     """One of the candidate's own documents (the original file, or the text read from it)."""
-    from pathlib import PurePath  # noqa: PLC0415
-
-    name = PurePath(name).name
+    name = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
     base = state.folder() / "onboarding"
-    found = next((p for p in (base / "sources" / name, base / f"{name}.txt")
-                  if name and p.is_file() and not p.is_symlink()), None)
+    found = _safe_file(base / "sources", name) or _safe_file(base, f"{name}.txt")
     if not found:
         fail("No such document.", 404)
-    kinds = {".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8"}
-    inline = not download and found.suffix.lower() in kinds
-    return FileResponse(found, media_type=kinds.get(found.suffix.lower(), "application/octet-stream"),
-                        filename=found.name, content_disposition_type="inline" if inline else "attachment")
+    return _serve_file(found, download)
 
 
 @app.post("/api/documents/reveal")
@@ -1272,22 +1374,20 @@ def feedback(body: dict = Body(...)):
 
 @app.get("/api/files/{app_id}/{name}")
 def file(app_id: str, name: str):
-    root = (state.folder() / "applications").resolve()
-    path = (root / app_id / name).resolve()
-    if not path.is_relative_to(root) or not path.is_file() or path.is_symlink():
+    path = _safe_file(state.folder() / "applications", app_id, name)
+    if path is None:
         fail("Not found.", 404)
-    if path.suffix in (".pdf", ".docx"):  # opens and downloads under a name that says what it is
-        return FileResponse(path, filename=naming.display_name(path), content_disposition_type="inline")
-    return FileResponse(path)
+    if path.suffix.lower() in (".pdf", ".docx"):  # a name that says what it is
+        return _serve_file(path, filename=naming.display_name(path))
+    return _serve_file(path)
 
 
 @app.get("/api/letterfile/{folder_name}/{name}")
 def letter_file(folder_name: str, name: str):
-    root = (state.folder() / "writer" / "out").resolve()
-    path = (root / folder_name / name).resolve()
-    if (not path.is_relative_to(root) or not path.is_file() or path.suffix != ".pdf"):
+    path = _safe_file(state.folder() / "writer" / "out", folder_name, name)
+    if path is None or path.suffix.lower() != ".pdf":
         fail("Not found.", 404)
-    return FileResponse(path, media_type="application/pdf")
+    return _serve_file(path)
 
 
 # --- tasks, settings, profile --------------------------------------------------------------

@@ -9,7 +9,7 @@ import json
 import sys
 import time
 
-from .. import hosts, policy
+from .. import hosts
 from ..db import candidate_root
 from . import kb as kbmod
 

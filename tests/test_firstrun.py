@@ -1,7 +1,6 @@
 """First-run setup inside the app: a new person reaches a confirmed profile without a terminal,
 and a candidate set up earlier is never sent through it again."""
 
-import base64
 import json
 import os
 import smtplib

@@ -37,7 +37,11 @@ delete the `backups/` folder to "fix" an upgrade message.
 
 `ja release manifest --root . --out SHA256SUMS.json` writes SHA-256
 checksums for release files; `ja release verify SHA256SUMS.json`
-reports missing or changed files. CI generates and verifies this
+reports missing, changed **and extra** files — a file the manifest
+does not list is a difference from the recorded release, not a pass.
+Environments (`.venv`), `node_modules`, caches (`__pycache__`,
+`.ruff_cache`, `.pytest_cache`, …) and the `SHA256SUMS` file itself
+are never release files, on either side. CI generates and verifies this
 manifest on every run. This detects corruption and accidental
 tampering. It is **not** publisher authentication: there is no
 signing-key infrastructure yet, so a manifest from the same source
@@ -49,8 +53,9 @@ Visaly is distributed beyond the candidate's own clone-and-install.
 
 ## Release checklist
 
-1. Full test suite green except the known pre-existing error;
-   bench/zoo render gate green on Mac and Windows CI.
+1. Full test suite green; bench/zoo and extension/filler render
+   gates green on Mac and Windows CI (Python 3.11 and 3.12), ruff
+   (F + E9) and the web typecheck/bundle-drift gate green.
 2. `ja release health` passes on a first-run folder and on a copy of
    real-shaped data at the previous format (backup appears, upgrade
    succeeds, restore returns the previous state).

@@ -54,7 +54,7 @@ HOMES = {"window", "extension"}  # + the packaged extension in the candidate's o
 # running after an update) is named plainly instead of failing as a generic
 # "something went wrong". Bump both together: here, extension/service-worker.js,
 # extension/build.py and extension/manifest.json.
-EXTENSION_BUILD = "bit52-1"
+EXTENSION_BUILD = "bit53-1"
 PAIRING_PROTOCOL = 2
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
@@ -523,7 +523,7 @@ def _plan(home):
     permissions = ["scripting", "sidePanel", "storage", "tabs"]
     manifest = {
         "manifest_version": 3, "name": "Visaly form filler",
-        "description": "Fills in the application form Visaly opened, from Visaly on this Mac. "
+        "description": "Fills in the application form Visaly opened, from Visaly on this computer. "
                        "It never presses Submit.",
         "permissions": permissions, "host_permissions": hosts,
         "background": {"service_worker": "loader.js"},

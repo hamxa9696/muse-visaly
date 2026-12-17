@@ -55,11 +55,16 @@ def confirm(connection, fingerprint):
     ).fetchone()
     if not row:
         raise ValueError("Unknown profile digest. Stage and review the profile first.")
-    if row["confirmed_at"] is None:
-        connection.execute(
-            "UPDATE profile_revisions SET confirmed_at = ? WHERE digest = ?",
-            (str(time.time_ns()), fingerprint),
-        )
+    # Re-confirming an older profile makes it the active one again:
+    # confirmed_profile() takes the newest confirmed_at, so always stamp,
+    # monotonically even within the same nanosecond or after a clock step.
+    latest = connection.execute(
+        "SELECT MAX(CAST(confirmed_at AS INTEGER)) FROM profile_revisions"
+    ).fetchone()[0] or 0
+    connection.execute(
+        "UPDATE profile_revisions SET confirmed_at = ? WHERE digest = ?",
+        (str(max(time.time_ns(), int(latest) + 1)), fingerprint),
+    )
     return {"digest": fingerprint, "confirmed": True}
 
 

@@ -67,13 +67,19 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
   // Auto-advance: when the dedicated screen the person is looking at turns
   // Done by a system check, celebrate briefly, then move to the next open
   // step (or the summary). Back always returns; nothing is skipped silently.
-  const viewedState = useRef<string | null>(null);
+  const viewedState = useRef<{ index: number; state: string } | null>(null);
   useEffect(() => {
-    if (screen.kind !== "setup" || !steps[screen.index]) return;
+    if (screen.kind !== "setup" || !steps[screen.index]) {
+      viewedState.current = null;
+      return;
+    }
     const now = steps[screen.index].state;
     const was = viewedState.current;
-    viewedState.current = now;
-    if (was && was !== "done" && now === "done") {
+    viewedState.current = { index: screen.index, state: now };
+    // Only a change seen while staying on this screen advances.
+    // Arriving on a Done step (Back, stepper, welcome list) must
+    // never bounce the person straight off it again.
+    if (was && was.index === screen.index && was.state !== "done" && now === "done") {
       const t = setTimeout(() => {
         const next = steps.findIndex((s, i) => i > screen.index && s.state !== "done");
         go(next === -1 ? { kind: "summary" } : { kind: "setup", index: next });
@@ -87,13 +93,21 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
     <div className="min-h-screen bg-canvas px-4 py-10">
       <div className="mx-auto max-w-2xl">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+          <div className="flex items-center gap-3">
+            <img src="/icon.svg" alt="" aria-hidden className="size-11 rounded-xl" />
+            <div>
             <h1 className="text-2xl font-bold">Welcome to Visaly</h1>
             <p className="mt-1 text-sm text-muted">A few minutes, once. Everything you give stays on this computer.</p>
+            </div>
           </div>
           {status.started && <SkipButton reload={reload} />}
         </div>
         <SetupStepper guide={guide.data} screen={screen} go={go} />
+        {guide.error && guide.data && (
+          <p role="alert" className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
+            Visaly could not check again just now, so this may be out of date.{" "}
+            <button type="button" className="font-semibold underline" onClick={() => guide.reload()}>Check again</button>
+          </p>)}
         <AnimatePresence mode="wait" initial={false} custom={direction}>
           <motion.div key={screenKey} custom={direction}
             initial={reduce ? false : { opacity: 0, x: 28 * direction }}
@@ -125,11 +139,14 @@ function SetupStepper({ guide, screen, go }:
   { guide: Guide | null | undefined; screen: Screen; go: (s: Screen, d?: number) => void }) {
   const steps = guide?.steps ?? [];
   const pct = guide ? Math.round((guide.done_count / guide.total) * 100) : 0;
-  const item = (label: string, active: boolean, onClick: () => void, mark?: ReactNode) => (
+  const firstOpen = steps.findIndex((s) => s.state !== "done");
+  const item = (label: string, active: boolean, onClick: () => void, mark?: ReactNode,
+    disabled = false, why = "") => (
     <li key={label}>
-      <button type="button" onClick={onClick} aria-current={active ? "step" : undefined}
-        className={`chip h-8 px-3 text-xs transition ${active
-          ? "bg-teal-600 text-white" : "bg-white text-muted ring-1 ring-line hover:ring-teal-400"}`}>
+      <button type="button" onClick={onClick} disabled={disabled} title={why || undefined}
+        aria-current={active ? "step" : undefined}
+        className={`chip min-h-9 px-3 text-xs transition ${active
+          ? "bg-teal-700 text-white" : "bg-white text-muted ring-1 ring-line hover:ring-teal-400"}`}>
         {mark}{label}</button>
     </li>
   );
@@ -137,11 +154,15 @@ function SetupStepper({ guide, screen, go }:
     <nav aria-label="Set-up progress" className="mt-6">
       <ol className="flex flex-wrap gap-2">
         {item("Welcome", screen.kind === "welcome", () => go({ kind: "welcome" }, -1))}
-        {steps.map((s, i) => item(`${s.number}. ${s.title}`,
-          screen.kind === "setup" && screen.index === i,
-          () => go({ kind: "setup", index: i }, screen.kind === "setup" && i < screen.index ? -1 : 1),
-          s.state === "done" ? <Check className="size-3 text-emerald-600" />
-            : s.state === "needs_you" ? <CircleAlert className="size-3 text-amber-600" /> : undefined))}
+        {steps.map((s, i) => {
+          const locked = firstOpen !== -1 && i > firstOpen;
+          return item(`${s.number}. ${s.title}`,
+            screen.kind === "setup" && screen.index === i,
+            () => go({ kind: "setup", index: i }, screen.kind === "setup" && i < screen.index ? -1 : 1),
+            s.state === "done" ? <Check className="size-3 text-emerald-600" aria-hidden />
+              : s.state === "needs_you" ? <CircleAlert className="size-3 text-amber-600" aria-hidden /> : undefined,
+            locked, locked ? `Finish "${steps[firstOpen].title}" first.` : "");
+        })}
         {item("Summary", screen.kind === "summary", () => go({ kind: "summary" }))}
         {item("Your details", screen.kind === "details", () => go({ kind: "details" }))}
       </ol>
@@ -156,7 +177,7 @@ function SetupStepper({ guide, screen, go }:
         {guide.done_count} of {guide.total} set-up steps done
         {guide.needs_you_count ? ` · ${guide.needs_you_count} need you` : ""}
         {guide.waiting_count ? ` · ${guide.waiting_count} waiting` : ""}.
-        Visaly checks again by itself.</p>}
+        Visaly checks again by itself every 15 seconds.</p>}
     </nav>
   );
 }
@@ -171,11 +192,11 @@ function CheckingCard({ guide }: { guide: ReturnType<typeof useApi<Guide>> }) {
   return (
     <section aria-label="Set-up checks" className="card relative mt-6 overflow-hidden p-6">
       <ScreenHeading>Visaly is checking itself…</ScreenHeading>
-      <p className="mt-2 text-sm text-muted" role="status">
+      <p className="mt-2 text-sm text-muted" role={guide.loading ? "status" : "alert"}>
         {guide.loading
           ? "Checking this computer, your writing helper, Chrome and your profile. You do not need to do anything yet."
           : `Visaly could not finish its checks${guide.error ? `: ${guide.error}` : ""}.`}</p>
-      <div className="indeterminate mt-4 h-2 rounded-full bg-canvas" aria-hidden="true" />
+      {guide.loading && <div className="indeterminate mt-4 h-2 rounded-full bg-canvas" aria-hidden="true" />}
       {!guide.loading && <button className="btn btn-primary mt-4" onClick={() => guide.reload()}>
         <RefreshCw className="size-4" />Check again</button>}
     </section>
@@ -213,8 +234,11 @@ function SetupWelcome({ guide, go, startIndex }:
               initial={reduce ? false : { opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: reduce ? 0 : i * 0.05, duration: 0.3 }}>
-              <button type="button" onClick={() => go({ kind: "setup", index: i })}
-                className="flex w-full items-center gap-3 rounded-2xl bg-white/80 p-3 text-left ring-1 ring-inset ring-line transition hover:ring-teal-400">
+              <button type="button" disabled={!data.ready && i > startIndex}
+                title={!data.ready && i > startIndex
+                  ? `Finish "${data.steps[startIndex].title}" first.` : undefined}
+                onClick={() => go({ kind: "setup", index: i })}
+                className="flex w-full items-center gap-3 rounded-2xl bg-white/80 p-3 text-left ring-1 ring-inset ring-line transition hover:ring-teal-400 disabled:cursor-not-allowed disabled:opacity-60">
                 <StepMark state={step.state} />
                 <span className="min-w-0 flex-1">
                   <span className="block font-semibold">{step.number}. {step.title}</span>
@@ -235,7 +259,7 @@ function SetupWelcome({ guide, go, startIndex }:
         </div>
         {!extensionDone && (
           <div className="mt-5">
-            <button className="btn btn-primary h-12 px-6 text-base"
+            <button className="btn btn-ghost h-12 px-6 text-base"
               onClick={() => go({ kind: "setup",
                 index: data.steps.findIndex((s) => s.key === "extension") })}>
               Add Visaly to Chrome</button>
@@ -288,7 +312,7 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
         <div className="mt-2 flex items-start gap-3">
           <StepMark state={step.state} />
           <div>
-            <ScreenHeading>{step.icon} {step.title}</ScreenHeading>
+            <ScreenHeading><span aria-hidden="true">{step.icon} </span>{step.title}</ScreenHeading>
             <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
               <span className={`chip ${STATE_STYLE[step.state]}`}>{step.status_label}</span>
               <span className="text-muted">
@@ -314,13 +338,13 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
         </ul></>)}
         {step.permission && step.state !== "done" && (
           <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-            👆 {step.permission}</p>)}
+            {step.permission}</p>)}
         {step.state !== "done" && step.manual.length > 0 && (
           <ol className="mt-4 list-decimal space-y-1 pl-5 text-sm">
             {step.manual.map((line, i) => <li key={i}>{line}</li>)}
           </ol>)}
         {step.action && step.state !== "done" && (
-          <p className="mt-4 text-sm font-semibold">👉 {step.action}</p>)}
+          <p className="mt-4 text-sm font-semibold">{step.action}</p>)}
         </>)}
 
         <div className="mt-5">
@@ -336,7 +360,7 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
           {step.state === "done"
             ? <button className="btn btn-primary" onClick={next}>
                 {index + 1 < total ? "Next step →" : "See the final summary →"}</button>
-            : <button className="btn btn-primary" disabled={checking} onClick={recheck}>
+            : <button className={`btn ${(step.key === "writer" || step.key === "about-you") ? "btn-ghost" : "btn-primary"}`} disabled={checking} onClick={recheck}>
                 {checking ? <Spinner className="size-4" /> : <RefreshCw className="size-4" />}
                 {checking ? "Checking…" : "I did it — check again"}</button>}
           {step.state !== "done" && index + 1 < total && (
@@ -346,8 +370,9 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
               : "Stuck? Copy help words"}</button>
         </div>
         <p className="mt-3 text-xs text-muted">
-          Visaly checks again by itself every few seconds. When this step
-          turns Done, it moves you on — Back always returns here.</p>
+          Visaly checks again by itself every 15 seconds. If this step
+          turns Done while you are here, it moves you on — Back always
+          returns here and stays here.</p>
       </div>
     </section>
   );
@@ -364,7 +389,7 @@ function SetupSummary({ guide, go }:
       <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-24 size-56 rounded-full bg-teal-300/20 blur-3xl" />
       <div className="relative">
         <p className="text-xs font-semibold uppercase tracking-wide text-muted">Final check</p>
-        <ScreenHeading>{data.ready ? "🎉 Visaly is ready" : "Not quite ready yet"}</ScreenHeading>
+        <ScreenHeading>{data.ready ? "Visaly is ready" : "Not quite ready yet"}</ScreenHeading>
         <p className="mt-2 text-sm text-muted" role="status">
           {data.ready
             ? "Every check passed. Here is the proof, step by step."
@@ -406,24 +431,37 @@ function SetupSummary({ guide, go }:
  * with the same progress language as set-up. */
 function DetailsScreen({ status, reload, go }:
   { status: SetupStatus; reload: () => void; go: (s: Screen, d?: number) => void }) {
-  const step = status.started ? status.step : "start";
-  const at = Math.max(STEPS.findIndex((s) => s.key === step), 0);
+  const current = status.started ? status.step : "start";
+  const currentAt = current ? STEPS.findIndex((s) => s.key === current) : STEPS.length;
+  const [picked, setPicked] = useState<string | null>(null);
+  // A finished details flow has no current section: show proof, not
+  // a blank card or the first section again. Earlier sections stay
+  // clickable so a saved answer can be checked.
+  const step = picked ?? current;
+  const at = step ? STEPS.findIndex((s) => s.key === step) : STEPS.length;
   const reduce = useReducedMotion();
   return (
     <section aria-label="Your details" className="mt-6">
       <p className="text-xs font-semibold uppercase tracking-wide text-muted">
         Your details · saved as you go — you can leave and come back</p>
       <ol className="mb-4 mt-3 flex flex-wrap gap-2 text-xs" aria-label="Your details progress">
-        {STEPS.map((s, i) => (
-          <li key={s.key} aria-current={i === at ? "step" : undefined}
-            className={`chip h-8 px-3 ${i < at ? "bg-emerald-50 text-emerald-700"
-              : i === at ? "bg-teal-600 text-white" : "bg-white text-muted ring-1 ring-line"}`}>
-            {i < at && <Check className="size-3" />}{i + 1}. {s.label}
-          </li>
-        ))}
+        {STEPS.map((s, i) => {
+          const reachable = i <= currentAt;
+          return (
+          <li key={s.key}>
+            <button type="button" disabled={!reachable}
+              title={reachable ? undefined : `Finish "${STEPS[Math.max(0, currentAt)].label}" first.`}
+              aria-current={i === at ? "step" : undefined}
+              onClick={() => setPicked(s.key)}
+              className={`chip min-h-9 px-3 ${i < currentAt ? "bg-emerald-50 text-emerald-700"
+                : i === at ? "bg-teal-700 text-white" : "bg-white text-muted ring-1 ring-line"}`}>
+              {i < currentAt && <Check className="size-3" aria-hidden />}{i + 1}. {s.label}
+            </button>
+          </li>);
+        })}
       </ol>
       <AnimatePresence mode="wait" initial={false}>
-        <motion.div key={step}
+        <motion.div key={step ?? "done"}
           initial={reduce ? false : { opacity: 0, x: 28 }}
           animate={{ opacity: 1, x: 0 }}
           exit={reduce ? undefined : { opacity: 0, x: -28 }}
@@ -436,6 +474,11 @@ function DetailsScreen({ status, reload, go }:
           {step === "profile" && <ProfileStep status={status} reload={reload} />}
           {step === "knowledge" && <KnowledgeStep status={status} reload={reload} />}
           {step === "sending" && <Sending status={status} reload={reload} />}
+          {!step && (
+            <>
+              <h2 className="text-lg font-semibold">Your details are saved</h2>
+              <p className="mt-1 text-sm text-muted">Every section above is done. Pick a section to check it, or see the set-up proof.</p>
+            </>)}
         </motion.div>
       </AnimatePresence>
       <div className="mt-4 flex flex-wrap gap-2">
@@ -459,16 +502,34 @@ type InferenceState = { facts: any; inferences: Inference[]; contradictions: str
 
 /** Bit 34: tell Visaly a few facts once; it works out the rest safely and
  * only asks what cannot be worked out. Sensitive answers need one tap. */
+const humanKey = (key: string) => key.replace(/[_-]+/g, " ")
+  .replace(/\b\w/g, (c) => c.toUpperCase());
+
 function InferenceCards() {
-  const { data, reload } = useApi<InferenceState>("/setup/inference");
+  const { data, error, loading, reload } = useApi<InferenceState>("/setup/inference");
+  const [busy, setBusy] = useState("");
   const toast = useToast();
   const [citizen, setCitizen] = useState("");
   const [live, setLive] = useState("");
   const [gender, setGender] = useState("");
   const [religion, setReligion] = useState("");
   const [noPermits, setNoPermits] = useState(false);
-  if (!data) return null;
+  if (!data) return (
+    <section className="card mt-4 p-6" aria-label="Answers Visaly can work out">
+      <h2 className="text-lg font-semibold">Tell Visaly a few facts — it works out the rest</h2>
+      {loading
+        ? <p className="mt-2 flex items-center gap-2 text-sm text-muted" role="status"><Spinner className="size-4" />Loading what Visaly can work out…</p>
+        : <p className="mt-2 text-sm text-rose-700" role="alert">Visaly could not load this: {error || "no answer."}{" "}
+            <button type="button" className="font-semibold underline" onClick={reload}>Try again</button></p>}
+    </section>);
   const saveFacts = async () => {
+    if (busy) return;
+    if ((citizen && !/^[A-Za-z]{2}$/.test(citizen.trim()))
+        || (live && !/^[A-Za-z]{2}$/.test(live.trim()))) {
+      toast("Country codes are two letters, for example PK.", "error");
+      return;
+    }
+    setBusy("facts");
     try {
       await api("/setup/inference/facts", {
         citizenships: citizen ? [citizen.toUpperCase()] : undefined,
@@ -478,10 +539,14 @@ function InferenceCards() {
       });
       reload(); toast("Saved. Visaly worked out what it safely can.", "ok");
     } catch (e) { toast((e as Error).message, "error"); }
+    finally { setBusy(""); }
   };
   const confirm = async (keys: string[]) => {
+    if (busy) return;
+    setBusy(keys.join(","));
     try { await api("/setup/inference/confirm", { keys }); reload(); }
     catch (e) { toast((e as Error).message, "error"); }
+    finally { setBusy(""); }
   };
   const pending = data.inferences.filter((i) => i.needs_confirmation);
   return (
@@ -493,16 +558,16 @@ function InferenceCards() {
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Country you are a citizen of" hint="Two letters, for example PK">
-          <input className={input} maxLength={2} value={citizen}
+          <input className={input} maxLength={2} autoComplete="country" disabled={!!busy} value={citizen}
             onChange={(e) => setCitizen(e.target.value)} /></Field>
         <Field label="Country you live in now" hint="Two letters, for example PK">
-          <input className={input} maxLength={2} value={live}
+          <input className={input} maxLength={2} autoComplete="country" disabled={!!busy} value={live}
             onChange={(e) => setLive(e.target.value)} /></Field>
         <Field label="Your gender" hint="Optional — only used if you confirm below">
-          <input className={input} value={gender}
+          <input className={input} autoComplete="sex" disabled={!!busy} value={gender}
             onChange={(e) => setGender(e.target.value)} /></Field>
         <Field label="Your religion or belief" hint="Optional — only used if you confirm below">
-          <input className={input} value={religion}
+          <input className={input} autoComplete="off" disabled={!!busy} value={religion}
             onChange={(e) => setReligion(e.target.value)} /></Field>
       </div>
       <label className="mb-4 mt-3 flex items-start gap-2 text-sm">
@@ -510,7 +575,7 @@ function InferenceCards() {
           onChange={(e) => setNoPermits(e.target.checked)} />
         I hold no visa or work permit for any other country
       </label>
-      <button className="btn btn-primary" onClick={saveFacts}>Save these facts</button>
+      <button className="btn btn-ghost" disabled={!!busy} onClick={saveFacts}>{busy === "facts" ? "Saving…" : "Save these facts"}</button>
       {data.contradictions.map((c) => (
         <p key={c} className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{c}</p>))}
       {data.inferences.length > 0 && (
@@ -519,20 +584,20 @@ function InferenceCards() {
           <ul className="mt-2 space-y-2">
             {data.inferences.map((i) => (
               <li key={i.key} className="rounded-xl bg-canvas p-3 text-sm">
-                <b>{i.key}</b>: {String(i.value)}
+                <b>{humanKey(i.key)}</b>: {String(i.value)}
                 <span className="block text-muted">{i.reasoning}</span>
                 {i.needs_confirmation && (
-                  <button className="btn btn-ghost mt-2 h-8" onClick={() => confirm([i.key])}>
-                    Yes, use this answer</button>)}
+                  <button className="btn btn-ghost mt-2 min-h-10" disabled={!!busy} onClick={() => confirm([i.key])}>
+                    {busy === i.key ? "Saving…" : "Yes, use this answer"}</button>)}
                 {i.sensitive && i.confirmed && (
                   <span className="mt-1 flex items-center gap-1 text-emerald-700">
                     <Check className="size-3" />Confirmed by you</span>)}
               </li>))}
           </ul>
           {pending.length > 1 && (
-            <button className="btn btn-primary mt-3"
+            <button className="btn btn-ghost mt-3" disabled={!!busy}
               onClick={() => confirm(pending.map((i) => i.key))}>
-              Yes, use all of these answers</button>)}
+              {busy ? "Saving…" : "Yes, use all of these answers"}</button>)}
         </div>)}
       {data.questions.length > 0 && (
         <div className="mt-5">
@@ -603,11 +668,14 @@ function SkipButton({ reload }: { reload: () => void }) {
 
 /** One question. A single box is a <label>; a group of buttons or boxes is a <fieldset>, so a
  * click on one never also clicks the first (the "pick at least one" bug of the goals step). */
-function Field({ label, hint, children, group = false }: { label: string; hint?: string; children: ReactNode; group?: boolean }) {
+function Field({ label, hint, error, children, group = false }:
+  { label: string; hint?: string; error?: string; children: ReactNode; group?: boolean }) {
   const head = <><span className="font-medium">{label}</span>{hint && <span className="block text-xs text-muted">{hint}</span>}</>;
+  const body = <><div className="mt-1">{children}</div>
+    {error && <span role="alert" className="mt-1 block text-xs font-medium text-rose-700">{error}</span>}</>;
   return group
-    ? <fieldset className="mb-4 block text-sm"><legend className="contents">{head}</legend><div className="mt-1">{children}</div></fieldset>
-    : <label className="mb-4 block text-sm">{head}<div className="mt-1">{children}</div></label>;
+    ? <fieldset className="mb-4 block text-sm" aria-invalid={error ? true : undefined}><legend className="contents">{head}</legend>{body}</fieldset>
+    : <label className="mb-4 block text-sm">{head}{body}</label>;
 }
 const input = "w-full rounded-xl border border-line bg-white px-3 py-2 text-sm";
 
@@ -623,15 +691,27 @@ function useSave(reload: () => void) {
 
 function Start({ reload }: { reload: () => void }) {
   const [name, setName] = useState(""); const [email, setEmail] = useState("");
+  const [touched, setTouched] = useState(false);
   const { busy, save } = useSave(reload);
+  const nameError = name.trim().length < 2 ? "Write your full name as it is on your CV." : "";
+  const emailError = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? "" : "Write the email address you apply with.";
   return (
-    <>
+    <form noValidate onSubmit={(e) => {
+      e.preventDefault(); setTouched(true);
+      if (!nameError && !emailError) save("/setup/start", { name: name.trim(), email: email.trim() });
+    }}>
       <h2 className="mb-4 text-lg font-semibold">Who are you?</h2>
-      <Field label="Full name, as on your CV"><input className={input} value={name} onChange={(e) => setName(e.target.value)} /></Field>
-      <Field label="Email address you apply with" hint="Employers answer here. Visaly never asks for its password.">
-        <input className={input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
-      <button className="btn btn-primary" disabled={busy} onClick={() => save("/setup/start", { name, email })}>{busy ? "Saving…" : "Continue"}</button>
-    </>
+      <Field label="Full name, as on your CV" error={touched ? nameError : ""}>
+        <input className={input} value={name} autoComplete="name" autoFocus
+          aria-invalid={touched && !!nameError} disabled={busy}
+          onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="Email address you apply with" hint="Employers answer here. Visaly never asks for its password."
+        error={touched ? emailError : ""}>
+        <input className={input} type="email" value={email} autoComplete="email"
+          inputMode="email" aria-invalid={touched && !!emailError} disabled={busy}
+          onChange={(e) => setEmail(e.target.value)} /></Field>
+      <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Continue"}</button>
+    </form>
   );
 }
 
@@ -639,12 +719,19 @@ function Documents({ reload }: { reload: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState("");
   const [added, setAdded] = useState<string[]>([]);
+  // Documents from an earlier visit count too: reload the list
+  // instead of demanding a fresh upload to enable Continue.
+  const existing = useApi<{ documents: { name: string }[] }>("/documents");
+  const already = (existing.data?.documents ?? []).map((d) => d.name);
+  const have = [...new Set([...already, ...added])];
   const pick = useRef<HTMLInputElement>(null);
   const pickFolder = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   async function upload(picked: Picked[]) {
+    if (busy || !picked.length) return;
     const sent = await send(picked, setBusy);
-    setAdded((a) => [...a, ...sent.added]);
+    setAdded((a) => [...a, ...sent.added, ...sent.same]);
+    existing.reload();
     toast(summary(sent), sent.failed.length || sent.warnings.length ? "error" : undefined);
     sent.failed.concat(sent.warnings).slice(0, 3).forEach((line) => toast(line, "error"));
   }
@@ -656,13 +743,20 @@ function Documents({ reload }: { reload: () => void }) {
         onDrop={async (e) => { e.preventDefault(); setDrag(false); upload(await fromDrop(e.dataTransfer)); }}
         className={`flex flex-wrap items-center gap-2 rounded-2xl border-2 border-dashed p-4 ${drag ? "border-teal bg-teal-50/60" : "border-line"}`}>
         <button className="btn btn-primary" onClick={() => pick.current?.click()} disabled={!!busy}><FileUp className="size-4" />Upload files</button>
-        <button className="btn btn-primary" onClick={() => pickFolder.current?.click()} disabled={!!busy}><FolderUp className="size-4" />Upload folder</button>
+        <button className="btn btn-ghost" onClick={() => pickFolder.current?.click()} disabled={!!busy}><FolderUp className="size-4" />Upload folder</button>
         <span className="text-sm text-muted">{busy || "or drop files and folders here"}</span>
       </div>
       <input ref={pick} type="file" multiple accept=".pdf,.docx,.txt,.md" className="hidden" onChange={(e) => { upload(fromInput(e.target.files)); e.target.value = ""; }} />
       <input ref={pickFolder} type="file" className="hidden" {...{ webkitdirectory: "", directory: "" }} onChange={(e) => { upload(fromInput(e.target.files)); e.target.value = ""; }} />
-      {added.length > 0 && <ul className="mt-3 space-y-1 text-sm">{added.map((n) => <li key={n}><Check className="mr-1 inline size-3.5 text-emerald-600" />{n}</li>)}</ul>}
-      <div className="mt-5"><button className="btn btn-primary" disabled={!!busy || added.length === 0} onClick={reload}>Continue</button></div>
+      {existing.loading && !existing.data && <p className="mt-3 flex items-center gap-2 text-sm text-muted" role="status"><Spinner className="size-4" />Checking documents you already gave Visaly…</p>}
+      {existing.error && !existing.data && <p className="mt-3 text-sm text-rose-700" role="alert">Visaly could not check your documents: {existing.error} <button type="button" className="font-semibold underline" onClick={existing.reload}>Try again</button></p>}
+      {have.length > 0 && <ul className="mt-3 space-y-1 text-sm">{have.map((n) => <li key={n}><Check className="mr-1 inline size-3.5 text-emerald-600" aria-hidden />{n}</li>)}</ul>}
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <button className="btn btn-primary" disabled={!!busy || have.length === 0} onClick={reload}
+          title={have.length === 0 ? "Add at least your CV first." : undefined}>Continue</button>
+        {have.length === 0 && !existing.loading && <span className="text-sm text-muted">Add at least your CV first — then Continue opens.</span>}
+        {!!busy && <span className="text-sm text-muted" role="status">{busy}</span>}
+      </div>
     </>
   );
 }
@@ -673,6 +767,7 @@ function Answers({ status, reload }: { status: SetupStatus; reload: () => void }
   const toast = useToast();
   const reading = busyJob(status.fill?.details);
   const pricing = busyJob(status.fill?.salary);
+  const [tried, setTried] = useState(false);
   const [form, setForm] = useState({
     city: a.city ?? found.city ?? "", phone: a.phone ?? found.phone ?? "", linkedin: a.linkedin ?? found.linkedin ?? "",
     languages: Object.entries(a.languages ?? found.languages ?? { en: "C1" }).map(([code, level]) => ({ code, level: String(level) })),
@@ -730,20 +825,20 @@ function Answers({ status, reload }: { status: SetupStatus; reload: () => void }
           : fromCv ? <><Check className="size-4 text-emerald-600" />Filled in from your CV where it says so. Check each answer and change what is wrong.</>
           : "Answer once; Visaly uses these on every application."}
       </p>
-      <Field label="City you live in now"><input className={input} value={form.city} onChange={(e) => set("city", e.target.value)} /></Field>
-      <Field label="Phone, with country code" hint="Optional"><input className={input} value={form.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
-      <Field label="LinkedIn address" hint="Optional"><input className={input} value={form.linkedin} onChange={(e) => set("linkedin", e.target.value)} /></Field>
+      <Field label="City you live in now"><input className={input} autoComplete="address-level2" value={form.city} onChange={(e) => set("city", e.target.value)} /></Field>
+      <Field label="Phone, with country code" hint="Optional"><input className={input} type="tel" autoComplete="tel" inputMode="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
+      <Field label="LinkedIn address" hint="Optional"><input className={input} type="url" autoComplete="url" inputMode="url" placeholder="https://www.linkedin.com/in/…" value={form.linkedin} onChange={(e) => set("linkedin", e.target.value)} /></Field>
       <Field group label="Languages" hint="Two-letter code (en, fr, de, ur…) and level: C2 native, C1 fluent, B2 professional, B1 intermediate, A2 basic">
         {form.languages.map((l, i) => (
           <div key={i} className="mb-2 flex gap-2">
-            <input aria-label="Language code" className={`${input} w-24`} maxLength={2} value={l.code} onChange={(e) => set("languages", form.languages.map((x, j) => j === i ? { ...x, code: e.target.value } : x))} />
+            <input aria-label="Language code" className={`${input} w-24`} maxLength={2} autoComplete="off" value={l.code} onChange={(e) => set("languages", form.languages.map((x, j) => j === i ? { ...x, code: e.target.value } : x))} />
             <select aria-label="Level" className={`${input} w-28`} value={l.level} onChange={(e) => set("languages", form.languages.map((x, j) => j === i ? { ...x, level: e.target.value } : x))}>
               {LEVELS.map((v) => <option key={v}>{v}</option>)}</select>
             <button type="button" className="btn btn-ghost h-9" onClick={() => set("languages", form.languages.filter((_, j) => j !== i))}>Remove</button>
           </div>))}
         <button type="button" className="btn btn-ghost h-9" onClick={() => set("languages", [...form.languages, { code: "", level: "B2" }])}>Add a language</button>
       </Field>
-      <Field group label="Countries you want to work in" hint="Pick as many as you like. Jobs are searched in these countries.">
+      <Field group label="Countries you want to work in" hint="Pick as many as you like. Jobs are searched in these countries." error={tried && !form.target_countries.length ? "Pick at least one country you want to work in." : ""}>
         <div className="flex flex-wrap gap-2">{shown.map((c) => (
           <button type="button" key={c} aria-pressed={form.target_countries.includes(c)} onClick={() => toggle("target_countries", c)}
             className={`chip h-8 px-3 text-xs ${form.target_countries.includes(c) ? "bg-teal-600 text-white" : "bg-white ring-1 ring-line hover:ring-teal-400"}`}>
@@ -754,7 +849,7 @@ function Answers({ status, reload }: { status: SetupStatus; reload: () => void }
         </select>
       </Field>
       <Field label="Preferred cities" hint="Optional, separated by commas"><input className={input} value={form.target_cities} onChange={(e) => set("target_cities", e.target.value)} /></Field>
-      <Field group label="The kind of roles you want" hint={found.role_families?.length ? "Ticked from the roles on your CV" : undefined}>
+      <Field group label="The kind of roles you want" hint={found.role_families?.length ? "Ticked from the roles on your CV" : undefined} error={tried && !form.role_families.length ? "Tick the kind of roles you want." : ""}>
         {FAMILIES.map(([k, label, hint]) => (
           <label key={k} className="mb-2 flex items-start gap-2"><input type="checkbox" className="mt-1" checked={form.role_families.includes(k)} onChange={() => toggle("role_families", k)} />
             <span>{label}<span className="block text-xs text-muted">{hint}</span></span></label>))}
@@ -788,8 +883,8 @@ function Answers({ status, reload }: { status: SetupStatus; reload: () => void }
       </fieldset>
       <label className="mb-5 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={form.accept_privacy_notices} onChange={(e) => set("accept_privacy_notices", e.target.checked)} />Visaly may tick an employer's privacy-notice box for me when a form needs it</label>
       <button className="btn btn-primary" disabled={busy} onClick={() => {
-        if (!form.target_countries.length) { toast("Pick at least one country you want to work in.", "error"); return; }
-        if (!form.role_families.length) { toast("Tick the kind of roles you want.", "error"); return; }
+        setTried(true);
+        if (!form.target_countries.length || !form.role_families.length) return;
         save("/setup/answers", { ...form, salary_floor: Object.fromEntries(Object.entries(form.salary).filter(([, v]) => String(v).trim())) });
       }}>{busy ? "Saving…" : "Continue"}</button>
     </>
@@ -811,12 +906,16 @@ function ProfileStep({ status, reload }: { status: SetupStatus; reload: () => vo
   const running = status.build.state === "running";
   useEffect(() => { if (!running) return; const t = setInterval(reload, 3000); return () => clearInterval(t); }, [running, reload]);
   const d = status.draft;
-  if (running) return <div className="flex items-center gap-3 text-sm"><Spinner />Your writer is reading your documents and drafting your profile. This takes a minute or two.</div>;
+  if (running) return (
+    <>
+      <h2 className="text-lg font-semibold">Your profile</h2>
+      <p className="mt-2 flex items-center gap-3 text-sm" role="status"><Spinner label="Drafting your profile" />Your writer is reading your documents and drafting your profile. This takes a minute or two.</p>
+    </>);
   if (!d) return (
     <>
       <h2 className="text-lg font-semibold">Your profile</h2>
       <p className="mb-4 mt-1 text-sm text-muted">Your writer reads your documents once and lists your roles and achievements. You check it; nothing is claimed that is not in your documents.</p>
-      {status.build.state === "error" && <p className="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{status.build.error}</p>}
+      {status.build.state === "error" && <p className="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">{status.build.error}</p>}
       <button className="btn btn-primary" disabled={busy} onClick={() => save("/setup/profile", {})}><Sparkles className="size-4" />Build my profile</button>
     </>
   );
@@ -824,7 +923,9 @@ function ProfileStep({ status, reload }: { status: SetupStatus; reload: () => vo
     <>
       <h2 className="text-lg font-semibold">Is this you?</h2>
       <p className="mb-4 mt-1 text-sm text-muted">Every CV and letter is built only from this. If something is wrong or missing, add a document that says it right and build it again.</p>
+      {status.build.state === "error" && <p className="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">{status.build.error} The draft below is still here.</p>}
       <p className="font-medium">{d.name} · {d.city}</p>
+      {!d.roles.length && <p className="mt-3 text-sm text-muted">No roles found yet. Add a document that lists your work, then build it again.</p>}
       {d.titles.length > 0 && <p className="mt-1 text-sm text-muted">Applying as: {d.titles.join(", ")}</p>}
       <div className="mt-4 space-y-3">{d.roles.map((r, i) => (
         <div key={i} className="rounded-xl bg-canvas p-3 text-sm">
@@ -852,14 +953,21 @@ type Known = {
  *  stories and conclusions Visaly drew from their documents. */
 function KnowledgeStep({ status, reload }: { status: SetupStatus; reload: () => void }) {
   const toast = useToast();
-  const { data: known, reload: again } = useApi<Known>("/knowledge");
-  const { data: tasks } = useApi<Task[]>("/tasks", 3000);
+  const { data: known, error: knownError, reload: again } = useApi<Known>("/knowledge");
+  const { data: tasks, error: tasksError, reload: reloadTasks } = useApi<Task[]>("/tasks", 3000);
   const job = tasks?.find((t) => t.kind === "kb");
   const running = job?.status === "queued" || job?.status === "running";
   const [busy, setBusy] = useState(false);
   const was = useRef(false);
   useEffect(() => { if (was.current && !running) { again(); reload(); } was.current = running; }, [running]); // eslint-disable-line
-  const build = async () => { try { await api("/knowledge/rebuild", {}); } catch (e) { toast((e as Error).message, "error"); } };
+  const [building, setBuilding] = useState(false);
+  const build = async () => {
+    if (building) return;
+    setBuilding(true);
+    try { await api("/knowledge/rebuild", {}); reloadTasks(); }
+    catch (e) { toast((e as Error).message, "error"); }
+    finally { setBuilding(false); }
+  };
   // organised automatically once the profile is confirmed; started here if that did not happen
   useEffect(() => { if (known && !known.built && tasks && !job) build(); }, [known?.built, tasks === undefined]); // eslint-disable-line
 
@@ -867,9 +975,13 @@ function KnowledgeStep({ status, reload }: { status: SetupStatus; reload: () => 
     <>
       <h2 className="text-lg font-semibold">What Visaly knows about you</h2>
       <p className="mt-1 text-sm text-muted">Your writer is organising your documents into facts and stories: your results, the problems you solved, what you are good at. It takes a few minutes, once.</p>
-      {job?.status === "failed"
-        ? <div className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{job.error}<button className="btn btn-ghost mt-2 h-9" onClick={build}>Try again</button></div>
-        : <p className="mt-4 flex items-center gap-2 text-sm text-teal-800"><Spinner className="size-4" />{job?.progress || "Organising your documents…"}</p>}
+      {(knownError || tasksError) && !known
+        ? <div className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">
+            Visaly could not load this: {knownError || tasksError}
+            <button className="btn btn-ghost mt-2 min-h-10" onClick={() => { again(); reloadTasks(); }}>Try again</button></div>
+        : job?.status === "failed"
+        ? <div className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">{job.error}<button className="btn btn-ghost mt-2 min-h-10" disabled={building} onClick={build}>{building ? "Starting…" : "Try again"}</button></div>
+        : <p className="mt-4 flex items-center gap-2 text-sm text-teal-800" role="status"><Spinner className="size-4" label="Organising your documents" />{job?.progress || "Organising your documents…"}</p>}
     </>
   );
   const facts = Object.values(known.facts ?? {}).flat();
@@ -881,7 +993,7 @@ function KnowledgeStep({ status, reload }: { status: SetupStatus; reload: () => 
     <>
       <h2 className="text-lg font-semibold">Is this what you want employers to know?</h2>
       <p className="mt-1 text-sm text-muted">
-        Visaly found {facts.length} facts and {known.stories?.length ?? 0} stories in your documents. Every CV and letter is written only from these, never from anything else.
+        Visaly found {facts.length} {facts.length === 1 ? "fact" : "facts"} and {known.stories?.length ?? 0} {(known.stories?.length ?? 0) === 1 ? "story" : "stories"} in your documents. Every CV and letter is written only from these, never from anything else.
         You can change any item later on the Documents page.
       </p>
       {!!known.stories?.length && (
@@ -897,7 +1009,7 @@ function KnowledgeStep({ status, reload }: { status: SetupStatus; reload: () => 
         </div>)}
       <div className="mt-5 flex flex-wrap gap-2">
         <button className="btn btn-primary" disabled={busy} onClick={confirm}>{busy ? "Saving…" : "Yes, use this"}</button>
-        <button className="btn btn-ghost" disabled={busy} onClick={build}>Organise it again</button>
+        <button className="btn btn-ghost" disabled={busy || building} onClick={build}>{building ? "Starting…" : "Organise it again"}</button>
       </div>
       {status.knowledge === "unconfirmed" && known.confirmed === false && known.unconfirmed ? <p className="mt-2 text-xs text-muted">{known.unconfirmed} items are new since you last looked.</p> : null}
     </>

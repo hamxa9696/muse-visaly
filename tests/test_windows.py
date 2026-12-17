@@ -439,22 +439,21 @@ class HostTests(unittest.TestCase):
                                          prompt)
             self.assertEqual(["C:/bin/codex.exe", "exec", "-o", "a.txt", "-"], args)
             self.assertEqual(prompt, stdin)
-        unchanged = hosts.by_stdin(claude, prompt, system, self.root)
-        if sys.platform != "win32":
-            self.assertEqual((claude, None), unchanged)
+        # every platform now: argv is visible and size-capped everywhere
+        args, stdin = hosts.by_stdin(claude, prompt, system, self.root)
+        self.assertNotIn(prompt, args)
+        self.assertEqual(prompt, stdin)
 
     def test_invoke_sends_the_prompt_on_stdin_on_windows(self):
         config = {"limits": {"limit_markers": [], "timeout_seconds": 5},
                   "hosts": {"claude": {"small": {}}}}
         reply = done(0, '{"result": "ok", "is_error": false}')
         with WIN, mock.patch.object(hosts, "binary", return_value="C:/bin/claude.exe"), \
-                mock.patch.object(hosts.subprocess, "run", return_value=reply) as run:
+                mock.patch.object(hosts, "_run", return_value=reply) as run:
             self.assertEqual("ok", hosts.invoke("claude", "small", "PROMPT", config))
         args, kwargs = run.call_args
         self.assertNotIn("PROMPT", args[0])
-        self.assertEqual("PROMPT", kwargs["input"])
-        self.assertEqual("utf-8", kwargs["encoding"])
-        self.assertNotIn("stdin", kwargs)
+        self.assertEqual("PROMPT", kwargs["input_text"])
 
     def test_windows_install_places_are_searched(self):
         appdata = self.root / "Roaming"
@@ -633,7 +632,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("npm install -g '@openai/codex'", text)
         self.assertIn("irm https://claude.ai/install.ps1 | iex", text)
         # an agent (no one at the keyboard) names the writer; it is never installed unasked
-        self.assertIn("param([string]$Writer = '', [switch]$NoStart)", text)
+        self.assertIn("param([ValidateSet('', 'codex', 'claude', 'both', 'none')][string]$Writer = '', [switch]$NoStart)", text)
         self.assertIn("[Console]::IsInputRedirected", text)
         # run by Claude Code or Codex: the writer it runs on, with no question
         self.assertIn("if ($env:CLAUDECODE) { return 'claude' }", text)
@@ -642,7 +641,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("claude = @('auth', 'login'); codex = @('login')", text)
         # Visaly starts at the end, once
         self.assertIn("Get-NetTCPConnection -LocalPort $port -State Listen", text)
-        self.assertIn("Start-Process -FilePath $starter", text)
+        self.assertIn("& $venvPython -m ja.desktop_launch | Out-Host", text)
         # double-click, and the one-step start on a computer with nothing yet
         cmd = (root / "Install Visaly.cmd").read_text(encoding="utf-8")
         self.assertIn('-ExecutionPolicy Bypass -File "%~dp0install.ps1"', cmd)

@@ -217,11 +217,11 @@ class ScriptContracts(unittest.TestCase):
         # Bit 51: any HTTP answer is not proof; identity build is.
         self.assertIn("Invoke-WebRequest", self.fix)
         self.assertIn(
-            "http://127.0.0.1:8765/api/filler/identity", self.fix)
+            "http://127.0.0.1:$port/api/filler/identity", self.fix)
         self.assertIn("--refresh-server", self.fix)
         self.assertIn(
             "PASS: Visaly server is answering at "
-            "http://127.0.0.1:8765 and proved this build.", self.fix)
+            "http://127.0.0.1:$port and proved this build.", self.fix)
         self.assertIn("visaly-launcher.log", self.fix)
         self.assertIn("Get-Content", self.fix)
         self.assertIn("-Tail 40", self.fix)

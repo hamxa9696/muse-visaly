@@ -92,7 +92,9 @@ def status():
     data = policy.load(folder)
     out["writer"] = data.get("writer")
     # a candidate set up earlier with `ja setup` or an agent is not asked again
-    wizard = bool(data.get("setup", {}).get("wizard"))
+    setup = data.get("setup")
+    setup = setup if isinstance(setup, dict) else {}
+    wizard = bool(setup.get("wizard"))
     steps = {
         "documents": checks["documents_ingested"],
         "answers": checks["answers_recorded"],
@@ -103,12 +105,12 @@ def status():
         # confirmed once in set-up; a later change is confirmed from the banner, not set-up again
         "knowledge": not wizard or knowledge_state(folder) == "confirmed" or
         (folder / "writer" / "kb-confirmed-items.json").is_file(),
-        "sending": not wizard or bool(data.get("setup", {}).get("sending_decided")) or
+        "sending": not wizard or bool(setup.get("sending_decided")) or
         policy.auto_submit_enabled(folder),
     }
     step = next((name for name, done in steps.items() if not done), None)
     return {**out, "started": True, "candidate": candidate, "steps": steps, "step": step,
-            "done": step is None, "skipped": bool(data.get("setup", {}).get("skipped")) and step is not None,
+            "done": step is None, "skipped": bool(setup.get("skipped")) and step is not None,
             "missing": apply_gap(folder), "answers": _answers(folder), "draft": draft(folder),
             "consent_text": policy.CONSENT_TEXT, "knowledge": knowledge_state(folder), **_filling(folder)}
 
@@ -138,15 +140,22 @@ def knowledge_state(folder):
     """'missing' (never organised), 'unconfirmed' (organised, or changed since the candidate last
     confirmed it) or 'confirmed'. Every CV and letter is written only from a confirmed one."""
     path = folder / "writer" / "kb.yaml"
-    if not path.is_file():
+    if not path.is_file() or path.is_symlink():
         return "missing"
     try:
         import yaml  # noqa: PLC0415
 
-        kb = yaml.safe_load(path.read_text("utf-8")) or {}
-    except (OSError, ValueError):
+        kb = yaml.safe_load(path.read_text("utf-8"))
+    except Exception:  # noqa: BLE001 - corrupt kb.yaml is "not organised", never a crash
         return "missing"
-    return "confirmed" if kb.get("confirmed") else "unconfirmed"
+    if not isinstance(kb, dict):
+        return "missing"
+    stamp = kb.get("confirmed")
+    if not isinstance(stamp, dict) or not stamp.get("digest"):
+        return "unconfirmed"
+    from ..writer import kb as kbmod  # noqa: PLC0415
+
+    return "confirmed" if stamp["digest"] == kbmod.content_digest(kb) else "unconfirmed"
 
 
 def apply_gap(folder):
@@ -167,7 +176,9 @@ def skip():
     if not folder:
         raise ValueError("Write your name and email first: they make your private folder.")
     data = policy.load(folder)
-    data.setdefault("setup", {})["skipped"] = True
+    if not isinstance(data.get("setup"), dict):
+        data["setup"] = {}
+    data["setup"]["skipped"] = True
     policy.save(folder, data)
     return status()
 
@@ -177,9 +188,43 @@ def resume():
     _, folder = current()
     if folder:
         data = policy.load(folder)
-        data.setdefault("setup", {})["skipped"] = False
+        if not isinstance(data.get("setup"), dict):
+            data["setup"] = {}
+        data["setup"]["skipped"] = False
         policy.save(folder, data)
     return status()
+
+
+def _known_email(folder):
+    for path in (folder / "onboarding" / "setup-answers.json",
+                 folder / "onboarding" / "sources" / "onboarding-answers.json",
+                 folder / "answers.json"):
+        try:
+            data = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("email"), str) \
+                and data["email"].strip():
+            return data["email"].strip().casefold()
+    return None
+
+
+def _candidate_for(name, email):
+    """The folder for this person: their own again when the email matches,
+    a fresh numbered folder when someone with the same name (same slug)
+    but a different email already has that folder — two people must never
+    be merged into one candidate's documents and answers."""
+    base = slug(name)
+    for counter in range(1, 1000):
+        candidate = base if counter == 1 else f"{base}-{counter}"
+        try:
+            folder = candidate_root(candidate)
+        except ValueError:
+            return candidate, candidate_root(candidate, create=True)
+        known = _known_email(folder)
+        if known is None or known == email.casefold():
+            return candidate, folder
+    raise ValueError("Too many candidates with that name on this computer.")
 
 
 def start(name, email):
@@ -188,8 +233,7 @@ def start(name, email):
         raise ValueError("Write your full name as it is on your CV.")
     if not EMAIL.fullmatch(email):
         raise ValueError("Write the email address you apply with.")
-    candidate = slug(name)
-    folder = candidate_root(candidate, create=True)
+    candidate, folder = _candidate_for(name, email)
     with transaction(folder, create=True):
         pass  # creates the private database
     from .. import formdb  # noqa: PLC0415 - bundled form database (Bit 33)
@@ -215,17 +259,23 @@ def _write(path, value):
 def set_places(folder, places):
     """The candidate's preferred places (cities, or a region such as Scotland), changed on
     their own: the job search checks employers there first. Nothing else in the goals moves."""
-    places = list(dict.fromkeys(str(p).strip()[:60] for p in places if str(p).strip()))[:20]
+    places = list(dict.fromkeys(
+        str(p).strip()[:60] for p in places if isinstance(p, str) and p.strip()))[:20] \
+        if isinstance(places, (list, tuple)) else []
     for path in (onboard.workspace(folder) / onboard.ANSWERS_FILE,
                  folder / "onboarding" / "setup-answers.json"):
         try:
             data = json.loads(path.read_text("utf-8"))
         except (OSError, ValueError):
             continue
+        if not isinstance(data, dict):
+            continue
         data["target_cities"] = places
         _write(path, data)
     data = policy.load(folder)
-    data.setdefault("targets", {})["cities"] = places
+    if not isinstance(data.get("targets"), dict):
+        data["targets"] = {}
+    data["targets"]["cities"] = places
     policy.save(folder, data)
     return places
 
@@ -236,7 +286,9 @@ def set_countries(folder, countries):
     from .. import places  # noqa: PLC0415
 
     known = places.COUNTRY_NAMES
-    countries = list(dict.fromkeys(str(c).strip().upper() for c in countries))
+    countries = list(dict.fromkeys(
+        str(c).strip().upper() for c in countries if isinstance(c, str))) \
+        if isinstance(countries, (list, tuple)) else []
     countries = [c for c in countries if c in known]
     if not countries:
         raise ValueError("Pick at least one country you want to work in.")
@@ -246,11 +298,15 @@ def set_countries(folder, countries):
             data = json.loads(path.read_text("utf-8"))
         except (OSError, ValueError):
             continue
+        if not isinstance(data, dict):
+            continue
         data["target_countries"] = countries
         _write(path, data)
     data = policy.load(folder)
-    data.setdefault("dashboard", {})["countries"] = countries
-    data.setdefault("discovery", {})["countries"] = countries
+    for section in ("dashboard", "discovery"):
+        if not isinstance(data.get(section), dict):
+            data[section] = {}
+        data[section]["countries"] = countries
     if isinstance(data.get("targets"), dict):  # the goals stay in step with the search
         data["targets"]["countries"] = countries
     policy.save(folder, data)
@@ -261,9 +317,11 @@ def _answers(folder):
     for path in (onboard.workspace(folder) / onboard.ANSWERS_FILE,
                  folder / "onboarding" / "setup-answers.json"):
         try:
-            return json.loads(path.read_text("utf-8"))
+            data = json.loads(path.read_text("utf-8"))
         except (OSError, ValueError):
             continue
+        if isinstance(data, dict):
+            return data
     return {}
 
 
@@ -278,9 +336,14 @@ def answers(body):
     _, folder = current()
     if not folder:
         raise ValueError("Start with your name and email.")
+    if not isinstance(body, dict):
+        raise ValueError("Start with your name and email.")
     known = _answers(folder)
     languages = {}
-    for item in body.get("languages") or []:
+    raw_languages = body.get("languages")
+    for item in raw_languages if isinstance(raw_languages, list) else []:
+        if not isinstance(item, dict):
+            continue
         code = str(item.get("code", "")).strip().lower()
         level = str(item.get("level", "")).strip().upper()
         if code and level:
@@ -308,10 +371,14 @@ def answers(body):
         "target_countries": countries,
         "target_cities": _list(body.get("target_cities")),
         "role_families": families,
-        "needs_sponsorship": {"default": bool(body.get("needs_sponsorship", True))},
-        "willing_to_relocate": bool(body.get("willing_to_relocate", True)),
+        # only an explicit boolean counts; anything else keeps the safe side
+        "needs_sponsorship": {"default": body.get("needs_sponsorship")
+                              if isinstance(body.get("needs_sponsorship"), bool) else True},
+        "willing_to_relocate": body.get("willing_to_relocate")
+        if isinstance(body.get("willing_to_relocate"), bool) else True,
         "notice_period": str(body.get("notice_period") or "1 month").strip(),
-        "accept_privacy_notices": bool(body.get("accept_privacy_notices", True)),
+        # privacy notices are accepted only when the candidate said so
+        "accept_privacy_notices": body.get("accept_privacy_notices") is True,
         "sensitive_answers": {k: "Prefer not to say" for k in ("gender", "ethnicity", "disability")},
     }
     if body.get("earliest_start"):
@@ -376,9 +443,13 @@ def draft(folder):
         profile = json.loads((folder / "confirm" / f"{digest}.json").read_text("utf-8"))
     except (OSError, ValueError, KeyError):
         return None
+    if not isinstance(profile, dict):
+        return None
     evidence = profile.get("evidence") or {}
-    evidence = list(evidence.values()) if isinstance(evidence, dict) else list(evidence)
-    roles = {e["id"]: e for e in evidence if e.get("type") == "role"}
+    evidence = list(evidence.values()) if isinstance(evidence, dict) else \
+        evidence if isinstance(evidence, list) else []
+    evidence = [e for e in evidence if isinstance(e, dict)]
+    roles = {e["id"]: e for e in evidence if e.get("type") == "role" and e.get("id")}
     return {
         "digest": digest,
         "name": profile.get("name"),
@@ -392,8 +463,11 @@ def draft(folder):
                   for r in roles.values()],
         "other": [e.get("description") for e in evidence
                   if e.get("type") not in ("role", "achievement")][:12],
-        "titles": [t for p in profile.get("positionings", [])
-                   for t in (p.get("titles", []) if isinstance(p, dict) else [p])][:8],
+        "titles": [t for p in (profile.get("positionings")
+                               if isinstance(profile.get("positionings"), list) else [])
+                   for t in (p.get("titles", []) if isinstance(p, dict)
+                             and isinstance(p.get("titles"), list) else [p])
+                   if isinstance(t, str)][:8],
     }
 
 
@@ -428,11 +502,15 @@ def sending(auto):
     _, folder = current()
     if not folder:
         raise ValueError("Start with your name and email.")
-    if auto:
+    if auto is True:  # only an explicit True is consent to send automatically
         policy.set_submission(folder, "auto", consent=True)
-    else:
+    elif auto is False:
         policy.set_submission(folder, "review")
+    else:
+        raise ValueError("Choose automatic sending or review first.")
     data = policy.load(folder)
-    data.setdefault("setup", {})["sending_decided"] = state.now()
+    if not isinstance(data.get("setup"), dict):
+        data["setup"] = {}
+    data["setup"]["sending_decided"] = state.now()
     policy.save(folder, data)
     return status()

@@ -10,7 +10,7 @@
 // comes from core.js so popup, options and the worker never disagree.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit52-1";
+const BUILD = "bit53-1";
 // Script-alive proof, set before anything else can fail: if this line
 // never replaces "starting…", Chrome is running an old/broken copy and
 // the app's Repair button is the next click.
@@ -75,6 +75,9 @@ const directPermission = async () => {
 // One banner shape everywhere: big title, plain reason, bold next click.
 const fillBanner = (banner, tone, title, detail, next) => {
   banner.className = "banner " + (tone || "info");
+  const failed = tone === "failure";
+  banner.setAttribute("role", failed ? "alert" : "status");
+  banner.setAttribute("aria-live", failed ? "assertive" : "polite");
   banner.hidden = false;
   banner.textContent = "";
   for (const [cls, text] of [["banner-title", title],
@@ -129,9 +132,11 @@ const showPermission = (permission, status) => {
   $("continue").disabled = !ux.continue.enabled;
   $("continue").textContent = ux.continue.label;
   $("continue").title = ux.continue.why || "";
+  $("continue-why").textContent = ux.continue.show && ux.continue.enabled
+    ? "" : ux.continue.why || "";
   return ux;
 };
-const showSummary = (status, scroll) => {
+const showSummary = (status, scroll, fresh) => {
   if (!status || !lastUx) return;
   $("done-title").textContent = lastUx.summary.title.replace(/^✓ /, "");
   $("done-detail").textContent = lastUx.summary.detail;
@@ -140,7 +145,7 @@ const showSummary = (status, scroll) => {
   const lines = [
     status.paired && status.reachable
       ? "✓ Code saved — Visaly answered on number " + status.port +
-        " just now."
+        (fresh ? " just now." : " when last checked.")
       : "Code: not checked yet — step 1 above finishes that.",
     "Allow: " + (status.permission ? status.permission.label : "unknown"),
     "Visaly in Chrome build " + (status.build || "") + ".",
@@ -186,7 +191,7 @@ const refresh = async (autoAdvance) => {
   if (autoAdvance && ux && ux.autoAdvance) {
     // Allow just landed during the flow: move on by itself — to the
     // summary when the code is done, otherwise to the code step.
-    if (status.paired && status.reachable) showSummary(status, true);
+    if (status.paired && status.reachable) showSummary(status, true, true);
     else {
       $("step-code").scrollIntoView({block: "nearest"});
       $("token").focus({preventScroll: true});
@@ -208,7 +213,7 @@ const refresh = async (autoAdvance) => {
   const status = await refresh(false);
   if (status && status.paired && status.reachable && lastUx &&
       (lastUx.autoAdvance || status.permission.state === "declined")) {
-    showSummary(status, false);  // returning set-up: proof, no scroll yank
+    showSummary(status, false, true);  // returning set-up: fresh check, no scroll yank
   }
   if (status && status.paired && status.reachable) {
     showBanner("result", "success",
@@ -225,7 +230,16 @@ const refresh = async (autoAdvance) => {
       "check your saved code again, or paste a fresh code first.");
   }
 })();
+for (const id of ["token", "port"]) {
+  $(id).addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !$("save").disabled) {
+      event.preventDefault();
+      $("save").click();
+    }
+  });
+}
 $("save").addEventListener("click", async () => {
+  if ($("save").disabled) return;
   const port = Number($("port").value);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) {
     const bad = core.pairingResult("bad-port", {});
@@ -236,11 +250,17 @@ $("save").addEventListener("click", async () => {
   const banner = showBanner("result", checking.tone, checking.title,
                             checking.detail, checking.next);
   $("save").disabled = true;
+  $("save").setAttribute("aria-busy", "true");
+  $("token").disabled = true;
+  $("port").disabled = true;
   banner.scrollIntoView({block: "nearest"});
   // The raw paste goes to the worker, which cleans it (spaces, line
   // breaks, quotes) before checking. Nothing is written to storage here.
   const reply = await ask({op: "pair", code: $("token").value, port: port}, 45000);
   $("save").disabled = false;
+  $("save").removeAttribute("aria-busy");
+  $("token").disabled = false;
+  $("port").disabled = false;
   const result = reply && reply.title ? reply : core.pairingResult("error", {});
   const resultBanner = showBanner("result", result.tone, result.title,
                             result.detail, result.next);
@@ -269,7 +289,7 @@ $("save").addEventListener("click", async () => {
     $("saved-hint").hidden = false;
     const status = await refresh(false);
     if (status && lastUx && lastUx.autoAdvance) {
-      showSummary(status, true);
+      showSummary(status, true, true);
     } else if (!status || !status.permission ||
                status.permission.state !== "granted") {
       $("step-allow").classList.add("next-step");
@@ -298,8 +318,18 @@ const request = async (want) => {
       "Diagnostic code (safe to send to support): " +
       core.checkDiagnostic("allow-request", {build: BUILD}));
   }, 10000);
-  const granted = await requestPromise;
+  const granted = await core.bounded(() => requestPromise, 60000, null);
   clearTimeout(slow);
+  if (granted === null) {
+    showBanner("grant-result", "failure", "Chrome did not answer.",
+      "Visaly waited a full minute and Chrome's Allow box never " +
+      "finished. Nothing was changed.",
+      "Next click: “Allow Visaly on employer sites” again. If " +
+      "Chrome's box appears late and you click Allow, this page " +
+      "updates by itself.");
+    await refresh(false);
+    return;
+  }
   await ask({op: "permission-asked", declined: !granted});
   $("step-allow").classList.remove("next-step");
   $("grant-result").hidden = true;
@@ -320,30 +350,51 @@ $("grant-all").addEventListener("click", () => request(
 $("grant-tabs").addEventListener("click", () => request(
   {permissions: ["tabs"]}));
 $("decline").addEventListener("click", async () => {
+  if ($("decline").disabled) return;
+  $("decline").disabled = true;
   await ask({op: "permission-asked", declined: true});
   $("grant-result").hidden = true;
   await refresh(false);  // declined: Fill-this-tab fallback + Continue
   $("continue").focus({preventScroll: false});
 });
-$("continue").addEventListener("click", () => {
+$("continue").addEventListener("click", async () => {
+  if ($("continue").disabled) return;
   if (lastUx && lastUx.continue.action === "code") {
     $("step-code").scrollIntoView({block: "nearest"});
     $("token").focus({preventScroll: true});
-  } else {
-    showSummary(lastStatus, true);
+    return;
   }
+  $("continue").disabled = true;
+  $("continue").setAttribute("aria-busy", "true");
+  const status = await refresh(false);
+  $("continue").disabled = false;
+  $("continue").removeAttribute("aria-busy");
+  if (status) showSummary(status, true, true);
+  else if (lastStatus) showSummary(lastStatus, true, false);
 });
 $("done-close").addEventListener("click", () => {
   window.close();
   setTimeout(() => { $("done-close-hint").hidden = false; }, 400);
 });
 $("show-log").addEventListener("click", async () => {
+  if ($("show-log").disabled) return;
+  $("show-log").disabled = true;
   const reply = await ask({op: "error-log"});
-  const entries = (reply && reply.entries) || [];
+  $("show-log").disabled = false;
   $("log").hidden = false;
+  if (!reply || !Array.isArray(reply.entries)) {
+    $("log").textContent =
+      "Visaly could not read the list just now. That does not mean " +
+      "it is empty. Click “Show the list” to try again.";
+    return;
+  }
+  const entries = reply.entries.filter((e) => e && typeof e === "object");
   $("log").textContent = entries.length
-    ? entries.map((e) => new Date(e.at).toLocaleString() + "  " +
-        e.kind + "  " + e.detail).join("\n")
+    ? entries.map((e) => {
+        const when = new Date(e.at);
+        return (Number.isNaN(when.getTime()) ? "Time unknown" : when.toLocaleString()) +
+          "  " + String(e.kind || "note") + "  " + String(e.detail || "");
+      }).join("\n")
     : "Nothing here yet.";
 });
 // Granted in Chrome's settings mid-flow: auto-advance. Revoked mid-flow:
@@ -352,8 +403,14 @@ chrome.permissions.onAdded.addListener(() => refresh(true));
 chrome.permissions.onRemoved.addListener(() => refresh(false));
 
 document.getElementById("copy-help")?.addEventListener("click", async () => {
-  const words = "Set up Visaly in my Chrome for me. Read AGENTS.md and docs/SETUP-FOR-AGENTS.md in the Visaly project and follow them. Do every technical step yourself. Show me each click only I can make, one at a time, in super simple words: click “Get the folder ready” (Visaly makes a folder on my computer; it is named Visaly-extension), pick my Chrome profile if Visaly asks, click “Open Manage extensions in my Chrome”, turn ON “Developer mode” (top right corner), click “Load unpacked” (top left; a window opens), pick the folder named Visaly-extension and click “Select Folder” one time, the Visaly app shows me a code here on its screen, in the highlighted box, so I can click “Copy the code”, then go to the extension page Chrome opened for me, paste the code in the box there and click “Check and save code”, wait for the big green “Code saved” message (if it is red, read me the reason and the next click it shows), then click “Allow Visaly on employer sites” and Allow, then click Continue when it appears. Never ask me for a password, code or technical detail.";
+  const words = "Set up Visaly in my Chrome for me. Read AGENTS.md and docs/SETUP-FOR-AGENTS.md in the Visaly project and follow them. Do every technical step yourself. Show me each click only I can make, one at a time, in super simple words: click “Get the folder ready” (Visaly makes a folder on my computer; it is named Visaly-extension), pick my Chrome profile if Visaly asks, click “Open Manage extensions in my Chrome”, turn ON “Developer mode” (top right corner), click “Load unpacked” (top left; a window opens), pick the folder named Visaly-extension and click “Select” on a Mac (or “Select Folder” on Windows) one time, the Visaly app shows me a code here on its screen, in the highlighted box, so I can click “Copy the code”, then go to the extension page Chrome opened for me, paste the code in the box there and click “Check and save code”, wait for the message “✓ Code saved. Visaly is answering.” (if it is red, read me the reason and the next click it shows), then click “Allow Visaly on employer sites” and Allow, then click the Continue button Visaly shows (its words may say “Continue to the code step” or “Continue with Fill this tab”). Never ask me for a password, code or technical detail.";
   const out = document.getElementById("copy-result");
+  const button = document.getElementById("copy-help");
+  if (button.disabled) return;
+  button.disabled = true;
   try { await navigator.clipboard.writeText(words); out.textContent = "Copied — paste it to Claude Code or Codex."; }
-  catch { out.textContent = words; }
+  catch {
+    out.textContent = "Copy did not work. Select these words and copy them yourself: " + words;
+    out.style.userSelect = "all";
+  } finally { button.disabled = false; }
 });

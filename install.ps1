@@ -1,4 +1,4 @@
-# Rolecraft / Visaly installer for Windows 10 and 11 (the same steps as install.sh).
+# Visaly installer for Windows 10 and 11 (the same steps as install.sh).
 # Double-click "Install Visaly.cmd" in this folder, or run:
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1 [-Writer codex|claude|both|none] [-NoStart]
 # It installs what is missing (Python with winget, the writer you pick), opens the writer's
@@ -7,7 +7,7 @@
 #   -Writer  which writer to install when none is ready. Not given: asked in a window; when
 #            Claude Code or Codex runs this, the writer it runs on; otherwise skipped.
 #   -NoStart do not start Visaly at the end.  JA_NO_AUTO_INSTALL=1: install no system software.
-param([string]$Writer = '', [switch]$NoStart)
+param([ValidateSet('', 'codex', 'claude', 'both', 'none')][string]$Writer = '', [switch]$NoStart)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
@@ -71,6 +71,10 @@ function Install-WithWinget([string]$id, [string[]]$extra = @()) {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return $false }
     Write-Host "Installing $id with winget (Windows' own app installer)..."
     & winget install -e --id $id --silent --accept-package-agreements --accept-source-agreements @extra | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "winget could not install $id (see above)." -ForegroundColor Yellow
+        return $false
+    }
     Update-SessionPath
     return $true
 }
@@ -78,7 +82,7 @@ function Install-WithWinget([string]$id, [string[]]$extra = @()) {
 $python = Find-Python
 if (-not $python -and (Install-WithWinget 'Python.Python.3.12' @('--scope', 'user'))) { $python = Find-Python }
 if (-not $python) {
-    Stop-Install ("Rolecraft requires Python 3.11 or later. Install it from https://www.python.org/downloads/ " +
+    Stop-Install ("Visaly requires Python 3.11 or later. Install it from https://www.python.org/downloads/ " +
         "(tick 'Add python.exe to PATH'), then run this installer again.") 1
 }
 Write-Host "Using Python: $python"
@@ -119,19 +123,25 @@ if (Test-Path -LiteralPath $venv) {
         Stop-Install "Existing virtual environment is outside this installer's ownership: $venv"
     }
 }
-& $python -m venv $venv
+Write-Host 'Step 1 of 4: making the Python folder Visaly uses...'
+& $python -m venv "$venv"
 if ($LASTEXITCODE -ne 0) { Stop-Install 'Python could not create the virtual environment.' 1 }
 New-Item -ItemType File -Force (Join-Path $venv '.rolecraft-managed') | Out-Null
 $venvPython = Join-Path $venv 'Scripts\python.exe'
+Write-Host 'Step 2 of 4: installing Visaly and its parts (a few minutes)...'
 & $venvPython -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { Write-Host 'pip could not be updated; continuing with the pip that is there.' -ForegroundColor Yellow }
 & $venvPython -m pip install -e "$root[render,web]"
-if ($LASTEXITCODE -ne 0) { Stop-Install 'Installing Rolecraft failed (see the messages above).' 1 }
+if ($LASTEXITCODE -ne 0) { Stop-Install 'Installing Visaly failed (see the messages above).' 1 }
 
 # --- the browser that prints PDFs and opens filled forms
 $chromiumFile = Join-Path $venv 'rolecraft-chromium'
 if ($env:JA_CHROMIUM) {
-    $chosen = (Get-Command $env:JA_CHROMIUM -ErrorAction Stop).Source
-    $env:JA_CHROMIUM = $chosen
+    $foundChromium = Get-Command $env:JA_CHROMIUM -ErrorAction SilentlyContinue
+    if (-not $foundChromium) {
+        Stop-Install 'JA_CHROMIUM names a browser that is not on this computer. Fix it or unset it, then run this again.'
+    }
+    $env:JA_CHROMIUM = $foundChromium.Source
 }
 # Visaly's own form window needs Playwright's Chromium (Google Chrome no longer loads a helper
 # from a folder), so it is installed even when JA_CHROMIUM names another browser for PDFs.
@@ -139,12 +149,14 @@ if ($env:JA_CHROMIUM) {
 # Microsoft Store (the Codex or Claude app) sees a private copy of %LOCALAPPDATA%, where the
 # browser cannot be found by Visaly or started by Windows. Visaly looks here first.
 if (-not $env:PLAYWRIGHT_BROWSERS_PATH) { $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $venv 'ms-playwright' }
+Write-Host 'Step 3 of 4: installing the browser part Visaly fills forms with...'
 & $venvPython -m playwright install chromium
 if ($LASTEXITCODE -ne 0) { Stop-Install 'The browser part could not be downloaded. Check the internet connection and run this again.' 1 }
 
 $env:PYTHONUTF8 = '1'
+Write-Host 'Step 4 of 4: checking everything works...'
 & (Join-Path $venv 'Scripts\ja.exe') doctor --render
-if ($LASTEXITCODE -ne 0) { Stop-Install 'Rolecraft is installed but its check failed (see above).' 1 }
+if ($LASTEXITCODE -ne 0) { Stop-Install 'Visaly is installed but its check failed (see above).' 1 }
 if ($env:JA_CHROMIUM) { Set-Content -LiteralPath $chromiumFile -Value $env:JA_CHROMIUM -Encoding UTF8 }
 
 # --- the candidate data folder (private to this Windows user by default)
@@ -179,10 +191,21 @@ $visaly = Join-Path $venv 'Scripts\visaly.exe'
 $starterText = "@echo off`r`n$marker`r`ntitle Visaly - keep this window open while you use Visaly`r`n" +
     "set PYTHONUTF8=1`r`n`"$visaly`"`r`n"
 Set-Content -LiteralPath $starter -Value $starterText -Encoding ASCII -NoNewline
+$shortcutOk = $true
 try {
     $desktop = [Environment]::GetFolderPath('Desktop')
     $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut((Join-Path $desktop 'Visaly.lnk'))
+    $linkPath = Join-Path $desktop 'Visaly.lnk'
+    if (Test-Path -LiteralPath $linkPath) {
+        $existing = $shell.CreateShortcut($linkPath)
+        $ours = ($existing.TargetPath -eq (Join-Path $venv 'Start Visaly.cmd')) -or
+            ($existing.TargetPath -eq (Join-Path $venv 'Scripts\pythonw.exe') -and
+             $existing.Arguments -like "*$(Join-Path $root 'scripts\launch_desktop.pyw')*")
+        if (-not $ours) {
+            Stop-Install "A desktop shortcut named Visaly already exists and does not start this copy of Visaly: $linkPath. Move it, then run this again."
+        }
+    }
+    $link = $shell.CreateShortcut($linkPath)
     # Official launcher: starts the server once, records the launch,
     # opens the dashboard once in its own app-mode window in the
     # chosen Chrome profile (Edge only when Chrome is absent; no
@@ -220,10 +243,13 @@ try {
             Write-Host 'PASS: desktop button uses the Visaly icon.'
         }
     } else {
+        $shortcutOk = $false
         Write-Host 'The desktop button was made, but could not be proved right. Run Fix and Start Visaly.' -ForegroundColor Yellow
     }
 } catch {
-    Write-Host "No desktop shortcut was made. Start Visaly with: $starter"
+    if ($_.Exception.Message -like '*already exists and does not start*') { throw }
+    $shortcutOk = $false
+    Write-Host "No desktop shortcut was made. Start Visaly with: $starter" -ForegroundColor Yellow
 }
 
 # --- PATH for the user (not the whole computer)
@@ -240,13 +266,25 @@ $env:PYTHONIOENCODING = 'utf-8'
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $asked = -not $env:CI -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
 
-function Get-Writers { (& $venvPython -m ja.writer_check --json | Out-String | ConvertFrom-Json) }
+function Get-Writers {
+    try {
+        $json = & $venvPython -m ja.writer_check --json | Out-String
+        if ($LASTEXITCODE -ne 0 -or -not $json.Trim()) { throw 'writer check failed' }
+        return ($json | ConvertFrom-Json)
+    } catch {
+        Write-Host 'The writing-helper check did not finish. The Writer step in Visaly will check again.' -ForegroundColor Yellow
+        return [pscustomobject]@{ ready = @(); writers = [pscustomobject]@{
+            codex = [pscustomobject]@{ found = $false; signed_in = $null; path = $null }
+            claude = [pscustomobject]@{ found = $false; signed_in = $null; path = $null } } }
+    }
+}
 
 function Install-Writer([string]$name) {
     if ($name -eq 'claude') {  # the official installer: no Node.js needed
         Write-Host 'Installing Claude Code (the official installer from claude.ai)...'
         # in a PowerShell of its own, so nothing it does can end this installer
         & $ps -NoProfile -ExecutionPolicy Bypass -Command 'irm https://claude.ai/install.ps1 | iex' | Out-Host
+        if ($LASTEXITCODE -ne 0) { Write-Host 'Claude Code could not be installed (see above). The Writer step in Visaly shows how.' -ForegroundColor Yellow }
     } else {
         if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { Install-WithWinget 'OpenJS.NodeJS.LTS' | Out-Null }
         if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
@@ -255,6 +293,7 @@ function Install-Writer([string]$name) {
         }
         Write-Host 'Installing Codex (npm install -g @openai/codex)...'
         & npm install -g '@openai/codex' | Out-Host
+        if ($LASTEXITCODE -ne 0) { Write-Host 'Codex could not be installed (see above). The Writer step in Visaly shows how.' -ForegroundColor Yellow }
     }
     Update-SessionPath
 }
@@ -291,7 +330,7 @@ $signIn = @{ claude = @('auth', 'login'); codex = @('login') }
 if (-not @($writers.ready).Count -and -not $env:CI -and $pick -ne 'none') {
     foreach ($name in @('codex', 'claude')) {
         $item = $writers.writers.$name
-        if (-not $item.found -or $item.signed_in -ne $false) { continue }
+        if (-not $item.found -or $item.signed_in -eq $true) { continue }
         if ($pick -and $pick -notin @($name, 'both')) { continue }
         $exe = $item.path -replace "'", "''"
         $line = "Write-Host 'Sign in to $name in the browser page that opens, then close this window.'; & '$exe' $($signIn[$name] -join ' ')"
@@ -304,18 +343,36 @@ if (-not @($writers.ready).Count -and -not $env:CI -and $pick -ne 'none') {
 # --- start Visaly. Bit 51: a copy already running must be THIS build,
 # proved by identity; an old own server is restarted for you, a
 # foreign program on the port is never closed.
-$port = if ($env:VISALY_PORT) { $env:VISALY_PORT } else { '8765' }
+$port = 8765
+if ($env:VISALY_PORT) {
+    if ($env:VISALY_PORT -notmatch '^\d+$' -or
+        [int]$env:VISALY_PORT -lt 1024 -or [int]$env:VISALY_PORT -gt 65535) {
+        Stop-Install "VISALY_PORT must be a number between 1024 and 65535 (got: $env:VISALY_PORT)."
+    }
+    $port = [int]$env:VISALY_PORT
+}
 $env:PYTHONPATH = Join-Path $root 'src'
 & $venvPython -m ja.desktop_launch --refresh-server | Out-Host
 $refreshed = ($LASTEXITCODE -eq 0)
 $running = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+$partial = -not $shortcutOk
 if ($NoStart -or $env:CI) {
-    Write-Host 'Rolecraft is installed. Double-click Visaly on your desktop to start it in its own window.' -ForegroundColor Green
+    Write-Host 'Visaly is installed. Double-click Visaly on your desktop to start it in its own window.' -ForegroundColor Green
 } elseif ($running -and $refreshed) {
-    Write-Host "Rolecraft is installed. Visaly is running at http://127.0.0.1:$port on this update." -ForegroundColor Green
+    Write-Host "Visaly is installed. Visaly is running at http://127.0.0.1:$port on this update." -ForegroundColor Green
 } elseif ($running) {
-    Write-Host "Rolecraft is installed, but the old Visaly still running could not be restarted for you. Close the Visaly window, then double-click Visaly on your desktop." -ForegroundColor Yellow
+    $partial = $true
+    Write-Host "Visaly is installed, but the old Visaly still running could not be restarted for you. Close the Visaly window, then double-click Visaly on your desktop." -ForegroundColor Yellow
 } else {
-    Start-Process -FilePath $starter -WorkingDirectory $root -WindowStyle Hidden
-    Write-Host "Rolecraft is installed. Visaly is starting in its own window (not a browser tab); next time double-click Visaly on your desktop." -ForegroundColor Green
+    # Proof, not a claim: the official launcher starts the server,
+    # proves it answers, opens the window once, and exits nonzero
+    # when any of that fails.
+    & $venvPython -m ja.desktop_launch | Out-Host
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "Visaly is installed and open in its own window (not a browser tab); next time double-click Visaly on your desktop." -ForegroundColor Green
+    } else {
+        $partial = $true
+        Write-Host "Visaly is installed, but it did not start. Double-click Visaly on your desktop, or run Fix and Start Visaly." -ForegroundColor Yellow
+    }
 }
+if ($partial) { exit 1 }

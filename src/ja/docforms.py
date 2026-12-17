@@ -37,9 +37,20 @@ from .portal import input_key
 SIGNATURE = re.compile(
     r"signature|sign (below|here|and date)|signed by|e-?sign\b", re.IGNORECASE)
 LEGAL = re.compile(
-    r"declaration|declare that|i (agree|confirm|understand|acknowledge|certify)|"
-    r"consent|acknowledg|terms and conditions|criminal|convict|"
-    r"legal(ly)? (agree|confirm|declare)|initials?\b", re.IGNORECASE)
+    r"declaration|declare|i (agree|confirm|understand|acknowledge|certify|"
+    r"accept|consent|declare)|agree to|consent to|consent|acknowledg|"
+    r"certif|terms and conditions|terms of (use|service)|criminal|convict|"
+    r"legal(ly)? (agree|confirm|declare|binding)|initials?\b|"
+    r"sign(ature|ed)? (below|here|and date)|e-?sign", re.IGNORECASE)
+# Park variants (H12): the same candidate-only things in a document's own
+# words or field names ("BankAccountNumber", "OTP_code", "I_Agree").
+PARK_VARIANTS = re.compile(
+    r"\b(bank|sort code|iban|routing|account (number|holder)|payment|"
+    r"card number|credit card|debit card|cvv|tax (code|id|number)|"
+    r"national insurance|social security|passport (number|no)|"
+    r"national id|share code|date of birth|birth date|dob|"
+    r"assessment|test|coding|work sample|case study|exam|quiz)\b",
+    re.IGNORECASE)
 PLACEHOLDER = re.compile(
     r"\{\{\s*([^{}]{2,120}?)\s*\}\}|\[\s*([A-Za-z][^\[\]]{1,80}?)\s*\]|"
     r"_{4,}|(?<=\s)X{3,}(?=\s|$)")
@@ -55,17 +66,30 @@ def _humanise(name):
 
 def park_reason(field):
     """Why this field is the candidate's alone, or '' if Visaly may fill it."""
-    label = str(field.get("label") or "")
+    label = screening._spaced_words(str(field.get("label") or ""))
+    section = screening._spaced_words(str(field.get("section") or ""))
+    if screening.never_touch(label, field):
+        return screening.NEVER_TOUCH_WHY
     adjacent_why = adjacent.park_reason(
-        field, adjacent.classify(field.get("section") or "", [label]))
+        {**field, "label": label, "section": section},
+        adjacent.classify(section, [label]))
     if adjacent_why:
         return adjacent_why
     if field.get("type") == "signature" or SIGNATURE.search(label):
         return "signature: only you can sign this — Visaly never signs for you"
+    if screening.another_person(label, section):
+        return screening.ANOTHER_PERSON_WHY
+    if screening.automation_check(label, field.get("options")):
+        return ("a question about who is filling this in: only you can "
+                "answer it")
+    if PARK_VARIANTS.search(label) or PARK_VARIANTS.search(section):
+        return ("sensitive details (bank, payment, identity or an "
+                "assessment): type these yourself — Visaly never fills, "
+                "keeps or shares them")
     if screening.sensitive_category(input_key(label)):
         return ("a personal/diversity question: yours to answer on this "
                 "document, never filled or kept by Visaly")
-    if LEGAL.search(label):
+    if LEGAL.search(label) or LEGAL.search(section):
         return ("a legal declaration or consent: read it and answer it "
                 "yourself — Visaly never agrees or declares for you")
     if field.get("readonly"):
@@ -79,8 +103,17 @@ def _resolve_fields(fields, facts, *, host=None, invoker=None):
     parked_by_id). Duplicate labels share one answer, as on a web form;
     each duplicate is still dispositioned separately in the ledger."""
     parked, ask = {}, []
+    contexts = {}
+    for field in fields:
+        contexts.setdefault(input_key(field["label"]), set()).add((
+            input_key(field.get("section") or ""), field.get("type"),
+            tuple(input_key(o) for o in field.get("options") or [])))
     for field in fields:
         reason = park_reason(field)
+        if not reason and len(contexts.get(input_key(field["label"]), ())) > 1:
+            reason = ("the same question words in a different part of the "
+                      "document: only you can say whether it asks the "
+                      "same thing")
         if reason:
             parked[field["id"]] = reason
         else:

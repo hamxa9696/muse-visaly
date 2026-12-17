@@ -57,7 +57,7 @@ globalThis.VisalyExtCore = (() => {
         "buttons below still work, and “Fill this tab” still works.";
     } else if (https && tabs) {
       state = "granted";
-      label = "✓ Done. Visaly can work on employer sites.";
+      label = "✓ Done. Visaly can work on employer sites (secure sites).";
       detail = "Forms fill as they open. Visaly can see tab names, " +
         "so it knows which form is where.";
     } else if (https && !tabs) {
@@ -119,7 +119,7 @@ globalThis.VisalyExtCore = (() => {
           tone: "success", showChoices: false, showDecline: false,
           autoAdvance: true,
           title: "✓ Done. Allow is on.",
-          detail: "Visaly can work on employer sites and see tab " +
+          detail: "Visaly can work on secure employer sites and see tab " +
                   "names, so forms fill as they open. There is " +
                   "nothing left to allow.",
           next: paired
@@ -135,10 +135,14 @@ globalThis.VisalyExtCore = (() => {
                          "explains how to undo it.")},
           continue: cont(true, paired ? "Continue" :
                                       "Continue to the code step"),
-          summary: {title: "✓ You are set up.",
-                    detail: "Code saved and checked, Allow on: forms " +
-                            "fill as they open. You check every " +
-                            "answer and press Submit yourself."}});
+          summary: {title: paired ? "✓ You are set up." : "Allow is on. One step left.",
+                    detail: paired
+                      ? "Code saved and checked, Allow on: forms " +
+                        "fill as they open on secure employer sites. " +
+                        "You check every answer and press Submit yourself."
+                      : "Allow is on. Your code is not in yet — " +
+                        "paste it in the code step so Visaly can " +
+                        "fill forms for you."}});
       case "partial-https":
         return Object.assign(base, {
           tone: "success", autoAdvance: true,
@@ -157,10 +161,14 @@ globalThis.VisalyExtCore = (() => {
           showDecline: false,
           continue: cont(true, paired ? "Continue" :
                                       "Continue to the code step"),
-          summary: {title: "✓ You are set up.",
-                    detail: "Code saved and checked, Allow on: forms " +
-                            "fill as they open. Tab names are off, " +
-                            "which is fine."}});
+          summary: {title: paired ? "✓ You are set up." : "Allow is on. One step left.",
+                    detail: paired
+                      ? "Code saved and checked, Allow on: forms " +
+                        "fill as they open on secure employer sites. " +
+                        "Tab names are off, which is fine."
+                      : "Allow is on. Your code is not in yet — " +
+                        "paste it in the code step so Visaly can " +
+                        "fill forms for you."}});
       case "partial-tabs":
         return Object.assign(base, {
           tone: "failure",
@@ -175,7 +183,8 @@ globalThis.VisalyExtCore = (() => {
             all: on("Employer sites without tab names."),
             tabs: off("Tab names are already allowed."),
             decline: on("Skip Allow and use “Fill this tab”.")},
-          continue: cont(true, "Continue with “Fill this tab”"),
+          continue: cont(true, paired ? "Continue with “Fill this tab”" :
+                                      "Continue to the code step"),
           summary: {title: "✓ You are set up — with “Fill this tab”.",
                     detail: "Allow is off, so Visaly fills a form " +
                             "only when you click “Fill this tab” in " +
@@ -217,7 +226,8 @@ globalThis.VisalyExtCore = (() => {
             all: on("Employer sites without tab names."),
             tabs: on("Tab names without employer sites."),
             decline: on("Keep Allow off and use “Fill this tab”.")},
-          continue: cont(true, "Continue with “Fill this tab”"),
+          continue: cont(true, paired ? "Continue with “Fill this tab”" :
+                                      "Continue to the code step"),
           summary: {title: "✓ You are set up — with “Fill this tab”.",
                     detail: "Allow is off, so Visaly fills a form " +
                             "only when you click “Fill this tab” in " +

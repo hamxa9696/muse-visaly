@@ -25,7 +25,7 @@ import hashlib
 import os
 import re
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 MAX_BYTES = 25 * 1024 * 1024  # a confirmation/offer copy, never a payload
 ALLOWED = {
@@ -81,13 +81,26 @@ def kind_of(label="", href=""):
     return "document"
 
 
+_CONSEQUENTIAL = re.compile(
+    r"\b(submit|send|apply|register|pay|payment|checkout|delete|withdraw|"
+    r"confirm|agree|consent|accept|declare|certify|acknowledge|continue|"
+    r"proceed|next|finish|complete|authori[sz]e|book|schedule|cancel|"
+    r"remove|upload|attach)\b|sign in|log in|sign up|"
+    r"\bsign(ature)?\b",
+    re.IGNORECASE)
+
+
 def is_download_control(label="", href="", download_attr=False):
     """A control Visaly may press to capture a copy: it names a download,
     print or copy, or carries the download attribute. Never a submit,
-    sign-in or payment control in disguise."""
+    sign-in or payment control in disguise, and never a consequential
+    label wearing download words (M9): "Download and submit", "Save a
+    copy and confirm", "Print and accept the offer" are not downloads,
+    whatever attribute they carry."""
     text = str(label or "")
-    if re.search(r"submit|send application|apply now|sign in|log in|"
-                 r"pay|checkout|delete|withdraw", text, re.I):
+    if _CONSEQUENTIAL.search(text):
+        return False
+    if re.match(r"\s*(javascript|data|vbscript):", str(href or ""), re.I):
         return False
     if download_attr:
         return True

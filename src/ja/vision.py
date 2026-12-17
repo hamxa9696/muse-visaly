@@ -51,13 +51,24 @@ NEVER = re.compile(
     r"verification code|security code|sign.?in|log.?in|two.factor|2fa|"
     r"gender|ethnic|race|disabilit|veteran|sexual orientation|religion|"
     r"criminal|convict|background check|referee|reference.{0,20}(?:name|email|phone)|"
-    r"emergency contact|next of kin",
+    r"emergency contact|next of kin|"
+    # H7: declaration/consent, assessment, payment/bank and date of
+    # birth are never vision-rescued or learned, in any wording
+    r"declaration|declare|consent|i agree|agree to|certify|acknowledge|"
+    r"terms and conditions|privacy (notice|policy)|"
+    r"assessment|\btest\b|coding|work sample|case study|exam|quiz|"
+    r"payment|card number|credit card|debit card|cvv|bank|sort code|"
+    r"iban|account number|date of birth|birth date|\bdob\b",
     re.IGNORECASE)
 # Ledger reason codes that mean "could not read it" (ledger.UNACCOUNTED minus
 # signature, which is the candidate's alone).
 RESCUABLE = {"disagreement", "uninspectable", "unread"}
-YES = {"yes", "true", "y", "agree", "i agree", "checked", "on"}
-NO = {"no", "false", "n", "disagree", "unchecked", "off"}
+# Yes is not "I agree" (H7): agreeing is a declaration, a different act
+# from answering yes, and the two never match each other.
+YES = {"yes", "true", "y", "checked", "on"}
+NO = {"no", "false", "n", "unchecked", "off"}
+_CONSENT_WORDS = re.compile(
+    r"\b(agree|consent|confirm|declare|certify|acknowledge|accept|terms)\b")
 
 
 def _key(text):
@@ -228,7 +239,21 @@ def _matches(option_text, answer):
     want, got = _key(answer), _key(option_text)
     if not want or not got:
         return False
-    if want == got or want in got.split() or got in want.split():
+    if want == got:
+        return True
+    if _CONSENT_WORDS.search(got) or _CONSENT_WORDS.search(want):
+        return False  # only the exact words above can agree/consent
+    if want in YES or got in YES or want in NO or got in NO:
+        # H7: a bare yes/no matches only short yes/no variants ("Yes
+        # please"), never a longer sentence that contains it; two
+        # different short variants both match, so the caller parks
+        # the ambiguity instead of guessing
+        short = lambda t: len(t.split()) <= 3
+        yesish = lambda t: t in YES or t.split()[0] in YES
+        noish = lambda t: t in NO or t.split()[0] in NO
+        return short(want) and short(got) and (
+            (yesish(want) and yesish(got)) or (noish(want) and noish(got)))
+    if want in got.split() or got in want.split():
         return True
     if want in YES and got in YES:
         return True
@@ -288,7 +313,8 @@ def plan_execution(proposal, answer):
         share = (value - low[0]) / (high[0] - low[0])
         point = {"x": low[1]["x"] + share * (high[1]["x"] - low[1]["x"]),
                  "y": low[1]["y"] + share * (high[1]["y"] - low[1]["y"])}
-        return {"action": "click", "point": point}
+        return {"action": "click", "point": point, "value": value,
+                "scale": [low[0], high[0]]}
     if kind == "text":
         return {"action": "type", "point": proposal["point"], "text": answer}
     return None
@@ -298,6 +324,10 @@ def learned_entry(entry, proposal, execution, crop):
     """The fingerprint record kept after a verified rescue: kind, the
     question's words (to recognise the same question), and the click as a
     share of the control's own box. No answer, no screenshot."""
+    if never((proposal or {}).get("label")) or never((entry or {}).get("label")):
+        return None
+    if not crop or not execution:
+        return None
     rect = entry.get("rect") or {}
     point = execution["point"]
     absolute_x = crop["x"] + point["x"] * crop["width"]
@@ -308,6 +338,10 @@ def learned_entry(entry, proposal, execution, crop):
         "kind": proposal["kind"],
         "label": proposal["label"][:200],
         "option": execution.get("option", ""),
+        **({"slider_value": execution["value"],
+            "slider_scale": execution.get("scale")}
+           if proposal["kind"] == "slider"
+           and execution.get("value") is not None else {}),
         "rel_x": round((absolute_x - (rect.get("x") or 0)) / width, 4),
         "rel_y": round((absolute_y - (rect.get("y") or 0)) / height, 4),
         "provenance": "vision",
@@ -322,6 +356,24 @@ def learned_execution(record, entry, answer):
         return None
     if never(record.get("label")) or never(entry.get("label")):
         return None
+    # Identity (H7): the same kit under a different meaningful question
+    # is a different control. An uninformative page label ("Yes No", a
+    # code name) cannot contradict the learned label; a real one must
+    # share its meaningful words with it.
+    here = _meaningful(entry.get("label"))
+    learned_words = _meaningful(record.get("label"))
+    if len(here) >= 2 and learned_words and not here & learned_words:
+        return None
+    if record.get("kind") == "slider":
+        # the learned click places one exact value; another value is a
+        # different place on the track and needs vision again
+        try:
+            want = float(re.sub(r"[^0-9.]", "", str(answer or "")))
+            kept = float(record.get("slider_value"))
+        except (TypeError, ValueError):
+            return None
+        if want != kept:
+            return None
     if record.get("kind") in ("choice", "rating", "dropdown"):
         if not _matches(record.get("option"), answer):
             return None

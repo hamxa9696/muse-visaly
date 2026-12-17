@@ -338,7 +338,11 @@ INSPECT = r"""() => {
 # back to Visaly, which reconciles them authoritatively before recording.
 LEDGER_JS = r"""(outcomes) => {
   outcomes = outcomes || {};
-  const filledLabels = new Set((outcomes.filled || []).map(x => String(x).toLowerCase()));
+  const filledCounts = {};
+  for (const x of outcomes.filled || []) {
+    const k = String(x).toLowerCase();
+    filledCounts[k] = (filledCounts[k] || 0) + 1;
+  }
   const reasons = outcomes.reasons || {};
   const squash = t => String(t || '').replace(/\s+/g, ' ').trim();
   const up = node => node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
@@ -644,13 +648,13 @@ LEDGER_JS = r"""(outcomes) => {
       }
     }
     if (entry.question && valuePresent(el)) entry.value_present = true;
-    if (entry.question && filledLabels.has(label.toLowerCase()) &&
+    if (entry.question && filledCounts[label.toLowerCase()] &&
         (['file', 'listbox', 'combobox', 'radio', 'checkbox'].includes(type) ||
          ['combobox', 'listbox', 'radio', 'checkbox', 'switch'].includes(role) ||
          ['listbox', 'menu'].includes(el.getAttribute('aria-haspopup') || '')))
-      entry.filled = true;
+      entry.filled_candidate = true;
     if (entry.question && reasons[label] && !entry.parked_reason)
-      entry.parked_reason = String(reasons[label]).slice(0, 300);
+      entry.parked_candidate = String(reasons[label]).slice(0, 300);
     if (inDom) add('dom', entry);
     if (inA11y) add('a11y', entry);
     if (inTab) add('tab', entry);
@@ -666,6 +670,12 @@ LEDGER_JS = r"""(outcomes) => {
       held.value_present = held.value_present || e.value_present;
       held.sensitive = held.sensitive || e.sensitive;
       held.filled = held.filled || e.filled;
+      held.filled_candidate = held.filled_candidate || e.filled_candidate;
+      held.parked_candidate = held.parked_candidate || e.parked_candidate;
+      held.parked_reason = held.parked_reason || e.parked_reason;
+      held.uninspectable = held.uninspectable || e.uninspectable;
+      held.signature = held.signature || e.signature;
+      held.honeypot = held.honeypot || e.honeypot;
       if (e.label && (!held.label ||
           (key.startsWith('group:phone:') && /country code|calling code/i.test(held.label)) ||
           (!key.startsWith('group:') && e.label.length > held.label.length)))
@@ -673,6 +683,39 @@ LEDGER_JS = r"""(outcomes) => {
       merged.set(key, held);
     }
   }
+  // H4: a label-keyed filled/reason outcome accounts duplicates only
+  // when its count matches the duplicate count exactly.
+  const labelTotals = {};
+  for (const e of merged.values()) {
+    const k = String(e.label || '').toLowerCase();
+    labelTotals[k] = (labelTotals[k] || 0) + 1;
+  }
+  for (const e of merged.values()) {
+    const k = String(e.label || '').toLowerCase();
+    if (e.filled_candidate && filledCounts[k] >= labelTotals[k]) e.filled = true;
+    if (e.parked_candidate && !e.parked_reason &&
+        (labelTotals[k] <= 1 || filledCounts[k] === undefined))
+      e.parked_reason = e.parked_candidate;
+    delete e.filled_candidate; delete e.parked_candidate;
+  }
+  const reasonCode = (reason) => {
+    const t = String(reason || '').toLowerCase();
+    if (/password|passcode|\botp\b|verification code|security code|one[- ]time|never types|never handles/.test(t)) return 'never_touch';
+    if (/captcha|robot check|human verification/.test(t)) return 'captcha';
+    if (/assessment|measures your own ability|take the test/.test(t)) return 'assessment';
+    if (/declaration|consent|never agrees|never declares|only you can tick/.test(t)) return 'declaration';
+    if (/bank|payment|card number|cvv|sort code|iban/.test(t)) return 'payment';
+    if (/another person|their details/.test(t)) return 'other_person';
+    if (/who is filling|human or|automation question/.test(t)) return 'automation';
+    if (/sensitive|diversity|personal question|identity or right-to-work/.test(t)) return 'sensitive';
+    if (/could not read|cannot read|needs your eyes|hidden on the page/.test(t)) return 'unread';
+    if (/signature|sign it|only you can sign/.test(t)) return 'signature';
+    if (/cannot look inside|could not look inside/.test(t)) return 'uninspectable';
+    if (/one way but not another/.test(t)) return 'disagreement';
+    if (/required box is still empty/.test(t)) return 'required_empty';
+    return 'left';
+  };
+  const DECLARATION = /\bi (confirm|declare|agree|consent|certify|understand|acknowledge|accept)\b|declaration|\bconsent\b|privacy (notice|policy)|terms (and|&|of)|i have read|truthful|accurate and complete|gdpr|data protection/i;
   const counts = {filled: 0, parked: 0, honeypot: 0, 'not-a-question': 0, uninspectable: 0};
   const parked = [];
   for (const e of merged.values()) {
@@ -680,9 +723,13 @@ LEDGER_JS = r"""(outcomes) => {
     if (e.honeypot) disposition = 'honeypot';
     else if (e.signature) { disposition = 'parked'; reason = 'this asks for a signature: only you can sign it'; code = 'signature'; }
     else if (!e.question) disposition = 'not-a-question';
-    else if (e.filled || e.value_present) disposition = 'filled';
+    else if (DECLARATION.test(e.label || '') && !e.filled) {
+      disposition = 'parked'; code = 'declaration';
+      reason = 'a declaration or consent: only you can tick this, if it is true';
+    }
     else if (e.uninspectable) { disposition = 'uninspectable'; reason = e.uninspectable; code = 'uninspectable'; }
-    else if (e.parked_reason) { disposition = 'parked'; reason = e.parked_reason; code = 'left'; }
+    else if (e.parked_reason) { disposition = 'parked'; reason = e.parked_reason; code = reasonCode(e.parked_reason); }
+    else if (e.filled || e.value_present) disposition = 'filled';
     else if ((e.disabled || e.readonly) && !e.required) disposition = 'not-a-question';
     else if (e.disabled || e.readonly) { disposition = 'parked'; reason = 'this box is switched off on the page: check it yourself'; code = 'disabled'; }
     else if ((e.expected || []).some(s => !e.sources.includes(s))) {
@@ -701,7 +748,7 @@ LEDGER_JS = r"""(outcomes) => {
                    // unreadable remainder only, never signature or sensitive
                    assistable: ['uninspectable', 'unread', 'disagreement'].includes(code) &&
                      !e.sensitive &&
-                     !/card number|credit card|cvv|bank account|payment|password|captcha|robot/i
+                     !/card number|credit card|cvv|bank|sort code|iban|payment|password|passcode|otp|verification code|security code|captcha|robot|declaration|consent|agree|certify|assessment|\btests?\b|coding|work sample|case study|date of birth|dob|signature/i
                        .test((e.label || '') + ' ' + (e.kit_hint || ''))});
   }
   const requiredUnaccounted = parked.filter(p => p.required).map(p => p.label);
@@ -710,7 +757,10 @@ LEDGER_JS = r"""(outcomes) => {
     required_unaccounted: requiredUnaccounted, parked: parked.slice(0, 20),
     complete: true, filled_ok: !requiredUnaccounted.length,
     submit_ok: !requiredUnaccounted.length &&
-      !parked.some(p => ['disagreement', 'uninspectable', 'signature'].includes(p.reason_code))};
+      !parked.some(p => ['disagreement', 'uninspectable', 'signature', 'unread',
+        'declaration', 'consent', 'assessment', 'sensitive', 'never_touch',
+        'payment', 'captcha', 'other_person', 'automation',
+        'required_empty'].includes(p.reason_code))};
   return {inventories, summary, parked};
 }"""
 
@@ -1434,30 +1484,43 @@ def _agree(answer, option):
 def option_match(options, answer):
     """The choice that answers `answer`, as the form writes it, or None. In order: the same
     words; a synonym (Yes/"Yes, I do", UK/United Kingdom, the ways of preferring not to
-    say); a choice that begins with the answer ("Yes" -> "Yes, I will require sponsorship")
-    or that the answer begins with; most words in common. A one-word answer other than yes or
+    say); a choice that begins with the answer (never a bare Yes/No into a
+    long consent/sponsorship sentence) or that the answer begins with;
+    most words in common. Exact duplicates park. A one-word answer other than yes or
     no is never found inside a longer choice ("Male" never becomes "Female"), and a choice that
     says the opposite is never taken. Ties are left to the AI (None)."""
     want = input_key(str(answer or ""))
     if not want:
         return None
     choices = [(o, input_key(str(o))) for o in options or [] if not _placeholder(o)]
-    for option, k in choices:
-        if k == want:
-            return option
+    exact = [option for option, k in choices if k == want]
+    if len(exact) > 1:
+        return None  # H10: exact duplicates are two controls; park
+    if exact:
+        return exact[0]
     group = _same_group(want)
     if group:
-        for option, k in choices:
-            if k in group:
-                return option
+        hits = [option for option, k in choices if k in group]
+        if len(hits) > 1:
+            return None
+        if hits:
+            return hits[0]
     variants = [want] + [v for v in (group or ()) if group not in (SAME[0], SAME[1]) and v != want]
 
     def unique(hits):
         hits = list(dict.fromkeys(hits))
         return hits[0] if len(hits) == 1 else None
 
+    # H10: a bare Yes/No never picks a long consent/sponsorship/
+    # authorisation sentence that merely starts with it
+    consequential = re.compile(
+        r"\b(agree|consent|confirm|declare|certify|acknowledge|accept|"
+        r"terms|sponsor\w*|visa|authori\w*|eligible|right to work|"
+        r"convict|criminal)\b")
     starts = [option for option, k in choices for v in variants
-              if k.startswith(v + " ") and _agree(want, k)]
+              if k.startswith(v + " ") and _agree(want, k)
+              and not (want in ("yes", "no", "y", "n")
+                       and len(k.split()) > 3 and consequential.search(k))]
     if starts:
         return unique(starts)
     within = [option for option, k in choices
@@ -1499,10 +1562,17 @@ def plan_step(fields, answers, documents, page_text, encountered=None):
     candidate's own words.
     """
     if callable(answers):
+        from . import adjacent as _adjacent, screening as _screening  # noqa: PLC0415
         visible = [
             {**f, "type": "select" if f["type"] in ("radio", "listbox") else f["type"]}
             for f in fields
             if f["type"] in FILLABLE - {"file"} and not inner(f)
+            # C1/H2: never-touch and assessment fields are not even
+            # shown to the resolver/AI
+            and not _screening.never_touch(f.get("label"), f)
+            and not _adjacent.park_reason(
+                f, _adjacent.classify(f.get("section") or "",
+                                      [f.get("label") or ""]))
         ]
         answers = answers(visible) if visible else {}
     indexed = {input_key(label): str(value).strip() for label, value in (answers or {}).items()}
@@ -1517,7 +1587,14 @@ def plan_step(fields, answers, documents, page_text, encountered=None):
         if encountered is not None:
             encountered.add(mark)
         item = {**field, "status": "unanswered"}
-        if kind == "file":
+        from . import adjacent as _adjacent, screening as _screening  # noqa: PLC0415
+
+        if _screening.never_touch(field.get("label"), field) or \
+                _adjacent.park_reason(
+                    field, _adjacent.classify(field.get("section") or "",
+                                               [field.get("label") or ""])):
+            pass  # C1/H2: parked, never filled from any answer source
+        elif kind == "file":
             wanted = upload_kind(field, fields, page_text)
             record = pick_document(field, wanted, documents) if wanted else None
             if record:
@@ -1775,8 +1852,13 @@ def add_repeat_blocks(page, fields, package):
 def entry_overrides(items, package):
     """Duplicate repeat-block labels take each entry's own value, in order:
     the second Employer box is the second job, not the first again."""
+    from . import adjacent as _adjacent, screening as _screening  # noqa: PLC0415
     counts = {}
     for item in items:
+        if _screening.never_touch(item.get("label"), item) or \
+                _adjacent.park_reason(item, _adjacent.classify(
+                    item.get("section") or "", [item.get("label") or ""])):
+            continue  # C1/H2: a repeat override never un-parks these
         for pattern, kind, attr in ENTRY_LABELS:
             if not pattern.search(item.get("label") or ""):
                 continue
@@ -1800,6 +1882,7 @@ AVOID = re.compile(  # never offered to the model, so never pressed on its word
     r"sign.?in|log.?in|sign.?up|register|account|linkedin|indeed|google|facebook|apple|seek|"
     r"xing|draft|save for|share|refer|back|previous|cancel|close|delete|remove|withdraw|"
     r"cookie|accept|decline|reject|privacy|terms|upload|attach|browse|choose|add another|"
+    r"agree|consent|declare|certify|payment|bank|password|"
     r"search|menu|language|"
     r"inlog|anmeld|einlog|registrier|connexion|connecter|inscri|iniciar ses|acceder|accedi|"
     r"zur.ck|terug|retour|volver|indietro|abbrechen|annuler|annuleren|cancelar", re.IGNORECASE)
@@ -1820,7 +1903,7 @@ CONTROLS = r"""(links) => {
 }"""
 
 
-def guided(page, looking_for, trace):
+def guided(page, looking_for, trace, progress=None, review=False):
     """No known button name matched: ask the model, once, which visible control it is.
 
     `looking_for` is "start" (opens the form) or "advance" (next step or the final send).
@@ -1844,6 +1927,13 @@ def guided(page, looking_for, trace):
     if label not in controls:
         return None
     kind = "start" if looking_for == "start" else "next" if pick.get("kind") == "next" else "submit"
+    if looking_for == "advance":
+        # C2: the model's word never reclassifies a submit-like button
+        # as a harmless Next (Continue/Proceed/Apply/Send/Confirm, or a
+        # Next on a final/review step, go through submit safeguards)
+        read = steps.nav_kind(label, progress, review)
+        if read in ("next", "submit"):
+            kind = read
     _, control = button(page, [label], roles=("button", "link") if kind == "start" else ("button",),
                         same_ok=kind == "start")
     if not control:
@@ -1852,24 +1942,46 @@ def guided(page, looking_for, trace):
     return label, control, kind
 
 
+def _filled_labels(items, unfilled):
+    """Filled labels with duplicates preserved, so the JS ledger can
+    require a count match before accounting duplicate labels (H4)."""
+    return [item["label"] for item in items
+            if item.get("status") in ("answer", "upload", "prefilled")
+            and item["label"] not in unfilled]
+
+
 def step_ledger(page, items, unfilled):
     """Completeness accounting for one walker step (Bit 2): three inventories
     of the page as it now stands, reconciled. Returns the ledger; a step with
     a required question unaccounted for, or a control Visaly could not read,
-    must not advance or submit."""
-    outcomes = {item["label"]: "filled" for item in items
-                if item.get("status") in ("answer", "upload", "prefilled")
-                and item["label"] not in unfilled}
-    outcomes.update({item["label"]: "verified" for item in items
-                     if item.get("type") == "vision"
-                     and item.get("status") == "answer"})
-    outcomes.update({label: "the page would not take Visaly's answer" for label in unfilled})
+    must not advance or submit. Accounting failure raises (C3)."""
+    grouped = {}
+    for item in items:
+        if item.get("type") == "vision" and item.get("status") == "answer":
+            value = "verified"
+        elif item.get("status") in ("answer", "upload", "prefilled") \
+                and item["label"] not in unfilled:
+            value = "filled"
+        elif item["label"] in unfilled:
+            value = "the page would not take Visaly's answer"
+        else:
+            continue
+        grouped.setdefault(item["label"], []).append(value)
+    # H4: duplicate labels travel as a list; the ledger applies it only
+    # when its duplicate count matches exactly
+    outcomes = {label: values[0] if len(values) == 1 else values
+                for label, values in grouped.items()}
     try:
-        got = page.evaluate(LEDGER_JS, {"filled": list(outcomes),
+        got = page.evaluate(LEDGER_JS, {"filled": _filled_labels(items, unfilled),
                                         "reasons": {k: v for k, v in outcomes.items()
-                                                    if v != "filled"}})
-    except Exception:  # noqa: BLE001 - accounting must not break a fill that worked
-        return None
+                                                    if isinstance(v, str)
+                                                    and v not in ("filled", "verified")}})
+    except Exception as error:  # noqa: BLE001
+        # C3: accounting that fails blocks advance/submit. A fill that
+        # cannot be accounted for is not a fill that worked.
+        raise ValueError(
+            "FORM_INCOMPLETE: Visaly could not check every box on this "
+            "step, so nothing was sent. Check the form yourself.") from error
     inventories = got.get("inventories") or {}
     # Bit 25: Chromium's real accessibility tree as a fourth witness, where
     # the walker has CDP. Absence is graceful — three witnesses judge.
@@ -2284,8 +2396,8 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
         if required_unfilled:
             raise ValueError("FORM_INCOMPLETE: the page would not take "
                              + "; ".join(required_unfilled)[:200])
-        accounted = step_ledger(page, items, unfilled)
-        if accounted is not None and not accounted["submit_ok"]:
+        accounted = step_ledger(page, items, unfilled)  # C3: failure raises
+        if not accounted["submit_ok"]:
             # Vision rescue (Bit 8): only the unread leftovers, after the
             # worker pass, bounded and verified. Rescued answers join the
             # step; anything the rescue reveals is filled in one more round.
@@ -2309,8 +2421,8 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
                     for i in todo:
                         if i.get("status") == "answer" and i["label"] not in still:
                             filled_answers[i["label"]] = i.get("value") or ""
-                accounted = step_ledger(page, items, unfilled) or accounted
-        if accounted is not None:
+                accounted = step_ledger(page, items, unfilled)
+        if True:
             trace.setdefault("ledger", []).append(accounted["summary"])
             if not accounted["submit_ok"]:
                 names = "; ".join(
@@ -2373,18 +2485,28 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
         if not next_control:
             submit_label, submit_control = button(page, recipe["submit"])
             if not submit_control:
-                pick = guided(page, "advance", trace)
+                pick = guided(page, "advance", trace,
+                              progress=progress, review=review_step)
                 if pick and pick[2] == "next":
                     next_label, next_control = pick[:2]
                 elif pick:
                     submit_label, submit_control = pick[:2]
-        if next_control and review_step and not submit_control:
-            # A final step whose only way on says "Continue": pressing it may
-            # send the application. That press is the candidate's.
-            raise ValueError(
-                "FORM_REVIEW: this looks like the review step and its only button "
-                f"says {next_label!r}, which may send the application, so Visaly "
-                "filled everything and did not press it. Check it and press it yourself.")
+        if next_control and steps.nav_kind(
+                next_label, progress, review_step) == "submit":
+            # C2: a submit-like Next (bare Continue/Proceed on a final or
+            # unmarked step, Next on a final/review step) never takes the
+            # Next path past the submit safeguards. On a review step the
+            # press is the candidate's; otherwise it is reclassified as
+            # the submit control and every safeguard below applies
+            # (ledger already checked, graph verdict, destination,
+            # robot-check recipe, begin() before the click).
+            if review_step:
+                raise ValueError(
+                    "FORM_REVIEW: this looks like the review step and its only button "
+                    f"says {next_label!r}, which may send the application, so Visaly "
+                    "filled everything and did not press it. Check it and press it yourself.")
+            submit_label, submit_control = next_label, next_control
+            next_label = next_control = None
         if next_control:
             before = fingerprint(page, fields)
             trace["next"].append(next_label)
@@ -2449,6 +2571,11 @@ def walk(page, package, answers, begin, recipe, *, permitted=None, wait_receipt=
             message = validation_message(page)
             raise ValueError("FORM_INCOMPLETE: the Submit control is disabled"
                              + (f" ({message})." if message else "."))
+        verdict = steps.graph_verdict(graph)  # M3: checked pre-submit
+        if not verdict["filled_ok"]:
+            raise ValueError(
+                "FORM_INCOMPLETE: " + "; ".join(verdict["reasons"])[:300]
+                + ", so nothing was sent.")
         action = submit_control.evaluate("b => (b.form && b.form.action) || ''")
         if permitted and action and not permitted(action):
             raise ValueError("FORM_DESTINATION: the form sends to another site.")

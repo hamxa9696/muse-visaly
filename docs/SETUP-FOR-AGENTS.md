@@ -69,7 +69,7 @@ person can copy to you if anything stops.
    app shows you a code here on this screen. The code is in the
    box below. Click 'Copy the code'. Go to the extension page.
    Chrome opened it for you. Paste the code in the box there.
-   Click Save." The code is shown in the Visaly app, in the
+   Click “Check and save code”." The code is shown in the Visaly app, in the
    highlighted box labelled "Your code — from the Visaly app",
    never in the extension; the extension page Chrome opened has
    an empty box labelled "Paste the code from the Visaly app

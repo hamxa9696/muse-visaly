@@ -53,9 +53,10 @@ type PictureKey = typeof PICTURES[number][0];
  * browser launch Visaly makes anywhere is recorded with time, caller
  * and arguments for the help-report button. */
 export default function ExtensionInstall({ onChange }: { onChange?: () => void } = {}) {
-  const { data, loading, reload } = useApi<Status>("/setup/extension", 3000);
+  const { data, error, loading, reload } = useApi<Status>("/setup/extension", 3000);
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [helpText, setHelpText] = useState<string | null>(null);
   const [placed, setPlaced] = useState<Placed | null>(null);
   const [loadConfirmed, setLoadConfirmed] = useState(false);
   const [picture, setPicture] = useState<PictureKey | null>(null);
@@ -64,9 +65,16 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   const [repairSteps, setRepairSteps] = useState<string[] | null>(null);
 
   const store = Boolean(data?.store_url);
-  const installed = Boolean(data?.installed);
+  const installedAny = Boolean(data?.installed);
+  // Installed in another profile is not installed for this person.
+  const installed = data?.chosen_profile
+    ? Boolean(data.installed_in_chosen) : installedAny;
+  const wrongProfile = Boolean(data?.chosen_profile && installedAny && !installed);
   const paired = Boolean(data?.paired);
-  const granted = data?.permission_state === "granted";
+  const perm = data?.permission_state;
+  const granted = perm === "granted";
+  const permDecided = ["granted", "partial-https", "partial-tabs",
+    "declined", "revoked"].includes(perm ?? "");
   const developerOn = data?.developer_mode === true || installed;
   const folderReady = Boolean(data?.folder_ready) || installed;
 
@@ -94,13 +102,16 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
     </section>
   );
 
-  if (installed && paired && granted && !data.repair_needed) return (
+  if (installed && paired && permDecided && !data.repair_needed) return (
     <section aria-label="Add Visaly to Chrome" className="card mb-4 p-6">
       <h2 className="flex items-center gap-2 text-2xl font-bold">
-        <Check className="size-6 text-emerald-600" />Done</h2>
+        <Check className="size-6 text-emerald-600" aria-hidden />Done</h2>
       <p className="mt-2 text-lg">✓ Done. Visaly is in your Chrome
         {data.chosen_profile ? ` (“${data.chosen_profile.name}”)` : ""}
-        {" "}and can work on employer sites.</p>
+        {" "}{granted || perm === "partial-https"
+          ? "and can work on employer sites (secure sites)."
+          : "and you chose “Fill this tab” instead of Allow. That works, one form at a time."}</p>
+      {perm === "partial-https" && <p className="mt-1 text-base text-muted">Tab names are off, which is fine.</p>}
       {data.server_build && (
         <p className="mt-1 text-base text-muted" role="status">
           ✓ Visaly app build {data.server_build} is answering
@@ -111,9 +122,15 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   if (!data.chrome_found && !installed) return (
     <section aria-label="Add Visaly to Chrome" className="card mb-4 p-6">
       <h2 className="text-2xl font-bold">Install Google Chrome first</h2>
-      <p className="mt-2 text-lg">Chrome is not on this computer yet.</p>
-      <button className="btn btn-primary mt-4 h-12 px-6 text-base"
-        onClick={() => reload()}>I installed Chrome — check again</button>
+      <p className="mt-2 text-lg">Chrome is not on this computer yet. Visaly's extension lives in Chrome, so this step needs it.</p>
+      <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-base">
+        <li>Download Chrome from <a className="font-semibold text-teal-800 underline" href="https://www.google.com/chrome/" target="_blank" rel="noreferrer">google.com/chrome</a>.</li>
+        <li>Install it and open it once.</li>
+        <li>Come back here and check again.</li>
+      </ol>
+      {error && <p className="mt-3 text-base text-rose-700" role="alert">Visaly could not check just now: {error}</p>}
+      <button className="btn btn-primary mt-4 h-12 px-6 text-base" disabled={loading}
+        onClick={() => reload()}>{loading ? "Checking…" : "I installed Chrome — check again"}</button>
     </section>
   );
 
@@ -121,19 +138,19 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   // This never opens Chrome.
   const prepare = async (body: Record<string, unknown>) => {
     if (busy) return;
-    setBusy(true);
+    setBusy("working");
     try {
       const result = await api<Placed>("/setup/extension/place", body);
       setPlaced(result);
       onChange?.(); await reload();
     } catch (e) { toast((e as Error).message, "error"); }
-    finally { setBusy(false); }
+    finally { setBusy(""); }
   };
 
   // The ONE explicit button that opens Chrome, once per click.
   const openChrome = async () => {
     if (busy) return;
-    setBusy(true);
+    setBusy("working");
     try {
       const result = await api<{ opened: boolean; already_open?: boolean; error?: string }>(
         "/setup/extension/open", { explicit_open: true });
@@ -143,27 +160,35 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         result.opened || result.already_open ? "ok" : "error");
       onChange?.(); await reload();
     } catch (e) { toast((e as Error).message, "error"); }
-    finally { setBusy(false); }
+    finally { setBusy(""); }
   };
 
   const copyForPaste = async () => {
+    if (busy) return;
+    setBusy("copy-path");
     try {
       const result = await api<{ copied: boolean; staged_folder: string }>(
         "/setup/extension/copy-path", {});
-      if (!result.copied && navigator.clipboard) {
-        await navigator.clipboard.writeText(result.staged_folder);
+      let copied = result.copied;
+      if (!copied && navigator.clipboard) {
+        try { await navigator.clipboard.writeText(result.staged_folder); copied = true; }
+        catch { copied = false; }
       }
-      toast(data.system === "mac"
-        ? "Copied. Now press Cmd+V in the window."
-        : "Copied. Now press Ctrl+V in the bottom box.", "ok");
+      toast(copied
+        ? (data.system === "mac"
+          ? "Copied. Now press Cmd+V in the window."
+          : "Copied. Now press Ctrl+V in the bottom box.")
+        : `Copy did not work. Pick the folder named Visaly-extension in Downloads yourself.`,
+        copied ? "ok" : "error");
     } catch (e) { toast((e as Error).message, "error"); }
+    finally { setBusy(""); }
   };
 
   // Step 1: make the folder on this computer, visibly. No download,
   // no upload, Chrome never opens.
   const prepareFolder = async () => {
     if (busy) return;
-    setBusy(true); setPrepareError(null);
+    setBusy("working"); setPrepareError(null);
     try {
       const result = await api<Placed>("/setup/extension/prepare-folder", {});
       if (result.folder_ready) {
@@ -179,12 +204,14 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         setPrepareError("Visaly could not make the folder. Try again, "
         + "or copy the help report.");
       toast((e as Error).message, "error");
-    } finally { setBusy(false); }
+    } finally { setBusy(""); }
   };
 
   // Only his click opens a file window, folder selected, so he can
   // see Visaly-extension exists before Chrome asks for it.
   const showFolder = async () => {
+    if (busy) return;
+    setBusy("show-folder");
     try {
       const result = await api<{ opened: boolean; error?: string }>(
         "/setup/extension/show-folder", { explicit_show: true });
@@ -194,13 +221,14 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         result.opened ? "ok" : "error");
       await reload();
     } catch (e) { toast((e as Error).message, "error"); }
+    finally { setBusy(""); }
   };
 
   // One-click repair: restage EVERY Visaly-extension folder, open
   // Manage extensions, show the exact remove + Load unpacked clicks.
   const repair = async () => {
     if (busy) return;
-    setBusy(true);
+    setBusy("working");
     try {
       const result = await api<Placed>("/setup/extension/repair",
         { explicit_repair: true });
@@ -212,15 +240,19 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         result.opened || result.already_open ? "ok" : "error");
       onChange?.(); await reload();
     } catch (e) { toast((e as Error).message, "error"); }
-    finally { setBusy(false); }
+    finally { setBusy(""); }
   };
 
   const copyHelpReport = async () => {
     const text = data.diagnostics ?? "No help report yet.";
     try {
       await navigator.clipboard.writeText(text);
+      setHelpText(null);
       toast("Copied. Send it to the person helping you.", "ok");
-    } catch { toast(text, "ok"); }
+    } catch {
+      setHelpText(text);
+      toast("Copy did not work. The help report is shown below — select it and copy it yourself.", "error");
+    }
   };
 
   const mac = data.system === "mac";
@@ -247,7 +279,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         <span className="flex flex-wrap items-center gap-2">
           <button className={folderReady ? "btn btn-ghost h-11 px-5 text-base"
               : "btn btn-primary h-12 px-6 text-base"}
-            disabled={busy} onClick={prepareFolder}>
+            disabled={!!busy} onClick={prepareFolder}>
             {busy ? <Spinner className="size-5" />
               : <FolderOpen className="size-5" />}
             {folderReady ? "Make the folder again" : "Get the folder ready"}</button>
@@ -273,7 +305,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
       action: (
         <span className="mt-2 grid gap-2 sm:grid-cols-2">
           {data.chrome_profiles.map((p) => (
-            <button key={p.directory} type="button" disabled={busy}
+            <button key={p.directory} type="button" disabled={!!busy}
               onClick={() => prepare({ profile_directory: p.directory })}
               className="flex min-h-16 items-center gap-3 rounded-2xl bg-white p-3 text-left ring-1 ring-line transition hover:ring-teal-400 focus-visible:ring-2 focus-visible:ring-teal-500">
               <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-full brand-gradient text-lg font-bold text-white">
@@ -286,12 +318,14 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   push({ key: "open",
     title: store ? "Click “Open Visaly in the Chrome Web Store”"
       : "Click “Open Manage extensions in my Chrome”",
-    line: developerOn || installed ? "✓ Done."
+    line: installed ? `✓ Chrome proof: Visaly is in ${profileName ? `your “${profileName}” profile` : "Chrome"}.`
+      : wrongProfile ? `Visaly is in a different Chrome profile, not “${profileName}”. Open this profile and add it here.`
+      : developerOn ? "✓ Chrome proof: Developer mode is on in this profile."
       : profileName ? `Your “${profileName}” profile opens.`
       : "Chrome opens.",
     done: developerOn || installed,
     action: (
-      <button className="btn btn-primary h-12 px-6 text-base" disabled={busy}
+      <button className="btn btn-primary h-12 px-6 text-base" disabled={!!busy}
         onClick={openChrome}>
         {busy ? <Spinner className="size-5" /> : <Chrome className="size-5" />}
         {store ? "Open Visaly in the Chrome Web Store"
@@ -300,6 +334,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   if (store) {
     push({ key: "add", title: "Click “Add to Chrome”",
       line: installed ? "✓ Done. Visaly is in Chrome."
+        : wrongProfile ? "Visaly is in a different profile. Add it in this profile too."
         : "Then click “Add extension”.", done: installed });
   } else {
     push({ key: "developer", title: "Turn ON “Developer mode”",
@@ -307,15 +342,16 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         : "Top right corner.", done: developerOn });
     push({ key: "load", title: "Click “Load unpacked”",
       line: installed ? "✓ Done. Visaly is in Chrome."
-        : loadConfirmed ? "✓ Done. A window opened."
+        : loadConfirmed ? "You said a window opened. Visaly ticks this when Chrome adds the folder."
         : "Top left. A window opens.",
-      done: installed || loadConfirmed,
+      done: installed,
       action: !installed && !loadConfirmed ? (
         <button className="btn btn-ghost h-11 px-5 text-base"
           onClick={() => { setLoadConfirmed(true); }}>
           A folder window opened</button>) : undefined });
     push({ key: "folder", title: "Click Downloads on the left. Pick Visaly-extension",
       line: installed ? "✓ Done. Chrome added Visaly."
+        : wrongProfile ? `Visaly is in a different profile. Pick Visaly-extension here too, then click “${selectLabel}”.`
         : `Pick the folder named Visaly-extension. Click “${selectLabel}” one time.`,
       help: installed ? undefined : mac
         ? "Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return."
@@ -328,13 +364,14 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
 
   push({ key: "pair",
     title: "Copy the code from the Visaly app. Paste it in the extension.",
-    line: paired ? "✓ Done. Your code worked." : "",
+    line: paired ? "✓ Done. Your code worked."
+      : "Your code is below. Paste it in the extension page, then click “Check and save code”.",
     lines: paired ? undefined : [
       "The Visaly app shows you a code here on this screen.",
       "The code is in the box below.",
       "Click “Copy the code”.",
       "Go to the extension page. Chrome opened it for you.",
-      "Paste the code in the box there. Click Save."],
+      "Paste the code in the box there. Click “Check and save code”."],
     done: paired,
     action: paired ? undefined : placed?.pairing ? (
       <span className="block">
@@ -354,13 +391,15 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
             <Copy className="size-4" />{codeCopied ? "Copied — copy again" : "Copy the code"}</button>
         </span>
       </span>) : (
-      <button className="btn btn-ghost h-11 px-5 text-base" disabled={busy}
+      <button className="btn btn-ghost h-11 px-5 text-base" disabled={!!busy}
         onClick={() => prepare({})}>Show my code</button>) });
 
   push({ key: "allow", title: "Click “Allow Visaly on employer sites”",
-    line: granted ? "✓ Done. Visaly can work on employer sites."
-      : "Then click Allow.",
-    done: granted });
+    line: granted ? "✓ Done. Visaly can work on employer sites (secure sites)."
+      : perm === "partial-https" ? "✓ Done. Visaly can work on secure employer sites. Tab names are off, which is fine."
+      : permDecided ? "✓ Done. You chose “Fill this tab” instead of Allow. That works, one form at a time."
+      : "Then click Allow. Or choose “Fill this tab” in the extension — that is a valid choice too.",
+    done: permDecided });
 
   const shown = picture ?? "developer";
 
@@ -376,10 +415,17 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
           ✓ Visaly app build {data.server_build} is answering
           on this computer. The extension must match it.</p>)}
 
+      {error && (
+        <p role="alert" className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-base text-amber-900 ring-1 ring-inset ring-amber-200">
+          Visaly could not check Chrome just now, so the ticks below may be out of date.{" "}
+          <button type="button" className="font-semibold underline" onClick={() => reload()}>Check again</button>
+        </p>)}
       {(data.repair_needed || repairSteps) && (
-        <div role="alert" className="mt-4 rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-300">
+        <div role="status" className="mt-4 rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-300">
           <p className="text-lg font-semibold">
-            Chrome is running an old copy of Visaly.</p>
+            {data.build_mismatch && data.seen_build
+              ? "Chrome is running an old copy of Visaly."
+              : "The Visaly-extension folder copy is old."}</p>
           <p className="mt-1 text-base">
             That is why buttons can do nothing or stay on “Checking…”.
             This app expects build {data.expected_build ?? "the new one"}
@@ -387,7 +433,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
             Repair fixes every Visaly-extension folder on this computer,
             then opens Chrome for the clicks only you can make.</p>
           <button className="btn btn-primary mt-3 h-12 px-6 text-base"
-            disabled={busy} onClick={repair}>
+            disabled={!!busy} onClick={repair}>
             {busy ? <Spinner className="size-5" /> : <Puzzle className="size-5" />}
             Repair Visaly in Chrome</button>
           {repairSteps && (
@@ -420,7 +466,12 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
                       <p key={line} className="mt-0.5 text-base">{line}</p>))
                   : <p className="mt-0.5 text-base">{row.line}</p>}
                 {row.help && <p className="mt-0.5 text-sm text-muted">{row.help}</p>}
-                {row.action && <div className="mt-3">{row.action}</div>}
+                {row.action && (row.state === "todo"
+                  ? <fieldset disabled className="mt-3">
+                      <legend className="mb-2 text-sm font-medium text-muted">Do the step above first — this opens after it.</legend>
+                      {row.action}
+                    </fieldset>
+                  : <div className="mt-3">{row.action}</div>)}
               </div>
             </div>
           </li>))}
@@ -442,11 +493,14 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
           aria-label="Picture showing where to click in Chrome"
           className="mt-3 overflow-hidden rounded-2xl ring-2 ring-teal-600/40">
           <figcaption className="bg-teal-700 px-4 py-2 text-base font-bold text-white">
-            {shown === "folder-ready"
-              ? "PICTURE — this folder is in your Downloads"
-              : shown === "pair"
-              ? "PICTURE — code in the Visaly app → box in the extension page"
-              : "PICTURE — do this in your Chrome window"}</figcaption>
+            {({ "folder-ready": "PICTURE — this folder is in your Downloads",
+                route: store ? "PICTURE — Add to Chrome in the Chrome Web Store" : "PICTURE — find Manage extensions in Chrome",
+                developer: "PICTURE — turn Developer mode ON, top right",
+                load: "PICTURE — click Load unpacked, top left",
+                folder: `PICTURE — pick Visaly-extension, then click ${selectLabel}`,
+                pair: "PICTURE — code in the Visaly app → box in the extension page → Check and save code",
+                allow: "PICTURE — Allow Visaly on employer sites",
+              } as Record<string, string>)[shown]}</figcaption>
           <div aria-hidden="true" className="pointer-events-none select-none">
             {shown === "folder-ready" && <FolderReadyPicture mac={mac} />}
             {shown === "route" && <RoutePicture />}
@@ -461,9 +515,21 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
           The picture never changes by itself. Click a name above to see another.</p>
       </div>
 
+      {helpText && (
+        <label className="mt-4 block text-base font-semibold">Help report — select and copy it
+          <textarea readOnly value={helpText} rows={8}
+            className="mt-2 w-full rounded-xl bg-white p-3 text-sm ring-1 ring-line"
+            onFocus={(e) => e.currentTarget.select()} />
+        </label>)}
       <details className="mt-6 rounded-2xl bg-canvas p-4">
         <summary className="cursor-pointer text-lg font-semibold">
-          “Load unpacked” did nothing?</summary>
+          {store ? "“Add to Chrome” did nothing?" : "“Load unpacked” did nothing?"}</summary>
+        {store ? (
+        <ul className="mt-3 list-disc space-y-1.5 pl-5 text-base">
+          <li>Are you in the Chrome profile you picked?</li>
+          <li>Did Chrome ask “Add extension”? Click <strong>Add extension</strong>.</li>
+          <li>If Chrome asks you to sign in: close that window. Do not sign in. Come back here.</li>
+        </ul>) : (
         <ul className="mt-3 list-disc space-y-1.5 pl-5 text-base">
           <li>Are you on <strong>Manage extensions</strong>?
             The page title says “Extensions”.</li>
@@ -475,11 +541,11 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
             The picture cannot be clicked.</li>
           <li>If Chrome asks you to sign in:
             close that window. Do not sign in. Come back here.</li>
-        </ul>
+        </ul>)}
         <div className="mt-4 flex flex-wrap gap-2">
-          <button className="btn btn-ghost h-11 px-5 text-base" disabled={busy}
+          <button className="btn btn-ghost h-11 px-5 text-base" disabled={!!busy}
             onClick={openChrome}>
-            <Chrome className="size-4" />Open Manage extensions in my Chrome</button>
+            <Chrome className="size-4" />{store ? "Open Visaly in the Chrome Web Store" : "Open Manage extensions in my Chrome"}</button>
           <button className="btn btn-ghost h-11 px-5 text-base"
             onClick={copyHelpReport}>
             <Copy className="size-4" />Copy help report</button>
@@ -496,11 +562,12 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
           Why do I click these?</summary>
         <p className="mt-2 max-w-xl">
           Chrome makes you click these yourself. No program can add
-          itself to Chrome. Developer mode is only a switch. You are
-          not becoming a developer. Visaly made the Visaly-extension
-          folder in your Downloads. You pick that folder, and Chrome
-          adds Visaly. Allow lets Visaly fill forms for you. You can
-          turn Allow off any time. You always press Submit yourself.</p>
+          itself to Chrome.{store
+            ? " You add Visaly from the Chrome Web Store in your own profile."
+            : " Developer mode is only a switch. You are not becoming a developer. Visaly made the Visaly-extension folder in your Downloads. You pick that folder, and Chrome adds Visaly."}
+          {" "}Allow lets Visaly fill forms for you on secure employer
+          sites. You can turn Allow off any time, or use “Fill this
+          tab” instead. You always press Submit yourself.</p>
       </details>
     </section>
   );
@@ -719,7 +786,7 @@ function PairPicture() {
           </Highlight>
           <p className="mt-4">
             <span className="rounded-full bg-[#1a73e8] px-4 py-2.5 text-base font-medium text-white">
-              Save</span></p>
+              Check and save code</span></p>
         </div>
       </div>
     </div>

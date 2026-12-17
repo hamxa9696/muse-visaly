@@ -53,7 +53,7 @@ def _clean_facts(raw):
     raw = raw if isinstance(raw, dict) else {}
     facts = {}
     citizenships = []
-    for item in raw.get("citizenships") or []:
+    for item in raw.get("citizenships") if isinstance(raw.get("citizenships"), list) else []:
         if isinstance(item, dict):
             code = _country(item.get("country"))
             name = str(item.get("nationality") or "").strip()
@@ -65,7 +65,7 @@ def _clean_facts(raw):
     facts["citizenships"] = citizenships
     facts["residence_country"] = _country(raw.get("residence_country"))
     permits = []
-    for item in raw.get("permits") or []:
+    for item in raw.get("permits") if isinstance(raw.get("permits"), list) else []:
         if not isinstance(item, dict):
             continue
         code = _country(item.get("country"))
@@ -76,7 +76,9 @@ def _clean_facts(raw):
             date.fromisoformat(expiry)  # raises on a bad date: asked, not guessed
         permits.append({"country": code, "kind": str(item.get("kind") or "work permit"),
                         "expiry": expiry or None,
-                        "work_allowed": item.get("work_allowed", True) is not False})
+                        # absent means a work permit as named; a stated
+                        # non-boolean ("false") must not read as allowed
+                        "work_allowed": item.get("work_allowed", True) is True})
     facts["permits"] = permits
     # True only when the candidate said so in words: "no visa or work permit anywhere else"
     facts["no_permits_elsewhere"] = raw.get("no_permits_elsewhere") is True
@@ -84,17 +86,21 @@ def _clean_facts(raw):
         value = str(raw.get(key) or "").strip()
         if value:
             facts[key] = value[:80]
+    targets = raw.get("target_countries")
     facts["target_countries"] = [c for c in
-                                 (_country(x) for x in raw.get("target_countries") or []) if c]
+                                 (_country(x) for x in
+                                  (targets if isinstance(targets, list) else [])) if c]
     licences = {}
-    for code, held in (raw.get("driving_licences") or {}).items():
+    held_map = raw.get("driving_licences")
+    for code, held in (held_map if isinstance(held_map, dict) else {}).items():
         code = _country(code)
         if code and isinstance(held, bool):
             licences[code] = held
     facts["driving_licences"] = licences
     stated = {}
+    stated_raw = raw.get("stated_answers")
     for key in ASK_ONLY:
-        value = str((raw.get("stated_answers") or {}).get(key) or "").strip()
+        value = str((stated_raw if isinstance(stated_raw, dict) else {}).get(key) or "").strip()
         if value:
             stated[key] = value[:120]
     facts["stated_answers"] = stated
@@ -124,10 +130,21 @@ def work_matrix(facts, today=None):
                         "confidence": 0.99,
                         "reasoning": f"You told us you are a citizen of {_place(code)}, "
                                      "so you can work there without sponsorship."}
+    # Several permits for one country merge: a currently valid one that
+    # allows work wins over an expired or no-work one, whichever order they
+    # were stated in; among valid ones the latest expiry speaks.
+    by_country = {}
     for permit in facts["permits"]:
-        code = permit["country"]
-        if code in matrix:
+        by_country.setdefault(permit["country"], []).append(permit)
+    for code, permits in by_country.items():
+        if code in matrix:  # citizenship already decides it
             continue
+        def rank(permit):
+            expiry = permit.get("expiry")
+            expired = bool(expiry and date.fromisoformat(expiry) < today)
+            valid = bool(permit.get("work_allowed")) and not expired
+            return (valid, expiry or "9999-12-31", not expired)
+        permit = max(permits, key=rank)
         expiry = permit.get("expiry")
         if expiry and date.fromisoformat(expiry) < today:
             matrix[code] = {"authorised": False, "needs_sponsorship": True,
@@ -269,20 +286,50 @@ def questions(facts, inferences=None, contradictions=()):
 
 
 def _fingerprint(item):
-    raw = json.dumps([item["key"], item["value"], item["reasoning"]],
-                     ensure_ascii=False, sort_keys=True)
+    # The effective value: an override is part of what was confirmed, so
+    # changing the correction after confirming changes the fingerprint.
+    raw = json.dumps([item["key"], item["value"], item["reasoning"],
+                      bool(item.get("overridden"))],
+                     ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _override_fits(item, value):
+    """A correction of the same kind as the inference it replaces: a boolean
+    answer stays boolean ("false" is not False), a words answer stays words."""
+    if isinstance(item["value"], bool):
+        return isinstance(value, bool)
+    if isinstance(item["value"], str):
+        return isinstance(value, str) and bool(value.strip())
+    return type(value) is type(item["value"])
+
+
+def _effective(data, today=None):
+    """Inferences with the candidate's corrections applied, before any
+    confirmation state is read from them."""
+    items = infer(data["facts"], today)["inferences"]
+    for item in items:
+        if item["key"] in data["overrides"] and _override_fits(
+                item, data["overrides"][item["key"]]):
+            item["value"] = data["overrides"][item["key"]]
+            item["overridden"] = True
+            item["source"] = "candidate"
+    return items
 
 
 def load(folder):
     path = Path(folder) / FILE
     try:
         data = json.loads(path.read_text("utf-8")) if path.is_file() else {}
-    except ValueError:
+    except (ValueError, OSError):
         data = {}
+    if not isinstance(data, dict):
+        data = {}
+    confirmed = data.get("confirmed")
+    overrides = data.get("overrides")
     return {"facts": _clean_facts(data.get("facts") or {}),
-            "confirmed": dict(data.get("confirmed") or {}),
-            "overrides": dict(data.get("overrides") or {})}
+            "confirmed": dict(confirmed) if isinstance(confirmed, dict) else {},
+            "overrides": dict(overrides) if isinstance(overrides, dict) else {}}
 
 
 def _save(folder, data):
@@ -296,13 +343,15 @@ def state(folder, today=None):
     """Facts, inferences with confirmation state, and the questions left."""
     data = load(folder)
     result = infer(data["facts"], today)
+    result["inferences"] = _effective(data, today)
     for item in result["inferences"]:
         item["fingerprint"] = _fingerprint(item)
-        item["confirmed"] = data["confirmed"].get(item["key"]) == item["fingerprint"]
+        # The candidate's own correction is their statement, not an
+        # inference: it is usable at once, and its fingerprint (above)
+        # binds that exact corrected value.
+        item["confirmed"] = bool(item.get("overridden")) or \
+            data["confirmed"].get(item["key"]) == item["fingerprint"]
         item["needs_confirmation"] = bool(item["sensitive"] and not item["confirmed"])
-        if item["key"] in data["overrides"]:
-            item["value"] = data["overrides"][item["key"]]
-            item["overridden"] = True
     result["facts"] = data["facts"]
     result["ready"] = not result["contradictions"]
     return result
@@ -312,10 +361,10 @@ def record_facts(folder, raw, today=None):
     """Save stated facts (merged). Confirmations whose inference value or
     reasoning changed are dropped, so a correction retracts dependents."""
     data = load(folder)
-    before = {i["key"]: _fingerprint(i) for i in infer(data["facts"], today)["inferences"]}
-    merged = {**data["facts"], **(raw or {})}
+    before = {i["key"]: _fingerprint(i) for i in _effective(data, today)}
+    merged = {**data["facts"], **(raw if isinstance(raw, dict) else {})}
     data["facts"] = _clean_facts(merged)
-    after = {i["key"]: _fingerprint(i) for i in infer(data["facts"], today)["inferences"]}
+    after = {i["key"]: _fingerprint(i) for i in _effective(data, today)}
     data["confirmed"] = {k: v for k, v in data["confirmed"].items()
                          if after.get(k) == v == before.get(k)}
     _save(folder, data)
@@ -324,8 +373,7 @@ def record_facts(folder, raw, today=None):
 
 def confirm(folder, keys, today=None):
     data = load(folder)
-    current = {i["key"]: _fingerprint(i)
-               for i in infer(data["facts"], today)["inferences"]}
+    current = {i["key"]: _fingerprint(i) for i in _effective(data, today)}
     for key in keys or []:
         if key in current:
             data["confirmed"][key] = current[key]
@@ -336,6 +384,9 @@ def confirm(folder, keys, today=None):
 def override(folder, key, value, today=None):
     """The candidate's correction wins over any inference, permanently."""
     data = load(folder)
+    for item in infer(data["facts"], today)["inferences"]:
+        if item["key"] == str(key) and not _override_fits(item, value):
+            raise ValueError("That correction does not fit the answer it replaces.")
     data["overrides"][str(key)] = value
     _save(folder, data)
     return state(folder, today)

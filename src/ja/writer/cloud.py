@@ -634,11 +634,25 @@ def share(usage, n):
 
 
 def by_job(answer, items):
-    """The answer's applications keyed by job_id; in order when the ids came back wrong."""
-    apps = [a for a in (answer.get("applications") or []) if isinstance(a, dict)]
-    found = {a.get("job_id"): a for a in apps}
-    if not all(i["job_id"] in found for i in items) and len(apps) == len(items):
-        found = {i["job_id"]: a for i, a in zip(items, apps, strict=True)}
+    """The answer's applications keyed by job_id, exact matches only.
+
+    An application whose id came back wrong, missing or duplicated is not
+    guessed into a job by position: that would send one employer's letter
+    to another. It simply has no answer, and the repair round re-asks."""
+    wanted = {i["job_id"] for i in items}
+    apps = answer.get("applications") if isinstance(answer, dict) else None
+    found, duplicated = {}, set()
+    for app in apps if isinstance(apps, list) else []:
+        if not isinstance(app, dict):
+            continue
+        job_id = app.get("job_id")
+        if job_id not in wanted:
+            continue
+        if job_id in found:
+            duplicated.add(job_id)
+        found[job_id] = app
+    for job_id in duplicated:
+        found.pop(job_id, None)
     return found
 
 

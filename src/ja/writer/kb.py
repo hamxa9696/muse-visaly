@@ -185,9 +185,12 @@ def assemble(result, profile, answers, current_title):
                 "description": item.get("text", ""),
                 "skills": sorted(set(tag(item.get("text", ""))) | set(cited_by)),
                 "extra": True,
+                "confirmed": False,  # found by the build: candidate confirms it
             }
         )
     unconfirmed = lambda items: [{**i, "confirmed": False} for i in items]
+    for fact in facts:
+        fact.setdefault("confirmed", True)  # from the confirmed profile
     return {
         "version": 1,
         "current_title": current_title,
@@ -297,19 +300,33 @@ def word_count(text):
 NARRATIVE = ("stories", "values", "motivation", "inferences")
 
 
+def _items(kb, key):
+    items = kb.get(key) if isinstance(kb, dict) else None
+    return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+
 def content_digest(kb):
-    """Fingerprint of what the candidate confirms: facts and narrative, without the flags."""
-    strip = lambda items: [{k: v for k, v in i.items() if k != "confirmed"} for i in items]
-    body = {key: strip(kb[key]) for key in ("facts", *NARRATIVE)}
-    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    """Fingerprint of what the candidate confirms: facts, narrative, answers
+    and title, without the confirmation flags themselves."""
+    kb = kb if isinstance(kb, dict) else {}
+    strip = lambda items: [{k: v for k, v in i.items() if k != "confirmed"}
+                           for i in items]
+    body = {key: strip(_items(kb, key)) for key in ("facts", *NARRATIVE)}
+    body["answers"] = kb.get("answers") if isinstance(kb.get("answers"), dict) else {}
+    body["gaps"] = kb.get("gaps") if isinstance(kb.get("gaps"), list) else []
+    body["current_title"] = kb.get("current_title")
+    return hashlib.sha256(
+        json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def confirm(path):
     """The candidate confirmed the review page: mark every item and record what was confirmed."""
     path = Path(path)
     base = yaml.safe_load(path.read_text("utf-8"))
-    for key in NARRATIVE:
-        for item in base[key]:
+    if not isinstance(base, dict):
+        raise ValueError("The knowledge base is unreadable; rebuild it first.")
+    for key in ("facts", *NARRATIVE):
+        for item in _items(base, key):
             item["confirmed"] = True
     base["confirmed"] = {
         "digest": content_digest(base),
@@ -324,18 +341,35 @@ def keep_confirmation(new, path):
     path = Path(path)
     if not path.is_file():
         return new
-    old = yaml.safe_load(path.read_text("utf-8")) or {}
-    stamp = old.get("confirmed")
-    if stamp and stamp["digest"] == content_digest(new):
-        for key in NARRATIVE:
-            for item in new[key]:
+    try:
+        old = yaml.safe_load(path.read_text("utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return new
+    stamp = old.get("confirmed") if isinstance(old, dict) else None
+    if isinstance(stamp, dict) and stamp.get("digest") == content_digest(new):
+        for key in ("facts", *NARRATIVE):
+            for item in _items(new, key):
                 item["confirmed"] = True
         new["confirmed"] = stamp
     return new
 
 
 def confirmed_only(kb):
-    """What a writer may use. Raises if the candidate has not confirmed the knowledge base."""
-    if not kb.get("confirmed"):
+    """What a writer may use. Raises if the candidate has not confirmed the
+    knowledge base, or if it changed since they confirmed it: the recorded
+    digest must match the content as it stands now, and only items marked
+    confirmed (facts included) are handed to a writer."""
+    stamp = kb.get("confirmed") if isinstance(kb, dict) else None
+    if not isinstance(stamp, dict) or not stamp.get("digest"):
         raise ValueError("KB_UNCONFIRMED: the candidate has not confirmed the knowledge base yet.")
-    return {**kb, **{key: [i for i in kb[key] if i.get("confirmed")] for key in NARRATIVE}}
+    if stamp["digest"] != content_digest(kb):
+        raise ValueError(
+            "KB_UNCONFIRMED: the knowledge base changed since the candidate "
+            "confirmed it; it needs confirming again.")
+    out = {**kb, **{key: [i for i in _items(kb, key) if i.get("confirmed") is True]
+                    for key in NARRATIVE}}
+    # Facts: profile facts in a legacy base carry no flag and are covered by
+    # the verified digest; anything explicitly unconfirmed (extra facts the
+    # build found, candidate edits not yet confirmed) stays out.
+    out["facts"] = [f for f in _items(kb, "facts") if f.get("confirmed") is not False]
+    return out

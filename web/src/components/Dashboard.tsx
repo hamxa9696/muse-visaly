@@ -33,11 +33,15 @@ const dayName = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString(
 
 /** Applications sent per day, the last two weeks. */
 export function SentChart({ stats }: { stats: Stats }) {
-  const days = stats.days;
+  const days = stats.days ?? [];
   const top = Math.max(4, ...days.map((d) => d.sent));
   const [hover, setHover] = useState<number | null>(null);
   const total = days.reduce((n, d) => n + d.sent, 0);
   const shown = hover === null ? null : days[hover];
+  if (!days.length) return (
+    <Panel title="Applications sent" note="Nothing sent yet" to="/applications" link="All applications" className="lg:col-span-2">
+      <p className="py-8 text-center text-sm text-muted">No applications have been sent yet. When Visaly sends one, it shows here by day.</p>
+    </Panel>);
   const W = 560, H = 160, gap = 6, bw = (W - gap * (days.length - 1)) / days.length;
   const ticks = [0, Math.round(top / 2), top];
   return (
@@ -45,9 +49,9 @@ export function SentChart({ stats }: { stats: Stats }) {
       <div>
         <div className="mb-2 h-5 text-right text-xs" aria-live="polite">
           {shown ? <><b className="text-sm">{shown.sent}</b> sent <span className="text-muted">on {dayName(shown.day)}</span></>
-            : <span className="text-faint">Point at a day to see its number</span>}
+            : <span className="text-faint">Point at a day, or tab to it, to see its number</span>}
         </div>
-        <svg viewBox={`0 -10 ${W + 28} ${H + 34}`} className="w-full" role="img" aria-label={`Applications sent per day: ${days.map((d) => `${dayName(d.day)} ${d.sent}`).join(", ")}`}>
+        <svg viewBox={`0 -10 ${W + 28} ${H + 34}`} className="w-full" role="group" aria-label={`Applications sent per day: ${days.map((d) => `${dayName(d.day)} ${d.sent}`).join(", ")}`}>
           {ticks.map((t) => {
             const y = H - (t / top) * H;
             return <g key={t}><line x1={28} x2={W + 28} y1={y} y2={y} stroke="#e2ebe8" strokeDasharray={t ? "3 4" : undefined} />
@@ -58,7 +62,17 @@ export function SentChart({ stats }: { stats: Stats }) {
             const x = 28 + i * (bw + gap);
             const first = i === 0 || new Date(`${d.day}T12:00:00`).getDay() === 1;
             return (
-              <g key={d.day} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+              <g key={d.day} tabIndex={0} role="img"
+                aria-label={`${dayName(d.day)}: ${d.sent} sent`}
+                onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
+                onFocus={() => setHover(i)} onBlur={() => setHover(null)}
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+                  e.preventDefault();
+                  const next = Math.min(days.length - 1, Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)));
+                  setHover(next);
+                  (e.currentTarget.parentElement?.children[next] as SVGElement | undefined)?.focus?.();
+                }}>
                 <rect x={x - gap / 2} y={0} width={bw + gap} height={H + 24} fill="transparent" />
                 {hover === i && <rect x={x - 2} y={0} width={bw + 4} height={H} rx={6} fill="#f0fdfa" />}
                 {h > 0 && <path d={`M${x},${H} v${-(h - 4)} q0,-4 4,-4 h${bw - 8} q4,0 4,4 v${h - 4} z`} fill={hover === null || hover === i ? BAR : BAR_SOFT} />}
@@ -88,7 +102,10 @@ export function Pipeline({ stats }: { stats: Stats }) {
       <ol className="flex flex-col gap-2.5">
         {steps.map((s, i) => {
           const before = i ? steps[i - 1].value : 0;
-          const rate = i && before ? Math.round((100 * s.value) / before) : null;
+          const rawRate = i && before ? Math.round((100 * s.value) / before) : null;
+          // Steps count different things over time, so a later step can
+          // exceed the one before; never show a rate over 100%.
+          const rate = rawRate !== null && rawRate <= 100 ? rawRate : null;
           return (
             <li key={s.label}>
               <Link to={s.to} className="group block rounded-lg" title={`${s.label}: ${s.value.toLocaleString()}`}>
@@ -98,14 +115,16 @@ export function Pipeline({ stats }: { stats: Stats }) {
                     {rate !== null && <span className="ml-1.5 text-faint">{rate}%</span>}</span>
                 </div>
                 <div className="mt-1 h-2 overflow-hidden rounded-full bg-canvas">
-                  <div className="h-2 rounded-full transition-[width] duration-700" style={{ width: `${Math.max(s.value ? 1.5 : 0, (100 * s.value) / top)}%`, background: BAR }} />
+                  <div className="h-2 rounded-full transition-[width] duration-700" style={{ width: `${Math.min(100, Math.max(s.value ? 1.5 : 0, (100 * s.value) / top))}%`, background: BAR }} />
                 </div>
               </Link>
             </li>
           );
         })}
       </ol>
-      <p className="mt-3 text-[11px] text-faint">The % is how many of the step before went on to this one.</p>
+      {steps.every((s) => !s.value)
+        ? <p className="mt-3 text-sm text-muted">Nothing here yet. Find jobs and this fills in step by step.</p>
+        : <p className="mt-3 text-[11px] text-faint">The % is how many of the step before went on to this one, where that can be worked out.</p>}
     </Panel>
   );
 }
@@ -120,6 +139,7 @@ export function Countries({ stats }: { stats: Stats }) {
         <span className="flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-sm" style={{ background: BAR }} />With a visa route</span>
         <span className="flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-sm" style={{ background: BAR_SOFT }} />Other jobs</span>
       </div>
+      {!rows.length && <p className="py-6 text-center text-sm text-muted">No jobs by country yet. Find jobs and the countries show here.</p>}
       <ul className="flex flex-col gap-2">
         {rows.map((r) => (
           <li key={r.country}>
@@ -127,8 +147,8 @@ export function Countries({ stats }: { stats: Stats }) {
               title={`${r.name}: ${r.total} jobs, ${r.with_route} with a visa route, ${r.new} new today`}>
               <span className="flex min-w-0 items-center gap-2 truncate"><span aria-hidden>{flag(r.country)}</span><span className="truncate group-hover:text-teal-700">{r.name}</span></span>
               <span className="flex h-2.5 overflow-hidden rounded-full bg-canvas" aria-hidden>
-                <span className="h-full" style={{ width: `${(100 * r.with_route) / top}%`, background: BAR }} />
-                <span className="h-full border-l-2 border-white" style={{ width: `${(100 * (r.total - r.with_route)) / top}%`, background: BAR_SOFT }} />
+                <span className="h-full" style={{ width: `${Math.min(100, (100 * Math.min(r.with_route, r.total)) / top)}%`, background: BAR }} />
+                <span className="h-full border-l-2 border-white" style={{ width: `${Math.min(100, (100 * Math.max(0, r.total - r.with_route)) / top)}%`, background: BAR_SOFT }} />
               </span>
               <span className="w-20 text-right text-xs tabular-nums"><b className="text-sm">{r.with_route}</b><span className="text-faint"> / {r.total}</span></span>
             </Link>
@@ -150,7 +170,7 @@ export function Replies({ stats }: { stats: Stats }) {
   ];
   const where = stats.by_country ?? [];
   return (
-    <Panel title="Replies" note={r.rate !== null ? `${r.rate}% of what you sent has an employer's answer` : "Employers usually answer in 1 to 3 weeks"} to="/replies" link="All replies">
+    <Panel title="Replies" note={r.rate !== null ? `${Math.min(100, Math.max(0, r.rate))}% of what you sent has an employer's answer` : "Employers usually answer in 1 to 3 weeks"} to="/replies" link="All replies">
       <div className="grid grid-cols-2 gap-2">
         {kinds.map((k) => (
           <div key={k.label} className="flex items-center gap-2.5 rounded-xl border border-line p-2.5">
@@ -159,6 +179,8 @@ export function Replies({ stats }: { stats: Stats }) {
           </div>
         ))}
       </div>
+      {!stats.applications.sent && !r.total && (
+        <p className="mt-3 text-sm text-muted">No replies yet, because nothing has been sent yet.</p>)}
       {where.length > 0 && (
         <>
           <h3 className="mb-2 mt-5 text-xs font-semibold text-muted">Where you applied</h3>

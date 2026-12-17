@@ -1,6 +1,5 @@
 import tempfile
 import unittest
-from pathlib import Path
 
 from ja.web import vault
 from ja.writer import feedback

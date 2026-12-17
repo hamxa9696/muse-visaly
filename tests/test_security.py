@@ -86,8 +86,11 @@ class MiddlewareTests(unittest.TestCase):
 
             return JSONResponse({"ok": True})
 
+        async def stream():
+            yield b"{}"
+
         request = SimpleNamespace(
-            method=method, headers=headers,
+            method=method, headers=headers, stream=stream,
             url=SimpleNamespace(path=path))
         return asyncio.run(app.local_only(request, call_next))
 

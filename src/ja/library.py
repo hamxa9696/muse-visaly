@@ -46,10 +46,26 @@ are kept, but Visaly does not read them.
 _lock = threading.Lock()
 
 
-def _place(source, target, made):
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if target.exists():
-        target.unlink()
+def _safe_parent(root, target):
+    """Create target's folders under root, refusing any planted symlink on
+    the way: a link inside Documents must never become a write path to the
+    rest of the candidate's computer."""
+    relative = target.parent.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("A folder in Documents is a link; refusing to write through it.")
+        current.mkdir(mode=0o700, exist_ok=True)
+    return target
+
+
+def _place(root, source, target, made):
+    if source.is_symlink() or not source.is_file():
+        return
+    _safe_parent(root, target)
+    if target.is_symlink() or target.exists():
+        target.unlink()  # the link itself, never what it points at
     try:
         os.link(source, target)
     except OSError:
@@ -57,8 +73,10 @@ def _place(source, target, made):
     made.append(str(target))
 
 
-def _write(target, text, made):
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _write(root, target, text, made):
+    _safe_parent(root, target)
+    if target.is_symlink():
+        target.unlink()
     target.write_text(text, "utf-8")
     target.chmod(0o600)
     made.append(str(target))
@@ -70,7 +88,9 @@ def _kind_of(folder, name, text):
     from .web.vault import FOLDERS, _kind  # noqa: PLC0415
 
     try:
-        given = json.loads((folder / "onboarding" / FOLDERS).read_text("utf-8")).get(name) or ""
+        folders = json.loads((folder / "onboarding" / FOLDERS).read_text("utf-8"))
+        given = folders.get(name) if isinstance(folders, dict) else ""
+        given = given if isinstance(given, str) else ""
     except (OSError, ValueError, AttributeError):
         given = ""
     kind = _kind(name, text)
@@ -79,7 +99,9 @@ def _kind_of(folder, name, text):
 
 def _answers_text(path):
     try:
-        answers = json.loads(path.read_text("utf-8")).get("answers") or {}
+        data = json.loads(path.read_text("utf-8"))
+        answers = data.get("answers") if isinstance(data, dict) else {}
+        answers = answers if isinstance(answers, dict) else {}
     except (OSError, ValueError, AttributeError):
         return ""
     lines = [f"{' '.join(str(q).split()).strip(' *')}\n  {' '.join(str(a).split())}"
@@ -91,37 +113,59 @@ def build(folder):
     """Bring the Documents folder up to date. Returns its path."""
     folder = Path(folder)
     root = folder / ROOT
+    if root.is_symlink():
+        raise ValueError("Documents is a link, not a local folder.")
     with _lock:
         root.mkdir(mode=0o700, exist_ok=True)
         manifest = root / MANIFEST
         try:
-            before = json.loads(manifest.read_text("utf-8"))
+            before = json.loads(manifest.read_text("utf-8")) \
+                if not manifest.is_symlink() else []
         except (OSError, ValueError):
             before = []
+        if not isinstance(before, list):
+            before = []
+        before = [entry for entry in before if isinstance(entry, str)]
         made = []
         # the candidate's own documents, by kind
         sources = folder / "onboarding" / "sources"
-        for original in sorted(sources.glob("*")) if sources.is_dir() else []:
-            if not original.is_file() or original.name.startswith("."):
+        for original in sorted(sources.glob("*")) \
+                if sources.is_dir() and not sources.is_symlink() else []:
+            if original.is_symlink() or not original.is_file() \
+                    or original.name.startswith("."):
                 continue
             text_file = sources.parent / f"{original.name}.txt"
-            text = text_file.read_text("utf-8", errors="replace")[:4000] if text_file.is_file() else ""
+            text = text_file.read_text("utf-8", errors="replace")[:4000] \
+                if text_file.is_file() and not text_file.is_symlink() else ""
             kind = _kind_of(folder, original.name, text)
             if kind == "notes":
                 continue
-            _place(original, root / "Your documents" / YOURS.get(kind, "Other") / original.name, made)
+            _place(root, original,
+                   root / "Your documents" / YOURS.get(kind, "Other") / original.name, made)
         # every application, under where it stands
         try:
             with transaction(folder) as connection:
                 report = tracking.report(connection)
-                countries = {row["id"]: (json.loads(row["job_json"]).get("country") or "")
-                             for row in connection.execute(
-                                 "SELECT a.id, j.job_json FROM applications a JOIN jobs j ON j.id = a.job_id")}
+                countries = {}
+                for row in connection.execute(
+                        "SELECT a.id, j.job_json FROM applications a "
+                        "JOIN jobs j ON j.id = a.job_id"):
+                    try:
+                        job = json.loads(row["job_json"])
+                    except ValueError:
+                        job = {}
+                    countries[row["id"]] = job.get("country") or "" \
+                        if isinstance(job, dict) else ""
         except (ValueError, OSError):
             report, countries = {"applications": []}, {}
-        for item in report["applications"]:
-            app = folder / "applications" / item["application_id"]
-            papers = [p for p in ("cv.pdf", "letter.pdf", "cv.docx", "letter.docx") if (app / p).is_file()]
+        for item in report.get("applications", []) if isinstance(report, dict) else []:
+            if not isinstance(item, dict) or not item.get("application_id"):
+                continue
+            app = folder / "applications" / str(item["application_id"])
+            if app.is_symlink():
+                continue
+            papers = [p for p in ("cv.pdf", "letter.pdf", "cv.docx", "letter.docx")
+                      if (app / p).is_file() and not (app / p).is_symlink()]
             if not papers:
                 continue
             stage = STAGES.get(item["status"], PREPARING)
@@ -132,22 +176,33 @@ def build(folder):
             home = root / "Applications" / stage / name
             for paper in papers:
                 readable = naming.display_name(app / paper) or paper
-                _place(app / paper, home / readable, made)
+                _place(root, app / paper, home / readable, made)
             answers = _answers_text(app / "answers.json")
             if answers:
-                _write(home / "Answers given.txt", answers, made)
-        _write(root / "About this folder.txt", README, made)
-        # take away only what Visaly put here before and no longer belongs
+                _write(root, home / "Answers given.txt", answers, made)
+        _write(root, root / "About this folder.txt", README, made)
+        # take away only what Visaly put here before and no longer belongs:
+        # resolved containment, so a manifest entry (or a planted link)
+        # can never name a file outside Documents for deletion
         keep = set(made)
+        root_resolved = root.resolve()
         for old in before:
             path = Path(old)
-            if old not in keep and path.is_file() and root in path.parents:
+            if old in keep or root not in path.parents:
+                continue
+            if path.is_symlink():
+                path.unlink()  # the link itself is Visaly's to remove
+            elif path.is_file() and root_resolved in path.resolve().parents:
                 path.unlink()
-        for directory in sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)):
+        for directory in sorted(
+                (p for p in root.rglob("*") if p.is_dir() and not p.is_symlink()),
+                key=lambda p: -len(p.parts)):
             try:
                 directory.rmdir()  # only when empty
             except OSError:
                 pass
+        if manifest.is_symlink():
+            manifest.unlink()
         manifest.write_text(json.dumps(made, ensure_ascii=False), "utf-8")
         manifest.chmod(0o600)
     return root
@@ -191,10 +246,14 @@ def listing(folder, relative=""):
         raise ValueError("No such folder.")
     folders, files = [], []
     for child in sorted(path.iterdir(), key=lambda p: p.name.casefold()):
-        if child.name.startswith("."):
-            continue
+        if child.name.startswith(".") or child.is_symlink():
+            continue  # a planted link is not listed, counted or followed
         if child.is_dir():
-            inside = [p for p in child.rglob("*") if p.is_file() and not p.name.startswith(".")]
+            inside = [p for p in child.rglob("*")
+                      if p.is_file() and not p.is_symlink()
+                      and not p.name.startswith(".")
+                      and not any(part.startswith(".")
+                                  for part in p.relative_to(child).parts)]
             folders.append({"name": child.name, "files": len(inside),
                             "changed": max((p.stat().st_mtime for p in inside), default=child.stat().st_mtime)})
         elif child.is_file():

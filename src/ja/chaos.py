@@ -12,7 +12,6 @@ Run the longer soak on the candidate's own machine with:
 
 import errno
 import json
-import os
 import sqlite3
 import tempfile
 import threading

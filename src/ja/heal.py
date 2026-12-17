@@ -27,8 +27,10 @@ MARGIN = 0.08
 NEVER_HEAL = re.compile(
     r"password|passcode|pass code|\bpin\b|\botp\b|one.time|verification code|"
     r"security code|captcha|robot|\bbot\b|sign.?in|log.?in|signature|sign here|"
-    r"payment|card number|bank|sort code|iban|tax|national insurance|"
-    r"declaration|declare|consent|agree to|terms and conditions|"
+    r"payment|card number|credit card|cvv|bank|sort code|iban|tax|national insurance|"
+    r"declaration|declare|consent|agree|certify|acknowledge|terms and conditions|"
+    r"assessment|\btest\b|coding|work sample|case study|"
+    r"date of birth|birth date|\bdob\b|"
     r"upload|attach|\bfile\b|resume|\bcv\b", re.IGNORECASE)
 
 PARKED_WORDS = {
@@ -183,10 +185,15 @@ def remap_steps(steps, old_nodes, new_nodes):
 
 
 def verified(expected_answer, read_back, *, state_changed=False):
-    """A heal counts only when the page holds the answer (read back) or, for a
-    drawn choice, its state visibly changed. Anything else rolls back."""
+    """A heal counts only when the page holds exactly the answer read
+    back (M11: "Yes" inside "Yes, I agree" is not the answer, and a
+    state change beside a mismatched read-back is a wrong heal), or,
+    for a drawn choice with nothing readable, its state visibly
+    changed. Anything else rolls back."""
     want, got = input_key(expected_answer), input_key(read_back)
-    return bool(want and got and (want == got or want in got)) or bool(state_changed)
+    if got:
+        return bool(want and want == got)
+    return bool(state_changed)
 
 
 def benchmark(cases):

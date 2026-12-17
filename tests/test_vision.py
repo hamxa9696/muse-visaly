@@ -212,7 +212,7 @@ class ProposerTests(unittest.TestCase):
                 args, 0, stdout="", stderr="")
 
         with mock.patch.object(hosts, "binary", return_value="/bin/codex"), \
-                mock.patch.object(hosts.subprocess, "run", side_effect=run):
+                mock.patch.object(hosts, "_run", side_effect=run):
             got = hosts.invoke_vision("codex", "look", b"\x89PNG crop")
         self.assertEqual(got["kind"], "choice")
         self.assertTrue(seen["existed"])

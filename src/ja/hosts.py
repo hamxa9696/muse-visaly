@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -222,18 +223,19 @@ def launcher(path):
 
 
 def by_stdin(args, prompt, system=None, scratch=None):
-    """(args, stdin text) for one call. On Windows a command line holds at most 32,767
-    characters, so the prompt goes in on stdin there (and Claude's system prompt in a file);
-    elsewhere nothing changes."""
+    """(args, stdin text) for one call, on every platform: the prompt goes in
+    on stdin (Claude's system prompt in a file), never on the command line —
+    argv is visible to every process on the computer, is size-capped (32,767
+    characters on Windows, ARG_MAX elsewhere, an OSError when exceeded), and
+    a .cmd shim would read &, | and quotes in it as its own."""
     args = [*launcher(args[0]), *args[1:]]
-    if sys.platform != "win32":
-        return args, None
     out, skip = [], False
     for index, part in enumerate(args):
         if skip:
             skip = False
             continue
-        if system is not None and part == "--system-prompt" and index + 1 < len(args):
+        if system is not None and scratch is not None \
+                and part == "--system-prompt" and index + 1 < len(args):
             path = Path(scratch) / "system.txt"
             path.write_text(args[index + 1], "utf-8")
             out += ["--system-prompt-file", str(path)]
@@ -297,7 +299,7 @@ def build_prompt(kind, payload, errors=None):
 def parse_json(raw):
     if isinstance(raw, dict):
         return raw
-    text = (raw or "").strip()
+    text = raw.strip() if isinstance(raw, str) else ""
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
     if fenced:
         text = fenced.group(1)
@@ -414,10 +416,109 @@ def session_invoke(tier, prompt):
 
 
 def _stdin(text):
-    """How a call gets its stdin: nothing, or the prompt (Windows) as UTF-8."""
+    """How a call gets its stdin: nothing, or the prompt as UTF-8."""
     if text is None:
         return {"stdin": subprocess.DEVNULL}
     return {"input": text, "encoding": "utf-8", "errors": "replace"}
+
+
+MAX_STDOUT = 4_000_000  # an answer is kilobytes; a runaway CLI must not fill memory
+MAX_STDERR = 256_000
+
+
+def _kill_tree(child):
+    """Stop a child and everything it started (writer CLIs spawn helpers):
+    the process group on Mac/Linux, taskkill /T on Windows."""
+    if child.poll() is not None:
+        return
+    if sys.platform == "win32":
+        try:
+            subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"],
+                           capture_output=True, timeout=10, **desktop.quiet_flags())
+        except (OSError, subprocess.TimeoutExpired):
+            child.kill()
+    else:
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except (OSError, ProcessLookupError):
+            child.terminate()
+        try:
+            child.wait(timeout=5)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            child.kill()
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _run(args, *, input_text=None, timeout, cwd, env):
+    """subprocess.run with bounded output: stdout/stderr are drained (so the
+    child never stalls on a full pipe) but only the first bytes are kept,
+    and a timeout kills the whole tree, not just the direct child.
+    Returns a CompletedProcess with text output; raises TimeoutExpired."""
+    flags = dict(desktop.quiet_flags())
+    if sys.platform == "win32":
+        flags["creationflags"] = flags.get("creationflags", 0) | 0x00000200
+    else:
+        flags["start_new_session"] = True
+    child = subprocess.Popen(
+        args, stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, **flags)
+    kept = {"out": bytearray(), "err": bytearray()}
+
+    def drain(stream, key, cap):
+        try:
+            while chunk := stream.read(65536):
+                room = cap - len(kept[key])
+                if room > 0:
+                    kept[key] += chunk[:room]
+        except (OSError, ValueError):
+            pass
+
+    threads = [threading.Thread(target=drain, args=(child.stdout, "out", MAX_STDOUT),
+                                daemon=True),
+               threading.Thread(target=drain, args=(child.stderr, "err", MAX_STDERR),
+                                daemon=True)]
+    for thread in threads:
+        thread.start()
+    if input_text is not None:
+        def feed():
+            try:
+                child.stdin.write(input_text.encode("utf-8", "replace"))
+                child.stdin.close()
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=feed, daemon=True).start()
+    try:
+        returncode = child.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        _kill_tree(child)
+        for thread in threads:
+            thread.join(timeout=2)
+        raise subprocess.TimeoutExpired(args, timeout) from error
+    for thread in threads:
+        thread.join(timeout=5)
+    for stream in (child.stdin, child.stdout, child.stderr):
+        try:
+            if stream is not None:
+                stream.close()
+        except (OSError, ValueError):
+            pass
+    return subprocess.CompletedProcess(
+        args, returncode,
+        stdout=bytes(kept["out"]).decode("utf-8", "replace"),
+        stderr=bytes(kept["err"]).decode("utf-8", "replace"))
+
+
+def _read_capped(path, cap=MAX_STDOUT):
+    with open(path, "rb") as handle:
+        return handle.read(cap + 1).decode("utf-8", "replace")
 
 
 # --- what the AI is doing now, for a form waiting on the candidate
@@ -578,18 +679,18 @@ def _invoke(host, tier, prompt, config=None):
     with tempfile.TemporaryDirectory(prefix="rolecraft-host-") as scratch:
         output_file = Path(scratch) / "answer.txt"
         try:
-            args, given = by_stdin(command(host, tier, prompt, config, output_file), prompt)
-            completed = subprocess.run(
-                args,
-                capture_output=True, **_stdin(given),
-                text=True,
+            args, given = by_stdin(command(host, tier, prompt, config, output_file),
+                                   prompt, scratch=scratch)
+            completed = _run(
+                args, input_text=given,
                 timeout=config["limits"]["timeout_seconds"],
-                cwd=scratch,
-                check=False,
-                env=plan_environment(config), **desktop.quiet_flags(),
-            )
+                cwd=scratch, env=plan_environment(config))
         except subprocess.TimeoutExpired as error:
             raise HostTimeout(f"{host} timed out.") from error
+        except OSError as error:
+            # binary vanished, not executable, argument too long: a host
+            # failure the fallback writer can answer, not a raw crash
+            raise HostError(redact(f"{host} could not be started: {error}")) from error
         combined = f"{completed.stdout}\n{completed.stderr}"
         if host == "claude":
             try:
@@ -604,7 +705,7 @@ def _invoke(host, tier, prompt, config=None):
                     raise HostError(redact(str(answer)[:300]) or f"claude exited {completed.returncode}")
                 return answer
         elif completed.returncode == 0 and output_file.is_file():
-            return output_file.read_text("utf-8")
+            return _read_capped(output_file)
         if looks_limited(combined, markers):
             raise HostLimit(redact(combined.strip()[:300]))
         raise HostError(redact(combined.strip()[:300]) or f"{host} exited {completed.returncode}")
@@ -654,14 +755,15 @@ def _invoke_structured(host, tier, system, prompt, schema, config=None, timeout=
                 args += ["-m", settings["model"]]
             args.append(f"{system}\n\n{prompt}")
         whole = prompt if host == "claude" else f"{system}\n\n{prompt}"
-        args, given = by_stdin(args, whole, system if host == "claude" else None, scratch)
         try:
-            done = subprocess.run(args, capture_output=True, **_stdin(given), text=True,
-                                  cwd=scratch, check=False,
-                                  timeout=timeout or config["limits"]["timeout_seconds"],
-                                  env=plan_environment(config), **desktop.quiet_flags())
+            args, given = by_stdin(args, whole, system if host == "claude" else None, scratch)
+            done = _run(args, input_text=given, cwd=scratch,
+                        timeout=timeout or config["limits"]["timeout_seconds"],
+                        env=plan_environment(config))
         except subprocess.TimeoutExpired as error:
             raise HostTimeout(f"{host} timed out.") from error
+        except OSError as error:
+            raise HostError(redact(f"{host} could not be started: {error}")) from error
         combined = f"{done.stdout}\n{done.stderr}"
         usage = {"input": estimate(system + prompt), "output": 0, "cached": 0, "reported": False}
         if host == "claude":
@@ -669,12 +771,15 @@ def _invoke_structured(host, tier, system, prompt, schema, config=None, timeout=
                 envelope = json.loads(done.stdout)
             except json.JSONDecodeError:
                 envelope = {}
+            if not isinstance(envelope, dict):
+                envelope = {}
             if envelope.get("is_error") or done.returncode or not envelope:
                 text = str(envelope.get("result") or combined)
                 if looks_limited(text, markers):
                     raise HostLimit(redact(text[:300]))
                 raise HostError(redact(text.strip()[:300]) or f"claude exited {done.returncode}")
-            reported = envelope.get("usage") or {}
+            reported = envelope.get("usage")
+            reported = reported if isinstance(reported, dict) else {}
             if reported:
                 usage = {"input": reported.get("input_tokens", 0)
                          + reported.get("cache_creation_input_tokens", 0),
@@ -698,13 +803,14 @@ def _invoke_structured(host, tier, system, prompt, schema, config=None, timeout=
                     item = event.get("item") or {}
                     items.append(f"{item.get('type', '?')}: {str(item.get('text', ''))[:120]}")
                 reported = event.get("usage")
-                if reported:
+                if isinstance(reported, dict) and reported:
                     usage = {"input": reported.get("input_tokens", 0),
                              "cached": reported.get("cached_input_tokens", 0),
                              "output": reported.get("output_tokens", 0), "reported": True,
                              "items": items}
-            answer = (scratch / "answer.txt").read_text("utf-8")
-    parsed = answer if isinstance(answer, dict) else parse_json(answer)
+            answer = _read_capped(scratch / "answer.txt")
+    parsed = answer if isinstance(answer, dict) else parse_json(
+        answer if isinstance(answer, str) else "")
     if not isinstance(parsed, dict):
         raise HostError(f"{host} did not return a JSON object.")
     return parsed, usage
@@ -733,9 +839,9 @@ def invoke_vision(host, prompt, image_png, timeout=90):
             image.write_bytes(image_png)
         finally:
             os.umask(old)
+        whole = f"Look at the image at {image} . {prompt}" if host == "claude" else prompt
         if host == "claude":
-            args = [path, "-p",
-                    f"Look at the image at {image} . {prompt}",
+            args = [path, "-p", whole,
                     "--output-format", "json", "--allowedTools", "Read",
                     "--add-dir", str(scratch), "--no-session-persistence",
                     "--strict-mcp-config", "--permission-mode", "dontAsk"]
@@ -747,17 +853,20 @@ def invoke_vision(host, prompt, image_png, timeout=90):
                       for part in ("-c", f"features.{name}=false")],
                     "--image", str(image),
                     "-o", str(scratch / "answer.txt"), prompt]
-        args, given = by_stdin(args, args[-1] if host != "claude" else prompt)
         try:
-            done = subprocess.run(args, capture_output=True, **_stdin(given),
-                                  text=True, cwd=scratch, check=False,
-                                  timeout=timeout, env=plan_environment(), **desktop.quiet_flags())
+            args, given = by_stdin(args, whole, scratch=scratch)
+            done = _run(args, input_text=given, cwd=scratch, timeout=timeout,
+                        env=plan_environment())
         except subprocess.TimeoutExpired as error:
             raise HostTimeout(f"{host} vision timed out.") from error
+        except OSError as error:
+            raise HostError(redact(f"{host} vision could not be started: {error}")) from error
         if host == "claude":
             try:
                 envelope = json.loads(done.stdout)
             except json.JSONDecodeError:
+                envelope = {}
+            if not isinstance(envelope, dict):
                 envelope = {}
             answer = envelope.get("structured_output") or envelope.get("result") or ""
             if envelope.get("is_error") or done.returncode or not answer:
@@ -767,8 +876,9 @@ def invoke_vision(host, prompt, image_png, timeout=90):
             if done.returncode or not (scratch / "answer.txt").is_file():
                 raise HostError(redact((done.stderr or done.stdout).strip()[-300:])
                                 or f"codex vision exited {done.returncode}")
-            answer = (scratch / "answer.txt").read_text("utf-8")
-    parsed = answer if isinstance(answer, dict) else parse_json(answer)
+            answer = _read_capped(scratch / "answer.txt")
+    parsed = answer if isinstance(answer, dict) else parse_json(
+        answer if isinstance(answer, str) else "")
     if not isinstance(parsed, dict):
         raise HostError(f"{host} vision did not return a JSON object.")
     return parsed

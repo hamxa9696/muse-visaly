@@ -6,14 +6,15 @@
 # What it does, in order, saying each step in plain words:
 #   1. Updates Visaly (git pull). If that fails, it stops and
 #      changes nothing else.
-#   2. Runs the 29 checks and says if all is good.
+#   2. Runs the extension checks and says if all is good.
 #   3. Puts the old start files in this folder away
 #      (renames them to .old — never deletes anything).
 #   4. Makes the desktop "Visaly" button start Visaly, then reads
 #      the button back to prove it points at the official launcher
 #      (an old button pointing at a hand-made start file is fixed).
 #   5. Starts Visaly once through that official launcher and waits
-#      until Visaly answers at http://127.0.0.1:8765. If it does
+#      until Visaly answers on its number (VISALY_PORT, normally
+#      8765). If it does
 #      not answer, this says so and puts the start report's last
 #      lines in the help report. It never says Done falsely.
 #   6. Saves a help report: Visaly-fix-log.txt on your Desktop.
@@ -28,7 +29,7 @@ $script:Mutex = New-Object System.Threading.Mutex($false, 'VisalyFixAndStart')
 if (-not $script:Mutex.WaitOne(0)) {
     Write-Host 'Fix and Start Visaly is already running. Look at that window.'
     Start-Sleep -Seconds 3
-    exit 0
+    exit 1
 }
 $script:Failed = $false
 $script:LogLines = New-Object System.Collections.Generic.List[string]
@@ -81,7 +82,6 @@ $here = $env:VISALY_FIX_DIR
 $candidates = @()
 if ($here) { $candidates += $here.TrimEnd('\') }
 $candidates += (Join-Path $HOME 'Visaly')
-$candidates += (Join-Path $HOME 'Documents\ChatGPT\Visaly\muse-visaly')
 $root = $null
 foreach ($candidate in $candidates) {
     if ($candidate -and (Test-Path -LiteralPath (Join-Path $candidate 'install.ps1'))) {
@@ -119,9 +119,9 @@ if (-not (Test-Path -LiteralPath $python)) {
     if ($found) { $python = 'py' } else { $python = 'python' }
 }
 
-# --- 2. the 29 extension checks
+# --- 2. the extension checks
 Say ''
-Say 'Step 2 of 6: Running the 29 checks...'
+Say 'Step 2 of 6: Running the extension checks...'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONPATH = Join-Path $root 'src'
 $checkOut = & $python -m unittest tests.test_place_extension 2>&1 | Out-String
@@ -179,9 +179,18 @@ try {
         # What does the button point at now? An update alone does not
         # change it: it may still point at an old hand-made start
         # file in the Visaly folder root. That is fixed below.
+        $oldIcon = $null
         if (Test-Path -LiteralPath $shortcutPath) {
             $before = $shell.CreateShortcut($shortcutPath)
+            $oldIcon = $before.IconLocation
             Say "Desktop button before: $($before.TargetPath) $($before.Arguments)"
+            $looksOurs = ($before.TargetPath -like "$root*") -or
+                ($before.Arguments -like "*$root*") -or
+                ($before.WorkingDirectory -eq $root)
+            if (-not $looksOurs) {
+                Fail 'The desktop Visaly button starts something else, so it was left alone. Move it, then run this again.'
+                Finish $root 1
+            }
             if ($before.Arguments -match 'launch_desktop\.pyw' -and
                 $before.Arguments -notmatch 'scripts\\launch_desktop\.pyw') {
                 Say 'The button pointed at the old start file. Fixing it now.'
@@ -198,6 +207,7 @@ try {
         $link.Arguments = '"' + $launcher + '"'
         $link.WorkingDirectory = $root
         $link.Description = 'Start Visaly'
+        if ($oldIcon) { $link.IconLocation = $oldIcon }
         $link.Save()
         # Read it back and prove it: target, official launcher,
         # working folder. No proof, no PASS.
@@ -218,17 +228,27 @@ try {
 
 # --- 5. start Visaly once, open it once in the chosen Chrome profile
 Say ''
+if ($script:Failed) {
+    Say ''
+    Say 'A step above failed, so Visaly was not started.'
+    Finish $root 1
+}
 Say 'Step 5 of 6: Starting Visaly...'
 $launcher = Join-Path $root 'scripts\launch_desktop.pyw'
 $pythonw = Join-Path $root '.venv\Scripts\pythonw.exe'
 $starter = $python
 if (Test-Path -LiteralPath $pythonw) { $starter = $pythonw }
+$port = 8765
+if ($env:VISALY_PORT -match '^\d+$') {
+    $candidatePort = [int]$env:VISALY_PORT
+    if ($candidatePort -ge 1024 -and $candidatePort -le 65535) { $port = $candidatePort }
+}
 function Test-VisalyAnswering {
     # Bit 51: any HTTP answer is not proof. The identity answer must
     # name Visaly and the build this folder expects; an old server
     # from before the update has no identity and must not pass.
     try {
-        $reply = Invoke-WebRequest -Uri 'http://127.0.0.1:8765/api/filler/identity' -UseBasicParsing -TimeoutSec 2
+        $reply = Invoke-WebRequest -Uri "http://127.0.0.1:$port/api/filler/identity" -UseBasicParsing -TimeoutSec 2
         $identity = $reply.Content | ConvertFrom-Json
         $expected = (Get-Content -LiteralPath (Join-Path $root 'extension\build.json') -Raw | ConvertFrom-Json).build
         return ($identity.app -eq 'Visaly' -and $identity.extension_build -eq $expected)
@@ -239,15 +259,23 @@ function Test-VisalyAnswering {
 # Restart an old own server first (never a foreign program), so the
 # launcher below opens the new build, not the stale one.
 $refreshOut = & $python -m ja.desktop_launch --refresh-server 2>&1 | Out-String
+$refreshCode = $LASTEXITCODE
 foreach ($line in ($refreshOut.Trim() -split "`r?`n")) { if ($line.Trim()) { Say $line.Trim() } }
+if ($refreshCode -ne 0) {
+    Fail 'The old Visaly still running could not be restarted. Close Visaly completely, then run this again.'
+    Finish $root 1
+}
 $wasRunning = Test-VisalyAnswering
 if ($wasRunning) {
     Say 'Visaly was already running on this build.'
 }
-try {
-    Start-Process -FilePath $starter -ArgumentList ('"' + $launcher + '"') -WorkingDirectory $root -WindowStyle Hidden
-} catch {
-    Fail 'Visaly could not be started.'
+# Proof, not a claim: the official launcher exits nonzero when the
+# server or the window did not open.
+$launchOut = & $python -m ja.desktop_launch 2>&1 | Out-String
+$launchCode = $LASTEXITCODE
+foreach ($line in ($launchOut.Trim() -split "`r?`n")) { if ($line.Trim()) { Say $line.Trim() } }
+if ($launchCode -ne 0) {
+    Fail 'Visaly did not open. The message above says why.'
 }
 $answering = $false
 for ($i = 0; $i -lt 60; $i++) {
@@ -258,10 +286,10 @@ for ($i = 0; $i -lt 60; $i++) {
     Start-Sleep -Milliseconds 500
 }
 if ($answering) {
-    Say 'PASS: Visaly server is answering at http://127.0.0.1:8765 and proved this build.'
-    Say 'Visaly is running. It should be open in Chrome now.'
+    Say "PASS: Visaly server is answering at http://127.0.0.1:$port and proved this build."
+    Say 'Visaly is running and its window opened (or was already opening).'
 } else {
-    Fail 'Visaly did not start within 30 seconds. Chrome was not opened to a dead page.'
+    Fail 'Visaly did not start within 30 seconds. No window was opened to a dead page.'
     $dataHome = if ($env:JA_DATA_HOME) { $env:JA_DATA_HOME } else { Join-Path $HOME 'job-apply-data' }
     $launcherLog = Join-Path $dataHome 'visaly-launcher.log'
     Say "Start report: $launcherLog"

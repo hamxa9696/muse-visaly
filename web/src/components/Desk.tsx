@@ -5,7 +5,7 @@ import {
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ago, api, useApi } from "../api";
-import { Empty, flag, folderApp, statusLabel, useToast } from "./ui";
+import { Empty, LoadError, Spinner, flag, folderApp, onWindows, statusLabel, useToast } from "./ui";
 
 type Tone = "teal" | "amber" | "green" | "grey";
 type Code = "working" | "queued" | "answer" | "signin" | "robot" | "submit" | "email" | "confirm" | "sent" | "sent_you" | "skipped";
@@ -128,9 +128,12 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
   const toast = useToast();
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
   const trust = row.trust;
   if (!trust || (!trust.counts.answers && !trust.blockers.length)) return null;
   const saveExport = async () => {
+    if (saving) return;
+    setSaving(true);
     try {
       const r = await api<{ export: string }>(`/applications/${row.app_id}/trust-check`);
       const url = URL.createObjectURL(new Blob([r.export], { type: "text/markdown" }));
@@ -138,6 +141,7 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
       a.href = url; a.download = "pre-submit-check.md"; a.click();
       URL.revokeObjectURL(url);
     } catch (e) { toast((e as Error).message, "error"); }
+    finally { setSaving(false); }
   };
   return (
     <section aria-label="Pre-submit check" className="mt-4 border-t border-line pt-3">
@@ -221,12 +225,14 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
   const [draft, setDraft] = useState("");
   const filling = !!row.tab && ["opening", "filling", "queued"].includes(row.tab.state);
   const act = async (a: Action) => {
+    if (busy) return;
     setBusy(a);
     try {
       if (a === "retry") { await api(`/queue/${row.app_id}/retry`, {}); toast("Visaly is sending it again. Watch it under Working on now."); }
       if (a === "sent") { await api(`/applications/${row.app_id}/outcome`, { status: "submitted" }); toast("Marked as sent."); }
-      if (a === "mail") { await api("/run/mail", { app_id: row.app_id }); toast("The email is open in Mail. Read it and press Send."); }
-      if (a === "own") { await api(`/handoff/${row.app_id}/fill`, {}); toast("Visaly is opening the form in Visaly's browser and filling it in. It takes under a minute."); }
+      if (a === "mail") { await api("/run/mail", { app_id: row.app_id }); toast(onWindows() ? "The email is ready in your mailbox. Read it and press Send." : "The email is open in your mail app. Read it and press Send."); }
+      // A1: "open" and "own" are the same filled-form opening; both must work.
+      if (a === "open" || a === "own") { await api(`/handoff/${row.app_id}/fill`, {}); toast("Visaly is opening the form in Visaly's browser and filling it in. It takes under a minute."); }
       if (a === "files") { await api(`/applications/${row.app_id}/reveal`, {}); toast("Your CV and cover letter are showing in their folder. Drag the CV onto the form."); }
       if (a === "answer") {
         const r = await api<{ saved: { banked: boolean; reason: string }[] }>(
@@ -239,14 +245,16 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
     } catch (e) { toast((e as Error).message, "error"); } finally { setBusy(null); }
   };
   const label: Record<Action, string> = {
-    answer: "Save answers", mail: "Open in Mail", own: row.tab?.state === "ready" ? "Open the filled form again" : "Open the filled form", files: `Show my CV in ${folderApp()}`,
+    answer: "Save answers", mail: onWindows() ? "Open the email" : "Open in your mail app", own: row.tab?.state === "ready" ? "Open the filled form again" : "Open the filled form", files: `Show my CV in ${folderApp()}`,
     open: filling ? "Filling the form…" : row.tab ? "Go to the filled form" : "Open the filled form",
     retry: row.code === "confirm" ? "No, send it again" : "Let Visaly try again",
     sent: row.code === "confirm" ? "Yes, it was sent" : "I already sent it",
   };
   const answered = row.questions.some((q) => answers[q]?.trim());
   // only actions this page knows how to draw: a button never shows without its label
-  const [first, ...rest] = row.actions.filter((a) => a in label);
+  const unique = [...new Set(row.actions.filter((a) => a in label))]
+    .filter((a, _i, all) => !(a === "open" && all.includes("own")));
+  const [first, ...rest] = unique;
   return (
     <li className={`card relative overflow-hidden p-5 pl-6 before:absolute before:inset-y-0 before:left-0 before:w-1 ${TONE.amber.edge}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -300,7 +308,7 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
       {row.answers.length > 0 && (
         <details className="group mt-4 rounded-2xl bg-teal-900/[.035] px-4 py-3">
           <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 text-[13px] font-semibold">
-            <ListChecks className="size-4 text-teal-700" />{row.answers.length} answers worked out
+            <ListChecks className="size-4 text-teal-700" />{row.answers.length} {row.answers.length === 1 ? "answer" : "answers"} worked out
             <span className="font-normal text-teal-700 group-open:hidden">Show them</span>
             <span className="hidden font-normal text-muted group-open:inline">Visaly writes these into the form for you. Copy is here if you want to paste one yourself.</span>
           </summary>
@@ -333,7 +341,10 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
                   )}
                 </div>
                 <button onClick={() => { setEditing(a.label); setDraft(a.value); }} className="btn btn-ghost h-8 shrink-0 px-2.5 text-xs" aria-label={`Edit the answer to ${a.label}`}>Edit</button>
-                <button onClick={async () => { await navigator.clipboard.writeText(a.value); setCopied(a.label); }} className="btn btn-ghost h-8 shrink-0 px-2.5 text-xs" aria-label={`Copy the answer to ${a.label}`}>
+                <button onClick={async () => {
+                  try { await navigator.clipboard.writeText(a.value); setCopied(a.label); }
+                  catch { toast("Copy did not work. Select the answer and copy it yourself.", "error"); }
+                }} className="btn btn-ghost h-8 shrink-0 px-2.5 text-xs" aria-label={`Copy the answer to ${a.label}`}>
                   {copied === a.label ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}{copied === a.label ? "Copied" : "Copy"}
                 </button>
               </li>
@@ -351,7 +362,7 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
             {busy === a ? <Loader2 className="size-4 animate-spin" /> : a === "files" ? <FolderOpen className="size-4" /> : null}{label[a]}
           </button>
         ))}
-        {row.code !== "confirm" && <button onClick={() => act("sent")} disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink">I already sent it</button>}
+        {row.code !== "confirm" && !unique.includes("sent") && <button onClick={() => act("sent")} disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink">I already sent it</button>}
         <button disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink"
           onClick={async () => {
             try { await api(`/applications/${row.app_id}/dismiss`, {}); toast("Set aside. A new run can bring it back."); reload(); }
@@ -361,7 +372,10 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
           <select value="" disabled={!!busy} aria-label={`Decline ${row.company}, ${row.title}`}
             onChange={async (e) => {
               const reason = e.target.value;
+              e.target.value = "";
               if (!reason) return;
+              const labelText = view.declines!.find((d) => d.code === reason)?.label;
+              if (!window.confirm(`Decline ${row.company} — ${row.title}? Reason: ${labelText}. Visaly will not send it.`)) return;
               try {
                 await api(`/applications/${row.app_id}/decline`, { reason });
                 toast(`Declined: ${view.declines!.find((d) => d.code === reason)?.label}. Visaly will not send it.`);
@@ -390,15 +404,17 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
 
 /** The Application desk: what Visaly is doing now, what waits for you, what was sent. */
 export default function Desk() {
-  const { data: view, reload } = useDesk(2000);
+  const { data: view, error, reload } = useDesk(2000);
   const toast = useToast();
   const [allSent, setAllSent] = useState(false);
-  if (!view) return <div className="grid h-64 place-items-center"><Loader2 className="size-5 animate-spin text-teal-600" /></div>;
+  if (!view) return error
+    ? <LoadError title="Visaly could not load your applications" error={error} onRetry={reload} />
+    : <div className="grid h-64 place-items-center"><Spinner className="size-5" label="Loading your applications" /></div>;
   const { now, needs_you: needs, sent, skipped, run, counts } = view;
   if (!run && !now.length && !needs.length && !sent.length) {
     return <Empty title="Nothing is being applied to yet">Pick a batch under Find jobs and press Apply. Each application then shows here, step by step.</Empty>;
   }
-  const control = async (path: string) => { try { await api(path, {}); reload(); } catch (e) { toast((e as Error).message, "error"); } };
+  const control = async (path: string) => { try { await api(path, {}); reload(); } catch (e) { toast((e as Error).message, "error"); reload(); } };
   const takeBack = async (row: SentRow) => {
     try { await api(`/applications/${row.app_id}/not-sent`, {}); toast(`${row.company} is back under Needs you.`); reload(); }
     catch (e) { toast((e as Error).message, "error"); }
@@ -415,6 +431,11 @@ export default function Desk() {
   const shown = allSent ? sent : sent.slice(0, 6);
   return (
     <div className="space-y-10">
+      {error && (
+        <p role="alert" className="-mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
+          Visaly could not refresh just now, so this may be out of date.{" "}
+          <button type="button" className="font-semibold underline" onClick={reload}>Try again</button>
+        </p>)}
       <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
         <div>
           <h2 className="text-lg font-semibold tracking-[-0.01em]">{title}</h2>

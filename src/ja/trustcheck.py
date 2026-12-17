@@ -348,9 +348,17 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
                         f"({', '.join(changed[:5])}"
                         f"{' and more' if len(changed) > 5 else ''}): "
                         "look at the review page again before submitting")
-    # required parked / unaccounted / uninspectable (Bits 2 + 10 wording)
+    # required parked / unaccounted / uninspectable (Bits 2 + 10 wording).
+    # H6: a serious parked reason blocks ready even when the box is
+    # optional, and a ledger that says submit_ok false blocks ready
+    # whatever filled_ok says.
+    serious = {"disagreement", "uninspectable", "signature", "unread",
+               "declaration", "consent", "assessment", "sensitive",
+               "never_touch", "payment", "captcha", "other_person",
+               "automation", "required_empty"}
     for entry in parked or []:
-        if isinstance(entry, dict) and entry.get("required") is False:
+        if isinstance(entry, dict) and entry.get("required") is False \
+                and entry.get("reason_code") not in serious:
             continue
         label = entry.get("label") if isinstance(entry, dict) else entry
         if label:
@@ -360,6 +368,14 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
         names = ledger.get("required_unaccounted") or []
         blockers.append("required boxes still need you"
                         + (f": {', '.join(names[:5])}" if names else ""))
+    if ledger and ledger.get("submit_ok") is False:
+        names = [str(p.get("label")) for p in ledger.get("parked") or []
+                 if isinstance(p, dict) and p.get("label")
+                 and p.get("reason_code") in serious]
+        blockers.append(
+            "Visaly could not account for every box on the form, so it "
+            "is not ready to submit"
+            + (f": {', '.join(names[:5])}" if names else ""))
     if steps:
         blockers += steps_mod.graph_verdict(steps).get("reasons") or []
     for entry in validation or []:
@@ -393,15 +409,19 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
         elif not ticked and entry.get("required") is not False:
             blockers.append(f"only you can tick this, if it is true: "
                             f"“{row['label']}”")
-    # declarations hiding in the answers list are candidate-only too
+    # declarations hiding in the answers list are candidate-only too:
+    # one not recorded as the candidate's own blocks "ready" (H6), it is
+    # not a warning the candidate can scroll past
     for item in items:
         if is_declaration(item["label"]) and \
                 item["provenance"] != "candidate" and \
                 not any(d["label"] == item["label"] for d in declaration_rows):
             if "check-this" not in item["flags"]:
                 item["flags"].append("check-this")
-            warnings.append("A declaration/consent answer was not recorded "
-                            f"as yours — check it: {item['label']}")
+            blockers.append(
+                "check this declaration: "
+                f"“{item['label']}” was not recorded as your own answer "
+                "— untick it or confirm it yourself before submitting")
     duplicates = duplicate_matches(company, title, host, history,
                                    app_id=app_id)
     warnings += [d["words"] for d in duplicates if d["level"] == "warning"]

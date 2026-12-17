@@ -519,7 +519,6 @@ def fill_values(form, reviewed):
     """Put the reviewed answers and documents into the form. Presses nothing."""
     from playwright.sync_api import Error
 
-    fields = form.locator("input, select, textarea")
     for item in reviewed["fields"]:
         # by id when it has one: dropdowns add and remove inputs, which shifts positions
         field = (form.locator(f'[id="{item["id"]}"]').first if item.get("id")

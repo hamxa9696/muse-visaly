@@ -2,7 +2,6 @@
 installed-check, and the honest Chrome limit in its words."""
 import importlib.util
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -83,7 +82,7 @@ class PlaceExtension(unittest.TestCase):
         # Super simple wording: no jargon, exact code direction.
         self.assertIn("✓ Your folder is ready.", words)
         self.assertIn("The Visaly app shows you a code here on this screen.", words)
-        self.assertIn("Paste the code in the box there. Click Save.", words)
+        self.assertIn("Paste the code in the box there. Click “Check and save code”.", words)
         self.assertIn("Allow Visaly on employer sites", words)
         for banned in ("Path copied", "pairing", "home folder"):
             self.assertNotIn(banned, words)
@@ -101,7 +100,6 @@ if __name__ == "__main__":
 
 class PortalButton(unittest.TestCase):
     def test_store_url_validation(self):
-        import os
         from ja import extension_place
         good = "https://chromewebstore.google.com/detail/visaly-form-filler/" + "a" * 32
         self.assertEqual(extension_place.store_url(
@@ -117,7 +115,6 @@ class PortalButton(unittest.TestCase):
         from unittest import mock
         from ja import extension_place
         good = "https://chromewebstore.google.com/detail/visaly/" + "b" * 32
-        calls = []
         with mock.patch.dict("os.environ",
                              {"VISALY_EXTENSION_STORE_URL": good}), \
                 mock.patch.object(extension_place, "_helper") as helper:
@@ -275,7 +272,7 @@ class ChromeProfiles(unittest.TestCase):
         self.assertIn("The code is in the box below.", mac)
         self.assertIn("Click “Copy the code”.", mac)
         self.assertIn("Go to the extension page. Chrome opened it for you.", mac)
-        self.assertIn("Paste the code in the box there. Click Save.", mac)
+        self.assertIn("Paste the code in the box there. Click “Check and save code”.", mac)
         win = "\n".join(place.steps(Path(r"C:\Users\t\Downloads\Visaly-extension"),
                                     True, "windows", "Work"))
         # Windows key wording: Enter, never Return.
@@ -484,7 +481,7 @@ class GuidedPlace(unittest.TestCase):
             self.assertNotIn(banned, ui)
         # One screen, one action list, manual picture tabs.
         self.assertIn('data-guide="one-screen"', ui)
-        self.assertIn("PICTURE — do this in your Chrome window", ui)
+        self.assertIn("PICTURE — turn Developer mode ON, top right", ui)
         self.assertIn("pointer-events-none", ui)
         self.assertIn("aria-pressed", ui)
         self.assertIn("The picture never changes by itself", ui)
@@ -505,7 +502,7 @@ class GuidedPlace(unittest.TestCase):
                       "The Visaly app shows you a code here on this screen.",
                       "The code is in the box below.",
                       "Go to the extension page. Chrome opened it for you.",
-                      "Paste the code in the box there. Click Save.",
+                      "Paste the code in the box there. Click “Check and save code”.",
                       "Your code — from the Visaly app",
                       "Visaly app", "Extension page in Chrome",
                       "code in the Visaly app → box in the extension page",
@@ -629,7 +626,6 @@ class GuidedPlace(unittest.TestCase):
             self.assertIn(caller, (ROOT / rel).read_text("utf-8"), rel)
 
     def test_prepare_folder_stages_verifies_copies_and_failure_is_plain(self):
-        from unittest import mock
         from ja import extension_place
         helper = self._fake_helper(
             [{"directory": "Default", "name": "Personal"}])
@@ -662,7 +658,6 @@ class GuidedPlace(unittest.TestCase):
             self.assertFalse(place.folder_ready(Path(tmp) / "missing"))
 
     def test_show_folder_only_on_explicit_click_and_recorded(self):
-        from unittest import mock
         from ja import extension_place
         helper = self._fake_helper(
             [{"directory": "Default", "name": "Personal"}])

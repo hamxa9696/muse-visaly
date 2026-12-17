@@ -602,7 +602,8 @@ def guide_state(value, manual=()):
         "load": store or installed or "load" in manual,
         "folder": store or installed,
         "pair": bool(value.get("paired")),
-        "allow": value.get("permission_state") == "granted",
+        "allow": value.get("permission_state") in (
+            "granted", "partial-https", "partial-tabs", "declined", "revoked"),
     }
     done["done"] = installed and done["pair"] and done["allow"]
     steps = []
@@ -653,7 +654,7 @@ def _steps(system, staged, copied):
         "Click “Load unpacked”. Top left. A window opens.",
         "Click Downloads on the left. Pick the folder named "
         f"Visaly-extension. Click “{select}” one time. {help_line}",
-        "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.",
+        "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click “Check and save code”.",
         "Click “Allow Visaly on employer sites”. Then click Allow.",
     ]
 
@@ -692,7 +693,7 @@ def prepare(folder, profile_directory=None):
                 "steps": ["Click “Open Visaly in the Chrome Web Store”.",
                           "Click “Add to Chrome”. Then click "
                           "“Add extension”.",
-                          "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.",
+                          "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click “Check and save code”.",
                           "Click “Allow Visaly on employer sites”. "
                           "Then click Allow."],
                 "pairing": _pairing(folder)}

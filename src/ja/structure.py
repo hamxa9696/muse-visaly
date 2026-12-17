@@ -190,6 +190,11 @@ def _note(folder, *, kind, fingerprint, host="", ats="", category="",
             # kind; same kit, other steps) is ambiguity, not knowledge: the
             # first verified lesson stands and the conflict counts against it,
             # unless the standing lesson is only imported and this one is ours.
+            # M7: a candidate-confirmed lesson is never exportable, and
+            # merging it with an own lesson (or noting it again as own)
+            # never launders it into an exportable one.
+            if provenance == "candidate" or entry["provenance"] == "candidate":
+                entry["provenance"] = "candidate"
             conflict = (
                 (kind == "question_kind" and entry["category"] != category)
                 or (kind == "kit_driver" and driver_json
@@ -217,6 +222,8 @@ def _note(folder, *, kind, fingerprint, host="", ats="", category="",
                 if entry["streak"] >= limit:
                     entry["quarantined"] = 1
             entry["last_seen"] = day
+            if provenance == "candidate" or entry["provenance"] == "candidate":
+                entry["provenance"] = "candidate"
             connection.execute(
                 "UPDATE structure_learning SET category=?, driver_json=?, provenance=?,"
                 " confidence=?, ok=?, failed=?, local_ok=?, streak=?, quarantined=?,"
@@ -370,7 +377,19 @@ def kit_drivers(folder, now=None):
     return out
 
 
-def has_trait(folder, host, trait="upload_wait"):
+def has_trait(folder, host, trait="upload_wait", now=None):
+    """A trait in force: known, not quarantined, confidence not decayed
+    away (M6) — the same reading traits() gives."""
+    host = valid_host(host) if host else ""
+    return bool(host and any(
+        _usable(row, now) for row in _rows(
+            folder, "SELECT * FROM structure_learning WHERE kind='host_trait'"
+                    " AND host=? AND fingerprint=?", (host, trait))))
+
+
+def trait_known(folder, host, trait="upload_wait"):
+    """A trait lesson exists at all, quarantined or not: re-noting it
+    must not revive a quarantined lesson by accident."""
     host = valid_host(host) if host else ""
     return bool(host and _rows(
         folder, "SELECT id FROM structure_learning WHERE kind='host_trait'"

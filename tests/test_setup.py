@@ -147,7 +147,7 @@ class PlanBillingTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-x"}),
-            patch("subprocess.run", fake_run),
+            patch.object(hosts, "_run", fake_run),
         ):
             hosts.invoke("claude", "small", "TASK: x")
         self.assertNotIn("ANTHROPIC_API_KEY", seen["env"])

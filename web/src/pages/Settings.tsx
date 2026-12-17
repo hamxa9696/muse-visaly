@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { KeyRound, PenLine, ShieldCheck, Shapes } from "lucide-react";
 import { api, useApi } from "../api";
-import { PageHeader, Spinner, useToast } from "../components/ui";
+import { LoadError, PageHeader, Spinner, useToast } from "../components/ui";
 import ExtensionInstall from "../components/ExtensionInstall";
 import WriterPicker from "../components/WriterPicker";
 
@@ -20,22 +20,37 @@ type Settings = {
 
 
 function Places({ saved, onSaved }: { saved: string[]; onSaved: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
   const [text, setText] = useState(saved.join(", "));
+  useEffect(() => { setText(saved.join(", ")); }, [saved.join(", ")]); // eslint-disable-line
   const changed = text.split(",").map((s) => s.trim()).filter(Boolean).join(", ") !== saved.join(", ");
   return (
     <div className="mt-3 rounded-xl bg-white/50 px-4 py-3 ring-1 ring-inset ring-black/[.05]">
       <label htmlFor="places" className="block text-sm font-medium">Preferred places</label>
       <span className="block text-xs text-muted">Cities or a region, separated by commas (for example Scotland, Dublin). Visaly looks for job boards of the sponsors there first; jobs elsewhere still come in.</span>
       <div className="mt-2 flex gap-2">
-        <input id="places" className="min-w-0 flex-1 rounded-lg border border-line bg-white px-3 py-1.5 text-sm" value={text} onChange={(e) => setText(e.target.value)} placeholder="Scotland" />
-        <button className="btn btn-primary h-9" disabled={!changed} onClick={async () => { await api("/settings/places", { places: text.split(",") }); onSaved(); }}>Save</button>
+        <input id="places" autoComplete="off" className="input min-w-0 flex-1" value={text} disabled={busy}
+          onChange={(e) => setText(e.target.value)} placeholder="Scotland"
+          onKeyDown={(e) => { if (e.key === "Enter" && changed && !busy) e.currentTarget.nextElementSibling?.dispatchEvent(new MouseEvent("click", { bubbles: true })); }} />
+        <button type="button" className="btn btn-primary min-h-10" disabled={!changed || busy}
+          title={!changed ? "Nothing changed yet." : undefined}
+          onClick={async () => {
+            if (busy) return; setBusy(true);
+            try { await api("/settings/places", { places: text.split(",") }); onSaved(); }
+            catch (e) { toast((e as Error).message, "error"); }
+            finally { setBusy(false); }
+          }}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </div>
   );
 }
 
 function Countries({ saved, choices, onSaved }: { saved: string[]; choices: { code: string; name: string }[]; onSaved: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState(saved);
+  useEffect(() => { setPicked(saved); }, [saved.join()]); // eslint-disable-line
   const changed = picked.join() !== saved.join();
   const toggle = (code: string) => setPicked((now) => (now.includes(code) ? now.filter((c) => c !== code) : [...now, code]));
   return (
@@ -47,14 +62,22 @@ function Countries({ saved, choices, onSaved }: { saved: string[]; choices: { co
           const on = picked.includes(c.code);
           return (
             <button key={c.code} type="button" aria-pressed={on} onClick={() => toggle(c.code)}
-              className={`rounded-full px-3 py-1 text-xs ring-1 ring-inset ${on ? "bg-teal-600 text-white ring-teal-600" : "bg-white text-ink ring-line hover:bg-black/[.03]"}`}>
+              className={`min-h-9 rounded-full px-3 py-1 text-xs ring-1 ring-inset ${on ? "bg-teal-700 text-white ring-teal-700" : "bg-white text-ink ring-line hover:bg-black/[.03]"}`}>
               {on && <span className="mr-1 tabular-nums">{picked.indexOf(c.code) + 1}</span>}{c.name}
             </button>
           );
         })}
       </div>
       <div className="mt-2 flex justify-end">
-        <button className="btn btn-primary h-9" disabled={!changed || picked.length === 0} onClick={async () => { await api("/settings/countries", { countries: picked }); onSaved(); }}>Save countries</button>
+        {picked.length === 0 && <span className="mr-3 self-center text-xs text-muted">Pick at least one country.</span>}
+        <button type="button" className="btn btn-primary min-h-10" disabled={!changed || picked.length === 0 || busy}
+          title={picked.length === 0 ? "Pick at least one country." : !changed ? "Nothing changed yet." : undefined}
+          onClick={async () => {
+            if (busy) return; setBusy(true);
+            try { await api("/settings/countries", { countries: picked }); onSaved(); }
+            catch (e) { toast((e as Error).message, "error"); }
+            finally { setBusy(false); }
+          }}>{busy ? "Saving…" : "Save countries"}</button>
       </div>
     </div>
   );
@@ -67,15 +90,33 @@ type Structure = {
 };
 
 function StructureLearning() {
-  const { data, reload } = useApi<Structure>("/settings/structure");
+  const { data, error, loading, reload } = useApi<Structure>("/settings/structure");
   const toast = useToast();
   const [preview, setPreview] = useState<string[] | null>(null);
-  if (!data) return null;
+  const [busy, setBusy] = useState("");
+  const run = async (name: string, fn: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(name);
+    try { await fn(); }
+    catch (e) { toast((e as Error).message, "error"); reload(); }
+    finally { setBusy(""); }
+  };
+  if (!data) return (
+    <section className="card mb-4 p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-semibold"><Shapes className="size-4 text-teal" aria-hidden />What Visaly has learned about forms</h2>
+      {loading
+        ? <p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner className="size-4" label="Loading form lessons" />Loading…</p>
+        : <p className="text-sm text-rose-700" role="alert">Visaly could not load this: {error}{" "}
+            <button type="button" className="font-semibold underline" onClick={reload}>Try again</button></p>}
+    </section>);
   async function toggle(on: boolean) {
-    await api("/settings/structure/sharing", { on }); setPreview(null); reload();
-    toast(on ? "Sharing is on: you export or import pack files yourself" : "Sharing is off");
+    await run("sharing", async () => {
+      await api("/settings/structure/sharing", { on }); setPreview(null); reload();
+      toast(on ? "Sharing is on: you export or import pack files yourself" : "Sharing is off");
+    });
   }
   async function exportPack() {
+    await run("export", async () => {
     const pack = await api("/settings/structure/export", {});
     const blob = new Blob([JSON.stringify(pack, null, 1)], { type: "application/json" });
     const link = document.createElement("a");
@@ -84,6 +125,7 @@ function StructureLearning() {
     link.click();
     URL.revokeObjectURL(link.href);
     toast("Structure pack saved as a file");
+    });
   }
   async function importPack(file: File) {
     try {
@@ -93,7 +135,7 @@ function StructureLearning() {
       reload();
       toast(`Pack taken in: ${done.imported} new, ${done.merged} merged, ${done.rejected} refused`);
     } catch (error) {
-      toast(error instanceof Error ? error.message : "That file is not a structure pack");
+      toast(error instanceof Error ? error.message : "That file is not a structure pack", "error");
     }
   }
   return (
@@ -106,19 +148,19 @@ function StructureLearning() {
           <span className="block text-xs text-muted">Off unless you turn it on. Sharing is a file you save and send yourself, or a file you choose to take in: Visaly uploads nothing, and a pack holds only form structure — question wordings as hashes, control shapes, site habits — never your answers or details.</span>
         </span>
         <input type="checkbox" className="mt-1 size-4 accent-teal-600" checked={data.sharing}
-          onChange={(e) => toggle(e.target.checked)} />
+          disabled={!!busy} onChange={(e) => toggle(e.target.checked)} />
       </label>
       {data.sharing && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button className="btn h-9" onClick={async () => {
+          <button type="button" className="btn min-h-10" disabled={!!busy} onClick={() => run("preview", async () => {
             const seen = await api<{ lines: string[] }>("/settings/structure/export-preview");
             setPreview(seen.lines);
-          }}>Preview export</button>
-          <button className="btn btn-primary h-9" onClick={exportPack}>Export pack file</button>
-          <label className="btn h-9 cursor-pointer">
+          })}>{busy === "preview" ? "Loading…" : "Preview export"}</button>
+          <button type="button" className="btn btn-primary min-h-10" disabled={!!busy} onClick={exportPack}>{busy === "export" ? "Saving…" : "Export pack file"}</button>
+          <label className={`btn min-h-10 ${busy ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
             Import pack file
-            <input type="file" accept="application/json,.json" className="hidden"
-              onChange={(e) => { const file = e.target.files?.[0]; if (file) importPack(file); }} />
+            <input type="file" accept="application/json,.json" className="hidden" disabled={!!busy}
+              onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) importPack(file); }} />
           </label>
         </div>
       )}
@@ -128,36 +170,48 @@ function StructureLearning() {
           {data.hosts.map((site) => (
             <li key={site.host} className="flex items-center justify-between py-2 text-sm">
               <span>{site.host} · {site.entries} {site.entries === 1 ? "lesson" : "lessons"}</span>
-              <button className="btn h-8" onClick={async () => {
+              <button type="button" className="btn min-h-10" disabled={!!busy} onClick={() => run(`forget-${site.host}`, async () => {
                 await api("/settings/structure/forget", { host: site.host }); reload();
                 toast(`Forgot what Visaly learned on ${site.host}`);
-              }}>Forget this site</button>
+              })}>{busy === `forget-${site.host}` ? "Forgetting…" : "Forget this site"}</button>
             </li>
           ))}
         </ul>
       )}
       {data.entries > 0 && (
-        <button className="btn mt-3 h-9" onClick={async () => {
-          await api("/settings/structure/forget", { all: true }); setPreview(null); reload();
-          toast("Forgot all learned form structure");
-        }}>Forget everything learned</button>
+        <button type="button" className="btn mt-3 min-h-10" disabled={!!busy} onClick={() => {
+          if (window.confirm("Forget everything Visaly learned about forms?")) {
+            run("forget-all", async () => {
+              await api("/settings/structure/forget", { all: true }); setPreview(null); reload();
+              toast("Forgot all learned form structure");
+            });
+          }
+        }}>{busy === "forget-all" ? "Forgetting…" : "Forget everything learned"}</button>
       )}
     </section>
   );
 }
 
 export default function SettingsPage() {
-  const { data, reload } = useApi<Settings>("/settings");
-  const { data: email, setData: setEmail } = useApi<{ on: boolean; consent_at?: string }>("/email-auto");
+  const { data, error, reload } = useApi<Settings>("/settings");
+  const { data: email, error: emailError, reload: reloadEmail, setData: setEmail } = useApi<{ on: boolean; consent_at?: string }>("/email-auto");
   const toast = useToast();
-  if (!data) return <div className="grid h-64 place-items-center"><Spinner /></div>;
+  const [busy, setBusy] = useState("");
+  if (!data) return error
+    ? <LoadError title="Visaly could not load Settings" error={error} onRetry={reload} />
+    : <div className="grid h-64 place-items-center"><Spinner label="Loading Settings" /></div>;
   async function setDiscovery(key: string, value: boolean) {
-    await api("/settings/discovery", { [key]: value }); reload(); toast("Saved");
+    if (busy) return;
+    setBusy(key);
+    try { await api("/settings/discovery", { [key]: value }); reload(); toast("Saved"); }
+    catch (e) { toast((e as Error).message, "error"); reload(); }
+    finally { setBusy(""); }
   }
   const d = data.discovery;
   return (
     <div className="max-w-3xl">
       <PageHeader title="Settings" sub="How Visaly searches and applies" />
+      {error && <p role="alert" className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">Visaly could not refresh just now, so Settings may be out of date. <button type="button" className="font-semibold underline" onClick={reload}>Try again</button></p>}
       <ExtensionInstall />
       <section className="card mb-4 p-5">
         <h2 className="mb-1 flex items-center gap-2 font-semibold"><ShieldCheck className="size-4 text-teal" />Applying</h2>
@@ -170,9 +224,19 @@ export default function SettingsPage() {
             <span className="block text-sm font-medium">Send email applications automatically</span>
             <span className="block text-xs text-muted">When an employer takes applications by email (most Job Bank jobs), Visaly sends the email from your own mailbox with your CV and cover letter attached (on a Mac through the Mail app; on Windows with the app password you stored on the Replies page). Off: it opens the email for you to send.</span>
           </span>
-          <input type="checkbox" className="mt-1 size-4 accent-teal-600" checked={!!email?.on}
-            onChange={async (e) => { setEmail(await api("/email-auto", { on: e.target.checked })); toast(e.target.checked ? "Email applications are sent automatically" : "Email applications open for you to send"); }} />
+          <input type="checkbox" className="mt-1 size-5 accent-teal-600" checked={!!email?.on}
+            disabled={!!busy || !email}
+            onChange={async (e) => {
+              if (busy) return;
+              setBusy("email-auto");
+              try {
+                setEmail(await api("/email-auto", { on: e.target.checked }));
+                toast(e.target.checked ? "Email applications are sent automatically" : "Email applications open for you to send");
+              } catch (err) { toast((err as Error).message, "error"); reloadEmail(); }
+              finally { setBusy(""); }
+            }} />
         </label>
+        {emailError && <p className="mt-2 text-sm text-rose-700" role="alert">Visaly could not check the email setting: {emailError} <button type="button" className="font-semibold underline" onClick={reloadEmail}>Try again</button></p>}
         <p className="mt-2 text-xs text-faint">Changing consent is deliberately not a button: ask the assistant in Claude Code to switch to review mode, so it's always your explicit choice.</p>
       </section>
       <section className="card mb-4 p-5">
@@ -183,9 +247,9 @@ export default function SettingsPage() {
       </section>
       <section className="card mb-4 p-5">
         <h2 className="mb-3 font-semibold">Search preferences</h2>
-        <Row label="Only my role families" hint="Business development and project delivery titles" on={d.roles_only !== false} onChange={(v) => setDiscovery("roles_only", v)} />
-        <Row label="Remote jobs only" hint="No visa signal is needed in this mode" on={!!d.remote_only} onChange={(v) => setDiscovery("remote_only", v)} />
-        <Row label="Include jobs with no visa signal" hint="Ranked last" on={!!d.allow_unspecified} onChange={(v) => setDiscovery("allow_unspecified", v)} />
+        <Row label="Only my role families" hint="Business development and project delivery titles" on={d.roles_only !== false} disabled={!!busy} onChange={(v) => setDiscovery("roles_only", v)} />
+        <Row label="Remote jobs only" hint="No visa signal is needed in this mode" on={!!d.remote_only} disabled={!!busy} onChange={(v) => setDiscovery("remote_only", v)} />
+        <Row label="Include jobs with no visa signal" hint="Ranked last" on={!!d.allow_unspecified} disabled={!!busy} onChange={(v) => setDiscovery("allow_unspecified", v)} />
         <Countries saved={data.countries ?? []} choices={data.country_choices ?? []} onSaved={() => { reload(); toast("Saved: the next search covers these countries"); }} />
         <Places saved={data.places ?? []} onSaved={() => { reload(); toast("Saved: employers there are checked first"); }} />
       </section>
@@ -213,13 +277,16 @@ export default function SettingsPage() {
   );
 }
 
-function Row({ label, hint, on, onChange }: { label: string; hint: string; on: boolean; onChange: (v: boolean) => void }) {
+function Row({ label, hint, on, disabled, onChange }: { label: string; hint: string; on: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-4 py-2.5">
+    <div className="flex items-center justify-between gap-4 py-2.5">
       <div><div className="text-sm font-medium">{label}</div><div className="text-xs text-muted">{hint}</div></div>
-      <button role="switch" aria-checked={on} onClick={() => onChange(!on)} className={`relative h-6 w-10 shrink-0 rounded-full transition ${on ? "brand-gradient" : "bg-slate-200"}`}>
-        <span className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
+      <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled}
+        onClick={() => onChange(!on)}
+        className="relative h-11 w-14 shrink-0 rounded-full p-2 transition">
+        <span aria-hidden className={`absolute left-2 top-1/2 h-7 w-12 -translate-y-1/2 rounded-full transition ${on ? "brand-gradient" : "bg-slate-300"}`} />
+        <span aria-hidden className={`absolute top-1/2 size-6 -translate-y-1/2 rounded-full bg-white shadow transition-all ${on ? "left-[26px]" : "left-[10px]"}`} />
       </button>
-    </label>
+    </div>
   );
 }

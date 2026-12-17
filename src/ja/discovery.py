@@ -9,10 +9,9 @@ from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree
 
-from . import places, routes, sponsors, workday
+from . import netguard, places, routes, sponsors, workday
 from .inputs import digest, encode, read_job, text
 from .market import resolve_market
 from .roles import resolve_family, title_bridge_bonus
@@ -101,50 +100,50 @@ class PlainText(HTMLParser):
 
 def plain(value):
     parser = PlainText()
-    parser.feed(value or "")
+    parser.feed(value if isinstance(value, str) else "")
     return "\n".join(
         line for raw in "".join(parser.parts).splitlines() if (line := " ".join(raw.split()))
     )
 
 
-class RedirectBlocked(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise HTTPError(req.full_url, code, "Feed redirect blocked", headers, fp)
-
-
 def read_url(url, etag):
-    request = Request(
-        url,
-        headers={
-            "User-Agent": "Rolecraft/0.1 (candidate job search)",
-            "Accept": "application/json, application/rss+xml;q=0.9, application/xml;q=0.9",
-            **({"If-None-Match": etag} if etag else {}),
-        },
-    )
+    """One board feed through netguard: public https only, every redirect
+    re-checked before it is followed (a tenant board's DNS or a redirect
+    must never reach this computer or the local network), size-capped."""
+    headers = {
+        "User-Agent": "Rolecraft/0.1 (candidate job search)",
+        "Accept": "application/json, application/rss+xml;q=0.9, application/xml;q=0.9",
+        **({"If-None-Match": etag} if etag else {}),
+    }
     try:
-        with build_opener(RedirectBlocked).open(request, timeout=15) as response:
-            content = response.read(16_000_001)
-            if len(content) > 16_000_000:
-                raise ValueError("Job board response exceeded 16 MB.")
-            try:
-                return response.status, response.headers, json.loads(content)
-            except ValueError:  # an XML feed (Teamtailor, Personio): parsed by board_rows
-                return response.status, response.headers, content.decode("utf-8", "replace")
+        _final, status, response_headers, content = netguard.fetch_response(
+            url, limit=16_000_000, timeout=15, headers=headers)
     except HTTPError as error:
         with error:
             return error.code, error.headers, None
+    try:
+        return status, response_headers, json.loads(content)
+    except ValueError:  # an XML feed (Teamtailor, Personio): parsed by board_rows
+        return status, response_headers, content.decode("utf-8", "replace")
 
 
 def safe_url(value):
     address = urlsplit(text(value, "Vacancy URL", 1500))
+    try:
+        port = address.port
+    except ValueError:
+        port = -1
     if (
         address.scheme != "https"
         or not address.hostname
         or address.username is not None
         or address.password is not None
-        or address.port not in (None, 443)
+        or port not in (None, 443)
     ):
         raise ValueError("A vacancy requires an HTTPS application URL.")
+    # a vacancy link is never a local/private address (checked again, with
+    # DNS, by netguard when anything actually fetches it)
+    netguard.check_public_https(address.geturl(), resolve=False)
     return address.geturl()
 
 
@@ -396,6 +395,8 @@ def board_rows(adapter, payload):
 
 
 def normalize(seed, row):
+    if not isinstance(row, dict):
+        return None
     adapter = seed.adapter
     location = row.get("location", "")
     description = (
@@ -411,18 +412,14 @@ def normalize(seed, row):
         description = row.get("content", "")
         url = row.get("absolute_url")
     elif adapter.startswith("lever"):
-        location = (row.get("categories") or {}).get("location", "")
+        categories = row.get("categories")
+        location = categories.get("location", "") if isinstance(categories, dict) else ""
         title = row.get("text")
-        description = "\n".join(
-            filter(
-                None,
-                (
-                    row.get("descriptionPlain"),
-                    row.get("additionalPlain"),
-                    *(item.get("content") for item in row.get("lists", [])),
-                ),
-            )
-        )
+        lists = row.get("lists")
+        parts = [row.get("descriptionPlain"), row.get("additionalPlain")]
+        if isinstance(lists, list):
+            parts += [item.get("content") for item in lists if isinstance(item, dict)]
+        description = "\n".join(part for part in parts if isinstance(part, str) and part)
         url = row.get("applyUrl") or row.get("hostedUrl")
     elif adapter == "ashby":
         if row.get("isListed") is False:
@@ -431,26 +428,31 @@ def normalize(seed, row):
     elif adapter == "recruitee":
         url = row.get("careers_apply_url") or row.get("careers_url") or row.get("url")
         location = location or row.get("city", "")
-        description = "\n".join(filter(None, (description, row.get("requirements"))))
+        description = "\n".join(
+            part for part in (description, row.get("requirements"))
+            if isinstance(part, str) and part)
     elif adapter == "smartrecruiters":
         title = row.get("name")
         loc = location if isinstance(location, dict) else {}
-        location = ", ".join(filter(None, (loc.get("city"), loc.get("region"), loc.get("country"))))
+        location = ", ".join(str(loc[k]) for k in ("city", "region", "country")
+                              if isinstance(loc.get(k), str) and loc[k])
         # The list endpoint omits requirements and sponsorship wording.
         url = f"https://careers.smartrecruiters.com/{seed.id.split(':', 1)[1]}/{external}"
     elif adapter == "workable":
-        location = ", ".join(filter(None, (row.get("city"), row.get("state"), row.get("country"))))
+        location = ", ".join(str(row[k]) for k in ("city", "state", "country")
+                              if isinstance(row.get(k), str) and row[k])
         external = row.get("shortcode") or external
     elif adapter.startswith("personio") and not url:
         host = urlsplit(seed.url).hostname
         url = f"https://{host}/job/{external}"
     if isinstance(location, dict):
-        location = ", ".join(filter(None, (location.get("city"), location.get("country"))))
+        location = ", ".join(str(location[k]) for k in ("city", "country")
+                              if isinstance(location.get(k), str) and location[k])
     if not isinstance(location, str):
         raise TypeError("Vacancy location is not text.")
-    if not external:
+    if not external or isinstance(external, (dict, list)):
         raise ValueError("Vacancy lacks a stable posting ID.")
-    body = plain(description)[:45_000]
+    body = plain(description if isinstance(description, str) else "")[:45_000]
     apply_url = safe_url(url)
     normalized_location = seed.locations.get(location.strip())
     if normalized_location is None and seed.auto:
@@ -548,7 +550,14 @@ def fetch_batches(raw_seeds, fetch_state, fetch=read_url, wait=time.sleep):
                 yield seed, {"error": f"HTTP {status}"}
                 continue
             rows = board_rows(seed.adapter, payload)
-            verified = [vacancy for row in rows if (vacancy := normalize(seed, row)) is not None]
+            verified = []
+            for row in rows:
+                try:
+                    vacancy = normalize(seed, row)
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    continue  # one malformed posting never loses the board
+                if vacancy is not None:
+                    verified.append(vacancy)
             complete = not (
                 seed.adapter == "smartrecruiters"
                 and payload.get("totalFound", len(rows)) > len(rows)

@@ -37,7 +37,8 @@ STORE = "adjacent.json"
 # --- what kind of page/step is this? -------------------------------------
 
 ASSESSMENT = re.compile(
-    r"\b(aptitude|psychometric|cognitive|numerical reasoning|verbal reasoning|"
+    r"\b(assessment|test|tests|coding|work sample|case study|exam|quiz|"
+    r"aptitude|psychometric|cognitive|numerical reasoning|verbal reasoning|"
     r"logical reasoning|abstract reasoning|situational judgement|situational judgment|"
     r"personality (test|questionnaire|assessment)|coding (challenge|test|assessment|exercise)|"
     r"technical (test|assessment|exercise)|take[- ]home (test|assignment|exercise)|"
@@ -256,7 +257,15 @@ def _parse_slot(slot):
             raise ValueError(
                 f"Slot {raw!r} has no time zone: Visaly will not guess one.")
         moment = moment.replace(tzinfo=_zone(zone_name))
-    minutes = slot.get("minutes") or slot.get("duration_minutes") or 60
+    minutes = slot.get("minutes")
+    if minutes is None:
+        minutes = slot.get("duration_minutes")
+    if minutes is None:
+        minutes = 60
+    if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) \
+            or int(minutes) != minutes or not 1 <= int(minutes) <= 1440:
+        raise ValueError(
+            f"Slot duration {minutes!r} is not a possible interview length.")
     return moment, int(minutes)
 
 
@@ -306,8 +315,10 @@ def propose_slots(folder, slots, *, now=None):
         if prefs["windows"] and not fits:
             refused.append({**shown, "why": "outside your availability windows"})
             continue
-        proposals.append(shown)
-    proposals.sort(key=lambda item: item["your_time"])
+        proposals.append({**shown, "_sort": start.timestamp()})
+    proposals.sort(key=lambda item: item["_sort"])
+    for item in proposals:
+        item.pop("_sort", None)
     return {
         "proposals": proposals, "refused": refused,
         "your_timezone": prefs["timezone"],

@@ -398,7 +398,7 @@ class InstallerWiringTests(unittest.TestCase):
     def test_install_sh_builds_and_prints_visaly_app(self):
         self.assertIn("ja.desktop_app build-mac", self.sh)
         self.assertIn("Applications/Visaly.app", self.sh)
-        self.assertIn("open %s", self.sh)
+        self.assertIn('open "%s"', self.sh)
         self.assertIn("not a browser tab", self.sh)
         self.assertNotIn("in your browser", self.sh)
         done = subprocess.run(["bash", "-n", str(ROOT / "install.sh")],

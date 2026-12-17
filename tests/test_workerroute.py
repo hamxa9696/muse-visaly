@@ -82,7 +82,7 @@ class WorkerRouteTests(unittest.TestCase):
         self.assertEqual(second, first * 2)
         self.assertGreater(workerroute.due_in(self.folder, url, now=1000.0), 0)
         workerroute.note_warning(self.folder, url, blocked=True, now=1000.0)
-        self.assertTrue(workerroute.walker_blocked(self.folder, url))
+        self.assertTrue(workerroute.walker_blocked(self.folder, url, now=2000.0))
 
     def test_queue_fairness_due_and_idle_first(self):
         self.policy({"min_spacing_seconds": 90})

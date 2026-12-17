@@ -30,7 +30,7 @@ LINES = ("The Visaly app shows you a code here on this screen.",
          "The code is in the box below.",
          "Click “Copy the code”.",
          "Go to the extension page. Chrome opened it for you.",
-         "Paste the code in the box there. Click Save.")
+         "Paste the code in the box there. Click “Check and save code”.")
 FLOW = " ".join(LINES)
 VAGUE = re.compile(r"new Visaly page|(?<!app )Visaly shows you(?! a code here)")
 BANNED = re.compile(
@@ -76,7 +76,8 @@ class SimpleWords(unittest.TestCase):
                          "Turn ON “Developer mode”. Top right corner.",
                          "Click “Load unpacked”. Top left. A window opens.",
                          "Click Downloads on the left. Pick the folder named Visaly-extension.",
-                         FLOW,
+                         FLOW.replace("Click Save.",
+                                      "Click “Check and save code”."),
                          "Click “Allow Visaly on employer sites”. "
                          "Then click Allow."):
                 self.assertIn(line, manual, system)
@@ -110,7 +111,7 @@ class SimpleWords(unittest.TestCase):
         }
         for ext in (
                 {"installed": True, "paired": True, "folder_ready": True,
-                 "seen": {"at": "x", "permission": {"state": "granted"}}},
+                 "seen": {"at": "2026-12-17T11:59:00Z", "permission": {"state": "granted"}}},
                 {"installed": False, "paired": False, "folder_ready": False,
                  "seen": {}}):
             view = setupchecks.derive({**base, "extension": ext})
@@ -123,7 +124,7 @@ class SimpleWords(unittest.TestCase):
             if ext["installed"]:
                 self.assertIn("✓ Done. Your folder is ready.", proof)
                 self.assertIn("✓ Done. Visaly is in Chrome.", proof)
-                self.assertIn("✓ Done. Visaly can work on employer sites.",
+                self.assertIn("✓ Done. Visaly can work on employer sites (secure sites).",
                               proof)
             else:
                 self.assertIn("Click “Get the folder ready”", proof)
@@ -185,7 +186,7 @@ class SimpleWords(unittest.TestCase):
                      "Can't see it? Press Ctrl+V in the bottom box, then Enter.",
                      "Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return.",
                      "✓ Done. Chrome added Visaly.",
-                     TITLE, *LINES,
+                     TITLE, *[line.replace("Click Save.", "Click “Check and save code”.") for line in LINES],
                      "Copy the code", "Show my code",
                      "Your code — from the Visaly app",
                      "ring-2 ring-teal-500",
@@ -194,7 +195,7 @@ class SimpleWords(unittest.TestCase):
                      "Paste the code from the Visaly app here",
                      "Click “Allow Visaly on employer sites”",
                      "Then click Allow.",
-                     "✓ Done. Visaly can work on employer sites.",
+                     "✓ Done. Visaly can work on employer sites (secure sites).",
                      "Copy help report"):
             self.assertIn(line, ui)
         # User-facing phrases only; internal API field names
@@ -258,7 +259,7 @@ console.log(JSON.stringify(out));
         self.assertIn("The code is in the Visaly app, on the "
                       "‘Add Visaly to Chrome’ screen. Copy it there. "
                       "Paste it here.", labels)
-        self.assertIn("✓ Done. Visaly can work on employer sites.", labels)
+        self.assertIn("✓ Done. Visaly can work on employer sites (secure sites).", labels)
 
     def test_docs_and_fix_script_words(self):
         for name, select in (("SETUP-MAC", "Select"),

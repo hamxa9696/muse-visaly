@@ -57,7 +57,7 @@ class DigestTests(unittest.TestCase):
                 "INSERT INTO application_outcomes(application_id, status, at, evidence_json) "
                 "VALUES ('a1', 'interview', ?, ?)",
                 (
-                    datetime.now(UTC).isoformat(timespec="seconds"),
+                    (self.now - timedelta(hours=1)).astimezone(UTC).isoformat(timespec="seconds"),
                     json.dumps({"observed": "Email: invite you to an interview"}),
                 ),
             )

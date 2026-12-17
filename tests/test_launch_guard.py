@@ -189,7 +189,8 @@ class HiddenWindows(unittest.TestCase):
                              text, rel)
         fix = (ROOT / "Fix and Start Visaly.cmd").read_text("utf-8")
         self.assertIn("VisalyFixAndStart", fix)  # mutex: one run
-        self.assertIn("-WindowStyle Hidden", fix)
+        # The user double-clicked it: its progress window must be visible.
+        self.assertNotIn("-WindowStyle Hidden", fix)
 
 
 if __name__ == "__main__":

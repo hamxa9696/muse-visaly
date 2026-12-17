@@ -12,6 +12,19 @@ $claudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-
 $binDir = if ($env:JA_BIN_DIR) { $env:JA_BIN_DIR } else { Join-Path $HOME '.local\bin' }
 $marker = 'rem rolecraft-managed'
 
+# Schedule first, while everything needed to remove it still exists.
+# A leftover schedule would keep trying to run a deleted Visaly.
+try {
+    $tasks = & schtasks.exe /Query /FO LIST 2>$null |
+        Select-String -Pattern '^TaskName:\s+\\Rolecraft\\(.+)$'
+    foreach ($task in @($tasks)) {
+        $name = 'Rolecraft\' + $task.Matches[0].Groups[1].Value.Trim()
+        & schtasks.exe /Delete /TN "$name" /F | Out-Null
+        if ($LASTEXITCODE -eq 0) { Write-Host "Removed the daily schedule ($name)." }
+        else { Write-Host "Could not remove the daily schedule $name. Remove it in Task Scheduler, then run this again." -ForegroundColor Yellow }
+    }
+} catch { }
+
 # skill junctions that point at this folder's skill: only the link goes, never its contents
 foreach ($path in @((Join-Path $codexDir 'skills\rolecraft'), (Join-Path $HOME '.agents\skills\rolecraft'),
                     (Join-Path $claudeDir 'skills\rolecraft'))) {
@@ -37,8 +50,17 @@ try {
     $link = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Visaly.lnk'
     if (Test-Path -LiteralPath $link) {
         $shell = New-Object -ComObject WScript.Shell
-        if ($shell.CreateShortcut($link).TargetPath -eq (Join-Path $venv 'Start Visaly.cmd')) {
+        $shortcut = $shell.CreateShortcut($link)
+        $oldStarter = Join-Path $venv 'Start Visaly.cmd'
+        $pythonw = Join-Path $venv 'Scripts\pythonw.exe'
+        $launcher = Join-Path $root 'scripts\launch_desktop.pyw'
+        $isOurs = ($shortcut.TargetPath -eq $oldStarter) -or
+            ($shortcut.TargetPath -eq $pythonw -and
+             $shortcut.Arguments -like "*$launcher*")
+        if ($isOurs) {
             Remove-Item -LiteralPath $link -Force
+        } else {
+            Write-Host 'Left the desktop Visaly shortcut alone: it does not start this copy of Visaly.' -ForegroundColor Yellow
         }
     }
 } catch { }
@@ -50,5 +72,4 @@ if (Test-Path -LiteralPath $venv) {
         Remove-Item -LiteralPath $venv -Recurse -Force
     }
 }
-Write-Host 'Rolecraft is removed. Your candidate data in job-apply-data was kept.'
-Write-Host 'A daily schedule, if you turned one on, is removed with: ja schedule remove --candidate <your id> (before uninstalling).'
+Write-Host 'Visaly is removed. Your candidate data in job-apply-data was kept.'

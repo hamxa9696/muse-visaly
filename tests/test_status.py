@@ -12,7 +12,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from ja import digest, fillsession, inline, screening, status
-from ja.db import transaction
 from test_mail import seed
 
 ROOT = Path(__file__).resolve().parents[1]

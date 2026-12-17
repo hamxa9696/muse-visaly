@@ -1629,8 +1629,19 @@ async (data) => {
   }
 
   var answers = {};
+  // C1/H2: never-touch fields are never filled and never sent to the AI
+  var NEVER_FIELD = /password|passcode|pass code|\bpin\b|\botp\b|one[- ]time (code|passcode|password)|verification code|security code|authentication code|confirmation code|access code|login code|two[- ]factor|2fa|authenticator|captcha|robot check|enter the code|code (was )?(sent|emailed|texted)|\bassessment\b|\btests?\b|\bcoding\b|work sample|case study|\bexam\b|\bquiz\b/i;
+  var neverField = function (label, f) {
+    var spaced = String(label || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
+    if (NEVER_FIELD.test(spaced)) { return true; }
+    if (f && (f.type === 'password' ||
+        /one-time-code|current-password|new-password/i.test(
+          String(f.auto || '') + ' ' + String(f.code || '')))) { return true; }
+    return false;
+  };
   var learn = function (given) {
     Object.keys(given || {}).forEach(function (label) {
+      if (neverField(label)) { return; }
       var value = String(given[label] == null ? '' : given[label]).trim();
       if (value) { answers[key(label)] = value; }
     });
@@ -1817,15 +1828,21 @@ async (data) => {
       hits = hits.filter(function (h, n) { return hits.indexOf(h) === n; });
       return hits.length === 1 ? hits[0] : -1;
     };
-    var exact = choices.filter(function (c) { return c.k === want; })[0];
-    if (exact) { return exact.i; }
+    var exact = choices.filter(function (c) { return c.k === want; });
+    if (exact.length > 1) { return -1; }  // H10: exact duplicates park
+    if (exact.length) { return exact[0].i; }
     var group = sameGroup(want);
-    var same = group && choices.filter(function (c) { return group.indexOf(c.k) >= 0; })[0];
-    if (same) { return same.i; }
+    var same = group ? choices.filter(function (c) { return group.indexOf(c.k) >= 0; }) : [];
+    if (same.length > 1) { return -1; }
+    if (same.length) { return same[0].i; }
     var variants = [want].concat(group && group !== SAME[0] && group !== SAME[1]
       ? group.filter(function (v) { return v !== want; }) : []);
     var starts = [];
+    var consequential = /\b(agree|consent|confirm|declare|certify|acknowledge|accept|terms|sponsor\w*|visa|authori\w*|eligible|right to work|convict\w*|criminal)\b/;
     choices.forEach(function (c) {
+      // H10: a bare Yes/No never picks a long consent/sponsorship sentence
+      if (['yes', 'no', 'y', 'n'].indexOf(want) >= 0 &&
+          c.k.split(' ').length > 3 && consequential.test(c.k)) { return; }
       variants.forEach(function (v) { if (c.k.indexOf(v + ' ') === 0 && agree(want, c.k)) { starts.push(c.i); } });
     });
     if (starts.length) { return one(starts); }
@@ -1858,7 +1875,12 @@ async (data) => {
     var fits = function (choice) {
       var k = key(choice);
       if (!k || !w) { return false; }
-      if (k === w || (k.indexOf(w + ' ') === 0 && agree(w, k))) { return true; }
+      if (k === w) { return true; }
+      if (k.indexOf(w + ' ') === 0 && agree(w, k) &&
+          !(['yes', 'no', 'y', 'n'].indexOf(w) >= 0 && k.split(' ').length > 3 &&
+            /\b(agree|consent|confirm|declare|certify|acknowledge|accept|terms|sponsor\w*|visa|authori\w*|eligible|right to work|convict\w*|criminal)\b/.test(k))) {
+        return true;
+      }
       if (bestOption([choice], want) === 0) { return true; }
       if (degree && degreeFits(choice, want)) { return true; }
       if (edu && w.length > 5 && k.indexOf(w) >= 0) { return true; }
@@ -2231,7 +2253,7 @@ async (data) => {
   var handledEls = {}, candidateWords = {}, fieldByEl = new WeakMap();
   var editPending = {}, editTimer = null;
   var rememberCandidate = function (label, value, markName) {
-    if (!label || /password|passcode|\botp\b|one[- ]time|verification code|security code|captcha/i.test(label)) { return; }
+    if (!label || neverField(label)) { return; }
     value = String(value == null ? '' : value).slice(0, 8000);
     if (markName) { candidateWords[markName] = value; }
     if (value.trim()) { answers[key(label)] = value; } else { delete answers[key(label)]; }
@@ -2358,7 +2380,8 @@ async (data) => {
   // question once. It returns the reply, or null when Visaly did not answer in time.
   var more = async function (list, best) {
     var need = list.filter(function (f) {
-      return f.type !== 'file' && f.type !== 'password' && key(f.label) && empty(f) &&
+      return f.type !== 'file' && f.type !== 'password' && !neverField(f.label, f) &&
+        key(f.label) && empty(f) &&
         !(f.named && !f.required && !f.auto && !best) && (!answers[key(f.label)] || f.tried || best);
     });
     trace('more', need.length + ' of ' + list.length);
@@ -2419,6 +2442,11 @@ async (data) => {
     if (why === 'page') { return 'the page did not take Visaly\'s answer'; }
     if (why === 'suggest') { return 'this box only takes one of its own suggestions: type and pick one'; }
     if (why === 'unread') { return 'Visaly could not read this box — it needs your eyes: fill it in yourself'; }
+    if (why === 'never') {
+      return /assessment|\btests?\b|coding|work sample|case study|exam|quiz/i.test(String(f.label || ''))
+        ? 'this measures your own ability: take the test yourself'
+        : 'Visaly never types passwords or verification codes: enter it yourself';
+    }
     var said = aiSaid[key(f.label)];
     if (said === 'unknown') { return 'only you know this: it is not in your profile or documents'; }
     if (said === 'busy') { return 'waiting for the AI'; }
@@ -2769,6 +2797,7 @@ async (data) => {
           options: (f.options || []).slice(0, 40), required: !!f.required});
       }
       if (otherPerson(f, el, done)) { continue; }  // a referee's details: never the candidate's
+      if (neverField(f.label, f)) { leave(f, el, 'never'); continue; }  // C1/H2
       try {
         if (f.type === 'file') {
           var near = key([el && el.id, el && el.name, el && el.getAttribute('data-ui'), around(el), marked(el)].join(' '));
@@ -3519,7 +3548,8 @@ async (data) => {
   // fixed language, checked by Visaly. Each step needs its node there and drawn; the box is
   // read back at the end. Anything that does not hold leaves the box to the candidate.
   // Never a password, code, robot check or file.
-  var OP_NEVER = /password|passcode|pass code|\bpin\b|\botp\b|one.time|verification code|security code|captcha|robot|human|\bbot\b|sign.?in|log.?in|upload|attach|\bfile\b|resume|\bcv\b/i;
+  var OP_NEVER = /password|passcode|pass code|\bpin\b|\botp\b|one.time|verification code|security code|authentication code|captcha|robot|human|\bbot\b|sign.?in|log.?in|upload|attach|\bfile\b|resume|\bcv\b|consent|declaration|declare|certify|acknowledge|\bagree\b|terms|payment|card number|\bcvv\b|bank|sort code|iban|assessment|\btests?\b|coding|work sample|case study|date of birth|\bdob\b/i;
+  var OP_PRESS_NEVER = /\b(confirm|agree|consent|declare|certify|acknowledge|accept|submit|send|apply|proceed|continue|finish|complete|pay|payment|sign)\b|password|\botp\b|verification code|security code|captcha|assessment|\btests?\b|coding|work sample|case study/i;
   var opName = function (el) {  // as unread() names it
     return String((el.labels && el.labels[0] && words(el.labels[0])) || el.getAttribute('aria-label') ||
       el.getAttribute('placeholder') || el.name || 'a required box').replace(/\s*\*\s*$/, '').trim().slice(0, 70);
@@ -3580,7 +3610,10 @@ async (data) => {
     return fnv(0x811c9dc5) + fnv(0x9747b28c);
   };
   var opPress = function (n) {
-    if (sends(n) || (n.tagName === 'A' && n.getAttribute('href') && n.getAttribute('href') !== '#')) { return false; }
+    // H8: the operator never presses Confirm/Agree/consent-like controls
+    if (sends(n) || OP_PRESS_NEVER.test(words(n)) ||
+        OP_PRESS_NEVER.test(String(n.getAttribute('aria-label') || '')) ||
+        (n.tagName === 'A' && n.getAttribute('href') && n.getAttribute('href') !== '#')) { return false; }
     n.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
     n.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0}));
     n.dispatchEvent(new MouseEvent('mouseup', {bubbles: true, cancelable: true, button: 0}));
@@ -3605,7 +3638,11 @@ async (data) => {
       if (st.do === 'click' || st.do === 'toggle') {
         if (!opPress(n)) { return false; }
       } else if (st.do === 'type' && st.text === 'ANSWER') {
-        if (n.readOnly || n.disabled || /^(password|file|hidden)$/i.test(n.type || '')) { return false; }
+        if (n.readOnly || n.disabled || /^(password|file|hidden)$/i.test(n.type || '') ||
+            OP_NEVER.test(String(n.getAttribute('aria-label') || '') + ' ' +
+              String(n.getAttribute('placeholder') || '') + ' ' + String(n.name || ''))) {
+          return false;
+        }
         if (n.tagName === 'INPUT' || n.tagName === 'TEXTAREA') { put(n, want); }
         else if (n.isContentEditable) { write(n, want); } else { return false; }
       } else if (st.do === 'select_option') {
@@ -3626,7 +3663,7 @@ async (data) => {
   // a confident unambiguous match, and let the read-back in opRun verify.
   // Sensitive/payment/signature/declaration boxes never heal; a tie or a
   // weak match parks with plain words. Mirrors src/ja/heal.py.
-  var HEAL_NEVER = /password|passcode|\bpin\b|\botp\b|verification code|security code|captcha|robot|sign.?in|log.?in|signature|sign here|payment|card number|bank|sort code|iban|tax|national insurance|declaration|declare|consent|agree to|upload|attach|\bfile\b|resume|\bcv\b/i;
+  var HEAL_NEVER = /password|passcode|\bpin\b|\botp\b|verification code|security code|authentication code|captcha|robot|sign.?in|log.?in|signature|sign here|payment|card number|credit card|\bcvv\b|bank|sort code|iban|tax|national insurance|declaration|declare|consent|\bagree\b|certify|acknowledge|assessment|\btests?\b|coding|work sample|case study|date of birth|\bdob\b|upload|attach|\bfile\b|resume|\bcv\b/i;
   var healTokens = function (s) {
     var out = {}; key(s).split(' ').forEach(function (w) { if (w.length > 1) { out[w] = 1; } });
     return out;
@@ -3892,7 +3929,18 @@ async (data) => {
       });
       trace('ledger', JSON.stringify(got.summary.counts) +
         ' parked ' + got.parked.length);
-    } catch (error) { trace('ledger-failed', String(error).slice(0, 80)); }
+    } catch (error) {
+      // C3: accounting that fails blocks ready/submit, never passes silently
+      trace('ledger-failed', String(error).slice(0, 80));
+      lastLedger = {counts: {}, parked: [], required_unaccounted: [],
+                    filled_ok: false, submit_ok: false, failed: true};
+      out.ledger = lastLedger;
+      var msg = 'Visaly could not check every box on this form';
+      if (out.left.indexOf(msg) < 0) {
+        out.left.push(msg);
+        out.reasons[msg] = 'check every box yourself before you submit';
+      }
+    }
   };
   // Guided mode (Bit 13): the unreadable remainder, one box at a time.
   // The card names the exact box, an outline shows where it is (the element

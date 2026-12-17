@@ -234,8 +234,9 @@ class OptionMatchTests(unittest.TestCase):
     match = staticmethod(forms.option_match)
 
     def test_a_yes_answer_takes_the_choice_that_begins_with_yes(self):
-        self.assertEqual("Yes, I will require sponsorship",
-                         self.match(["Select...", "Yes, I will require sponsorship", "No"], "Yes"))
+        # H10: a bare Yes never picks a long sponsorship sentence
+        self.assertIsNone(
+            self.match(["Select...", "Yes, I will require sponsorship", "No"], "Yes"))
         self.assertEqual("Yes, I do", self.match(["Yes, I do", "No, I do not"], "yes"))
         self.assertEqual("Yes", self.match(["Yes", "No"], "Yes, I do"))
 

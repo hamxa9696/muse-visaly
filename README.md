@@ -54,8 +54,9 @@ sign-ins to you. There is nothing else to install separately.
 ## Everyday use
 
 - **In the app:** Today shows what Visaly is doing; Jobs lists what it found; Applications holds
-  each CV, letter and form; Replies shows what employers answered. Forms open in Visaly's own
-  browser window, already filled in. Sign-ins, CAPTCHAs and anything Visaly can't answer stay
+  each CV, letter and form; Replies shows what employers answered. Forms fill in your own
+  Chrome (the Visaly extension) or in Visaly's own browser window, already filled in.
+  Sign-ins, CAPTCHAs and anything Visaly can't answer stay
   with you; it never presses Submit on a form it opened for you.
 - **In Claude Code or Codex:** `/rolecraft` (Claude Code) or `$rolecraft` (Codex), then speak
   normally: "set me up", "find jobs and apply", "give me the report", "my notice period is one
@@ -116,8 +117,11 @@ links. Your data folder is kept; delete `~/job-apply-data` yourself if you want 
 |---|---|
 | `install.sh`, `install.ps1` | the installers (Mac/Linux, Windows) |
 | `src/ja/` | the engine and the `ja` command: job search, ranking, CV and letter writing, form answers, email, database |
-| `src/ja/web/` | the Visaly app's server, form-filling helper and built pages (`static/`) |
+| `src/ja/web/` | the Visaly app's server, form-filling helper (`fill.js`, `agent.js`, panel) and built pages (`static/`) |
 | `web/` | the app's page sources (React); only needed to change the pages |
+| `extension/` | the browser extension for your own Chrome, built from the same helper (`build.py`); see [extension/README.md](extension/README.md) |
+| `desktop/` | the Mac and Windows desktop window around the local server |
+| `scripts/` | placement and packaging helpers (extension placement, Chrome Web Store zip) |
 | `skill/` | the Rolecraft skill for Claude Code and Codex: `SKILL.md`, prompts, market standards, CV template |
 | `tests/` | the tests |
 | `docs/` | install guides, how it works, design notes: see [docs/README.md](docs/README.md) |
@@ -126,8 +130,9 @@ links. Your data folder is kept; delete `~/job-apply-data` yourself if you want 
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -q
-JA_TEST_RENDER=1 PYTHONPATH=src .venv/bin/python -m unittest tests.test_filler   # browser tests
-cd web && npm install && npm run build   # after changing the pages
+JA_TEST_RENDER=1 PYTHONPATH=src:tests .venv/bin/python -m unittest test_bench test_zoo test_extension test_filler   # browser tests
+.venv/bin/python -m ruff check .          # F + E9, as in CI
+cd web && npm ci && npx tsc -b && npm run build   # after changing the pages; commit the rebuilt static/
 ```
 
 Use a separate data folder for experiments (`JA_DATA_HOME=/tmp/visaly-test`) and a second port

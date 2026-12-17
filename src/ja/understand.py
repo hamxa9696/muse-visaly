@@ -151,7 +151,7 @@ WORDS = {
     "seeking": "desired", "sought": "desired", "seek": "desired",
     "covenants": "noncompete", "covenant": "noncompete",
     "rota": "shift", "nights": "night", "weekends": "weekend",
-    "fluent": "fluency", "resigning": "notice", "resign": "notice",
+    "resigning": "notice", "resign": "notice",
     "institution": "university", "appeal": "interested",
     "strengths": "strength", "background": "background",
     "employed": "work", "speaking": "speak", "happy": "willing",
@@ -212,8 +212,22 @@ COMPOUND = re.compile(
     r"\b(and|or|also)\s+(?=(do|does|are|is|will|would|have|has|can|could|did)\s+you\b)")
 BANK_TRAP = re.compile(
     r"\b(referee|emergency|next of kin|guardian|spouse|gender|ethnic|disab|"
-    r"passport number|bank account|date of birth|children|human or|bot|extension|"
+    r"passport number|bank account|bank|payment|card number|cvv|sort code|iban|"
+    r"date of birth|birth date|dob|children|human or|bot|extension|"
+    r"password|passcode|otp|verification code|security code|one time code|"
+    r"assessment|test|coding|work sample|case study|exam|quiz|"
+    r"declaration|declare|certify|acknowledge|terms and conditions|"
     r"dialling code|dialing code|country code|privacy|consent|screening|background check|i confirm|i declare|i agree)\b", re.I)
+
+
+def _trap(label, field=None):
+    """Never classify/bank-match/learn: never-touch, classify traps (M5),
+    assessments and declarations, whatever the paraphrase score says."""
+    from . import screening  # noqa: PLC0415
+
+    if screening.never_touch(label, field) or screening.classify_trap(label):
+        return True
+    return bool(BANK_TRAP.search(fold(label)))
 
 
 def fold(value):
@@ -388,7 +402,7 @@ def candidates(label, field=None, limit=3):
 
     field = field or {}
     key = screening.input_key(label or "")
-    if not key or BANK_TRAP.search(fold(label)):
+    if not key or _trap(label, field):
         return []
     if screening.another_person(label, field.get("section")):
         return []
@@ -446,7 +460,7 @@ def classify(label, field=None):
 
     field = field or {}
     key = screening.input_key(label or "")
-    if not key or BANK_TRAP.search(fold(label)):
+    if not key or _trap(label, field):
         return None, 0.0
     if screening.another_person(label, field.get("section")):
         return None, 0.0
@@ -490,12 +504,14 @@ def bank_match(bank, label, options=None, section=None):
     """
     from . import screening  # noqa: PLC0415
 
-    if BANK_TRAP.search(fold(label)) or screening.another_person(label, section):
+    if _trap(label) or screening.another_person(label, section):
         return None, {}, 0.0
     ranked = []
     for saved, entry in (bank or {}).items():
         if not entry.get("value") or entry.get("retired"):
             continue
+        if _trap(saved) or screening.negated(saved) != screening.negated(label):
+            continue  # H1: a plain answer never answers its negated twin
         if section and entry.get("section") and fold(entry["section"]) != fold(section):
             continue  # same words, different part of the form: another question
         ranked.append((score(label, [saved]), saved, entry))
@@ -514,8 +530,10 @@ def bank_match(bank, label, options=None, section=None):
 SAFE_LEARN = None  # filled below: every category except NEVER/ESSAY/sensitive
 
 
-def learnable(category, field):
+def learnable(category, field, label=""):
     """Whether a verified AI answer may become a reusable worker rule."""
+    if label and _trap(label, field):
+        return False
     if not category or category in NEVER or category in ESSAY:
         return False
     if (field or {}).get("type") == "textarea":
@@ -531,7 +549,7 @@ def learn(folder, label, value, *, category, tier, field):
     """
     from . import screening  # noqa: PLC0415
 
-    if not learnable(category, field):
+    if not learnable(category, field, label):
         return False
     if screening.another_person(label, (field or {}).get("section")):
         return False

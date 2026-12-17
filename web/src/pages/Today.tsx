@@ -5,7 +5,7 @@ import { ago, api, useApi, type Task } from "../api";
 import { CountUp, Plane, Rise, Stagger } from "../components/motion";
 import { BorderBeam, Globe, PLACES } from "../components/magic";
 import { StepTrack, useFlow, type Step } from "../components/Flow";
-import { Empty, Spinner, flag, useToast } from "../components/ui";
+import { Empty, LoadError, Spinner, flag, useToast } from "../components/ui";
 import { Countries, Pipeline, Replies, SentChart } from "../components/Dashboard";
 
 type Overview = { ready: boolean; candidate: string; tasks: Task[] };
@@ -39,14 +39,17 @@ function Tile({ label, value, hint, to, tone = "" }: { label: string; value: num
 }
 
 export default function Today() {
-  const { data, loading } = useApi<Overview>("/overview?brief=1", 60000);
+  const { data, error, loading, reload } = useApi<Overview>("/overview?brief=1", 60000);
   const flow = useFlow();
   const { step, stats, find, run, needs, yours } = flow;
   const toast = useToast();
 
-  if (loading && !data) return <div className="grid h-64 place-items-center"><Spinner /></div>;
-  if (!data?.ready) return <Empty title="Let's set you up">Visaly needs your profile first. Ask Claude Code to "set me up" to add your CV and details.</Empty>;
-  if (!stats || !find) return <div className="grid h-64 place-items-center"><Spinner /></div>;
+  if (loading && !data) return <div className="grid h-64 place-items-center"><Spinner label="Loading today" /></div>;
+  if (error && !data) return <LoadError error={error} onRetry={reload} />;
+  if (!data?.ready) return <Empty title="Let's set you up">Visaly needs your profile first. Finish set-up, or ask Claude Code or Codex to "set me up", to add your CV and details.</Empty>;
+  if (!stats || !find) return flow.error
+    ? <LoadError error={flow.error} onRetry={flow.reload} />
+    : <div className="grid h-64 place-items-center"><Spinner label="Loading your numbers" /></div>;
 
   const first = data.candidate.split("-")[0];
   const line: Record<Step, string> = {
@@ -62,11 +65,16 @@ export default function Today() {
 
   async function findNow() {
     try { await api("/find-jobs", { now: true }); toast("Searching for new jobs"); flow.reloadFind(); }
-    catch (e) { toast((e as Error).message, "error"); }
+    catch (e) { toast((e as Error).message, "error"); flow.reloadFind(); }
   }
 
   return (
     <div>
+      {(error || flow.error) && (
+        <p role="alert" className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
+          Visaly could not refresh just now, so these numbers may be out of date.{" "}
+          <button type="button" className="font-semibold underline" onClick={() => { reload(); flow.reload(); }}>Try again</button>
+        </p>)}
       <motion.section initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, ease: EASE }}
         className="relative mb-5 overflow-hidden rounded-[24px] bg-deep text-white">
         <div className="pointer-events-none absolute -left-24 -top-28 size-80 rounded-full bg-emerald-400/20 blur-3xl" />

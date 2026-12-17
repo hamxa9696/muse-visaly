@@ -29,6 +29,8 @@ MAX_SPACING = 3600
 IN_FLIGHT_STALE = 30 * 60         # a crashed run frees its host after this
 HELPER_FRESH = 10 * 60            # helper seen this recently = browser around
 ROUTES = ("helper-first", "helper-only", "walker")
+ROBOT_CHECK_KEEP = 14 * 86400   # as web/tabs.py remembers a refusal
+WALKER_BLOCK_KEEP = 90 * 86400  # hard-block memory eases after a quarter
 
 
 def host_of(url):
@@ -68,27 +70,66 @@ def helper_available(folder, now=None):
         return False
 
 
-def walker_blocked(folder, url):
+def walker_blocked(folder, url, now=None):
     """This host turned the walker away before: structure trait or the
-    robot-check memory. Either way it is helper-only now."""
+    robot-check memory. Either way it is helper-only now.
+
+    M8: hosts match exactly (or as a true subdomain), never by
+    substring — "example.com" in "example.com.evil.example" or
+    "evil-example.com" is a different site — and every memory expires:
+    robot checks after two weeks, a walker block after a quarter."""
     host = host_of(url)
     if not folder or not host:
         return False
+    now = time.time() if now is None else now
+    entry = _load(folder).get(host) or {}
+    if entry.get("walker_blocked"):
+        # the pacing mark carries the expiry; the structure trait is its
+        # mirror and must not outlive it (M8)
+        until = entry.get("walker_blocked_until") or entry.get("blocked_until")
+        return bool(until and now < float(until))
     try:
         from . import structure
 
-        if structure.has_trait(Path(folder), host, "walker_blocked"):
+        from datetime import datetime, timezone  # noqa: PLC0415
+        if structure.has_trait(Path(folder), host, "walker_blocked",
+                               now=datetime.fromtimestamp(now, timezone.utc)):
             return True
     except Exception:  # noqa: BLE001 - no trait store, fall through to the file
         pass
-    if (_load(folder).get(host) or {}).get("walker_blocked"):
-        return True
     try:
         known = json.loads((Path(folder) / "robot-checks.json").read_text("utf-8"))
     except (OSError, ValueError):
         return False
-    return any(host == key or host.endswith("." + key.split(":")[-1])
-               or key.split(":")[0] in host for key in known)
+    if not isinstance(known, dict):
+        return False
+    from datetime import date, datetime, timezone  # noqa: PLC0415
+
+    path_parts = [p.lower() for p in urlsplit(str(url or "")).path.split("/")
+                  if p]
+    for key, seen in known.items():
+        try:
+            when = datetime.combine(date.fromisoformat(str(seen)[:10]),
+                                    datetime.min.time(),
+                                    tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            continue
+        if now - when > ROBOT_CHECK_KEEP or when > now + 86400:
+            continue  # expired (or a clock-skewed future mark)
+        key = str(key).lower()
+        if ":" in key:  # "vendor:slug": slug is an exact path part and
+            vendor, slug = key.split(":", 1)  # vendor an exact host label
+            labels = {"ashby": {"ashby", "ashbyhq"},
+                      "greenhouse": {"greenhouse"},
+                      "lever": {"lever"},
+                      "workday": {"workday", "myworkdayjobs", "myworkdaysite"},
+                      }.get(vendor, {vendor})
+            if slug and slug in path_parts \
+                    and labels & set(host.split(".")):
+                return True
+        elif host == key or host.endswith("." + key):
+            return True
+    return False
 
 
 def decide(folder, url, *, helper=None, now=None):
@@ -108,7 +149,7 @@ def decide(folder, url, *, helper=None, now=None):
         if remembered["strategy"] == "helper-only":
             return {"route": "parked", "host": host,
                     "reason": remembered["plain"]}
-    if walker_blocked(folder, url):
+    if walker_blocked(folder, url, now):
         return {"route": "parked", "host": host,
                 "reason": "This site turned Visaly's automatic browser away before, "
                           "so this form is for your own browser, where Visaly fills "
@@ -224,6 +265,7 @@ def note_warning(folder, url, *, blocked=False, kind="", headers=None,
     entry["blocked_until"] = now + delay
     if blocked:
         entry["walker_blocked"] = True
+        entry["walker_blocked_until"] = now + WALKER_BLOCK_KEEP
     entry.pop("in_flight", None)
     _save(folder, data)
     if blocked:

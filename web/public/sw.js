@@ -1,5 +1,6 @@
-// Visaly service worker: the app shell works offline-first; data (/api) always goes to the Mac.
-const SHELL = "visaly-shell-v1";
+// Visaly service worker: the app shell works offline-first; data (/api) always goes to Visaly on this computer.
+// Bump SHELL whenever the shell changes, so an old cached shell is dropped on activate.
+const SHELL = "visaly-shell-v2";
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon.svg"])));
   self.skipWaiting();
@@ -18,7 +19,7 @@ self.addEventListener("fetch", (e) => {
     })));
     return;
   }
-  // pages: network first, fall back to the cached shell when the Mac's server is off
+  // pages: network first, fall back to the cached shell when Visaly is not running
   e.respondWith(fetch(e.request).then((res) => {
     if (e.request.mode === "navigate") { const copy = res.clone(); caches.open(SHELL).then((c) => c.put("/", copy)); }
     return res;

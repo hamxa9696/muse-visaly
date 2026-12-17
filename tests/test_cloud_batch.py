@@ -178,10 +178,12 @@ class BatchTest(unittest.TestCase):
             self.assertIn("error", results["J-3"])
             self.assertIsNone([r for r in lessons.load(root) if r["job_id"] == "J-3"][0]["output"])
 
-    def test_answers_matched_by_order_when_ids_wrong(self):
+    def test_answers_never_matched_by_order_when_ids_wrong(self):
+        # Positional guessing could send one employer's letter to another:
+        # wrong ids get no answer and the repair round re-asks.
         apps = cloud.by_job({"applications": [good("x"), good("y")]},
                             [item("J-1", "A"), item("J-2", "B")])
-        self.assertEqual(sorted(apps), ["J-1", "J-2"])
+        self.assertEqual(apps, {})
 
     def test_draft_kept_next_to_fixed_answer(self):
         with tempfile.TemporaryDirectory() as root:

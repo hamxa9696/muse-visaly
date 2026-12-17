@@ -24,7 +24,12 @@ visaly = "ja.web.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ja = ["migrations/*.sql", "web/static/*", "web/static/assets/*", "web/static/flags/*", "known_boards.json", "form_database.json"]
+ja = ["migrations/*.sql", "web/fill.js", "web/agent.js", "web/panel.html", "web/panel.js",
+      "web/static/*", "web/static/assets/*", "web/static/flags/*",
+      "known_boards.json", "form_database.json"]
 
 [tool.ruff]
 line-length = 100
+
+[tool.ruff.lint]
+select = ["F", "E9"]

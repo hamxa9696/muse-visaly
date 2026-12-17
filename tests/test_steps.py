@@ -141,9 +141,9 @@ class ValidationTests(unittest.TestCase):
     def test_review_sweep_matches_shown_and_names_mismatch(self):
         check = steps.review_check(
             {"Email": "alex@example.com", "Phone": "07700 900123",
-             "Start date": "01/02/2027", "Notice period": "3 months"},
+             "Start date": "13/02/2027", "Notice period": "3 months"},
             {"Email": "alex@example.com", "Phone": "+44 7700 900123",
-             "Start date": "2027-02-01", "Notice period": "1 month",
+             "Start date": "2027-02-13", "Notice period": "1 month",
              "Why us?": "not shown"})
         self.assertEqual(["Notice period"], check["mismatched"])
         self.assertEqual(["Why us?"], check["not_shown"])

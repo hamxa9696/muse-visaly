@@ -71,6 +71,7 @@ def backup_database(connection, folder, from_version, to_version):
         os.chmod(sidecar, 0o600)
     except Exception as error:
         target.unlink(missing_ok=True)
+        target.with_suffix(".json").unlink(missing_ok=True)
         raise ValueError(
             "Visaly could not make a verified backup of your data, so it "
             "did not upgrade anything. Free some disk space and try again; "
@@ -114,6 +115,10 @@ def transaction(folder, *, create=False):
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA journal_mode = WAL")
+            # Take the write lock first, then read the version: two processes
+            # starting together must not both migrate from the same stale
+            # version (the second would re-run migrations the first applied).
+            connection.execute("BEGIN IMMEDIATE")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version > SCHEMA_VERSION:
                 raise ValueError(
@@ -122,10 +127,26 @@ def transaction(folder, *, create=False):
                     f"{SCHEMA_VERSION}). Nothing was changed. Update Visaly, "
                     "or restore the backup taken before the upgrade with: "
                     "ja release restore <backup file>")
-            if 0 < version < SCHEMA_VERSION:
-                # Bit 28: verified backup first; failure refuses migration.
+            # Bit 28: verified backup first; failure refuses migration.
+            # connection.backup() cannot run inside the write transaction
+            # (it waits on its own lock), so release, back up, re-take the
+            # lock and re-read the version: if another process migrated
+            # meanwhile, its version is what we see and we do not re-run.
+            while 0 < version < SCHEMA_VERSION:
+                connection.execute("ROLLBACK")
                 backup_database(connection, folder, version, SCHEMA_VERSION)
-            connection.execute("BEGIN IMMEDIATE")
+                connection.execute("BEGIN IMMEDIATE")
+                again = connection.execute("PRAGMA user_version").fetchone()[0]
+                if again == version:
+                    break
+                version = again
+                if version > SCHEMA_VERSION:
+                    raise ValueError(
+                        "Your Visaly data was made by a newer version of Visaly "
+                        f"(data format {version}, this copy understands "
+                        f"{SCHEMA_VERSION}). Nothing was changed. Update Visaly, "
+                        "or restore the backup taken before the upgrade with: "
+                        "ja release restore <backup file>")
             for number, filename in enumerate(MIGRATIONS[version:], start=version + 1):
                 migration = files("ja").joinpath("migrations", filename).read_text("utf-8")
                 for statement in migration.split(";"):

@@ -8,8 +8,10 @@ can be prepared without the owner's account is prepared:
 
 - `python3 scripts/package_store_extension.py` — rebuilds the
   extension, packs `extension/visaly-extension.zip`, and verifies it
-  (manifest at the root, MV3, all files, localhost-only standing
-  access, no remote code). Run it right before uploading so the zip
+  (manifest at the root, MV3, exactly the extension files — no
+  `README.md`, no `build.json` stamp — localhost-only standing
+  access, no remote code). The zip is reproducible: the same tree
+  packs to the same bytes. Run it right before uploading so the zip
   is fresh; note the SHA-256 it prints.
 - `extension/store/listing.md` — name, descriptions, single-purpose
   statement and per-permission justifications, paste-ready.

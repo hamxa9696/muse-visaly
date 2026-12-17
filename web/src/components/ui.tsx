@@ -58,8 +58,28 @@ export const onWindows = () => /Win/i.test(navigator.platform || navigator.userA
 export const folderApp = () => (onWindows() ? "File Explorer" : /Mac/i.test(navigator.platform) ? "Finder" : "its folder");
 export const modKey = () => (/Mac/i.test(navigator.platform) ? "⌘" : "Ctrl ");
 
-export function Spinner({ className = "size-4" }: { className?: string }) {
-  return <Loader2 className={`${className} animate-spin text-teal`} />;
+export function Spinner({ className = "size-4", label = "Loading" }: { className?: string; label?: string }) {
+  return (
+    <span role="status" aria-label={label} className="inline-flex shrink-0">
+      <Loader2 aria-hidden className={`${className} animate-spin text-teal motion-reduce:animate-none`} />
+    </span>
+  );
+}
+
+/** A load that failed: plain words and a retry, never an endless spinner
+ *  or a misleading empty state. Stale data, when shown, is named as such. */
+export function LoadError({ title = "Visaly could not load this", error, onRetry, stale = false }:
+  { title?: string; error?: string | null; onRetry?: () => void; stale?: boolean }) {
+  return (
+    <div role="alert" className="card px-6 py-10 text-center">
+      <h2 className="text-[17px] font-semibold">{title}</h2>
+      <p className="mx-auto mt-1.5 max-w-md text-sm text-muted">
+        {stale ? "What is below may be out of date. " : ""}
+        {error || "Visaly did not answer."} Check Visaly is open on this computer, then try again.
+      </p>
+      {onRetry && <button type="button" className="btn btn-primary mt-5" onClick={onRetry}>Try again</button>}
+    </div>
+  );
 }
 
 /** Abstract, organic shapes: the visual signature. */
@@ -149,7 +169,7 @@ export function Flap({ text, width, tone = "", className = "" }: { text: string;
     return () => clearInterval(id);
   }, [target]); // eslint-disable-line
   return (
-    <span className={`whitespace-pre ${className}`} aria-label={text}>
+    <span className={`whitespace-pre ${className}`} role="img" aria-label={text}>
       {[...shown].map((c, i) => <span key={i} aria-hidden className={`flap ${tone} ${turning.has(i) ? "turning" : ""}`}>{c}</span>)}
     </span>
   );
@@ -194,18 +214,43 @@ const ToastCtx = createContext<(text: string, tone?: "ok" | "error") => void>(()
 export const useToast = () => useContext(ToastCtx);
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
-  const push = useCallback((text: string, tone: "ok" | "error" = "ok") => {
-    const id = Date.now() + Math.random();
-    setItems((x) => [...x, { id, text, tone }]);
-    setTimeout(() => setItems((x) => x.filter((t) => t.id !== id)), 4200);
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const dismiss = useCallback((id: number) => {
+    const timer = timers.current.get(id);
+    if (timer) clearTimeout(timer);
+    timers.current.delete(id);
+    setItems((x) => x.filter((t) => t.id !== id));
   }, []);
+  const arm = useCallback((item: Toast) => {
+    const timer = setTimeout(() => dismiss(item.id), item.tone === "error" ? 9000 : 5200);
+    timers.current.set(item.id, timer);
+  }, [dismiss]);
+  const pause = (id: number) => {
+    const timer = timers.current.get(id);
+    if (timer) clearTimeout(timer);
+    timers.current.delete(id);
+  };
+  const push = useCallback((text: string, tone: "ok" | "error" = "ok") => {
+    const item = { id: Date.now() + Math.random(), text, tone };
+    setItems((x) => [...x.slice(-3), item]);
+    arm(item);
+  }, [arm]);
+  useEffect(() => () => { timers.current.forEach(clearTimeout); }, []);
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2">
+      <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 flex w-[min(92vw,34rem)] -translate-x-1/2 flex-col items-center gap-2">
         {items.map((t) => (
-          <div key={t.id} className={`fade-in pointer-events-auto rounded-xl px-4 py-2.5 text-sm font-medium shadow-lg ${
-            t.tone === "error" ? "bg-rose-600 text-white" : "bg-deep text-white"}`}>{t.text}</div>
+          <div key={t.id} role={t.tone === "error" ? "alert" : "status"}
+            aria-live={t.tone === "error" ? "assertive" : "polite"}
+            onMouseEnter={() => pause(t.id)} onMouseLeave={() => arm(t)}
+            onFocus={() => pause(t.id)} onBlur={() => arm(t)}
+            className={`fade-in pointer-events-auto flex items-start gap-2 rounded-xl px-4 py-2.5 text-sm font-medium shadow-lg ${
+              t.tone === "error" ? "bg-rose-700 text-white" : "bg-deep text-white"}`}>
+            <span className="min-w-0 flex-1">{t.text}</span>
+            <button type="button" aria-label="Dismiss message" onClick={() => dismiss(t.id)}
+              className="-mr-1 grid size-8 shrink-0 place-items-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white">×</button>
+          </div>
         ))}
       </div>
     </ToastCtx.Provider>

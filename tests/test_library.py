@@ -114,7 +114,8 @@ class SetupGateTests(unittest.TestCase):
                 mock.patch.object(tasks.state, "db") as db:
             with self.assertRaises(tasks.SetupNeeded):
                 tasks.add("write", "job-1")
-            db.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = {"id": "W-1"}
+            db.return_value.__enter__.return_value.execute.side_effect = [
+                [{"id": "W-1", "payload_json": "{}"}], mock.MagicMock()]
             self.assertEqual("W-1", tasks.add("search", "x"))
 
 

@@ -143,7 +143,6 @@ def _help(kind, detail):
                 ["own", "retry", "sent"])
     if any(code in upper for code in ("SENSITIVE_QUESTION", "UNANSWERED", "NEEDS_", "UNSUPPORTED",
                                       "UNRESOLVED REQUIRED FIELDS")):
-        labels = text.split(":", 1)[1].strip() if ":" in text else ""
         return ("question", "Answer the employer's questions",
                 ["Answer them below. Visaly keeps each answer for future forms, "
                  "unless it is a personal or legal answer, which stays with this "

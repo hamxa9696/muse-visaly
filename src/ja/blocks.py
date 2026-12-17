@@ -148,6 +148,12 @@ def classify(text="", *, status=None, headers=None, redirects=(),
         return "redirect_loop"
     if login_repeats >= 3:
         return "login_loop"
+    # H9: CAPTCHA / robot-check wording is a block however many fields
+    # the page also shows; a form beside a robot check is still gated
+    # by it, and Visaly never works through one.
+    robot = dict(_PATTERNS)["robot_check"]
+    if re.search(robot, words):
+        return "robot_check"
     form_showing = field_count is not None and field_count > 2
     if not form_showing:
         for kind, pattern in _PATTERNS:
@@ -403,14 +409,23 @@ def detect_official(links, *, title="", employer="", current_url=""):
         if current_url and href.rstrip("/") == str(current_url).rstrip("/"):
             continue
         parts = urlsplit(href)
-        haystack = _tokens(f"{text} {parts.hostname} {parts.path}")
-        employer_hit = want_employer & haystack
-        title_hit = want_title & haystack
-        # Employer must be recognisable and most of the title present;
-        # a one-word title needs that word plus the employer.
-        if not employer_hit:
+        # H11: the employer must be named by the address itself (host or
+        # path), never only by link text a board/attacker can write.
+        # Every employer word must appear there, or the joined slug.
+        address = _tokens(f"{parts.hostname} {parts.path}")
+        slug = re.sub(r"[^a-z0-9]", "", f"{parts.hostname}{parts.path}".lower())
+        employer_slug = "".join(sorted(want_employer))
+        employer_hit = want_employer & address
+        if employer_hit != want_employer and not (
+                len(employer_slug) >= 4 and employer_slug in slug):
             continue
-        if len(title_hit) < max(1, (len(want_title) + 1) // 2):
+        haystack = _tokens(f"{text} {parts.hostname} {parts.path}")
+        title_hit = want_title & haystack
+        # Title, stronger: every title word for a short title, at least
+        # two-thirds (and at least two words) for a longer one.
+        needed = len(want_title) if len(want_title) <= 3 else max(
+            2, -(-2 * len(want_title) // 3))
+        if len(title_hit) < needed:
             continue
         score = len(title_hit) * 2 + len(employer_hit)
         if best is None or score > best["score"]:

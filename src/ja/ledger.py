@@ -30,7 +30,18 @@ DISPOSITIONS = ("filled", "parked", "honeypot", "not-a-question", "uninspectable
 # known question simply left for the candidate (no answer, page refused, ...).
 # The automatic walker must not submit over the first kind, even when the
 # control looks optional: an unread control may be a consent tick.
-UNACCOUNTED = {"disagreement", "uninspectable", "signature", "unread"}
+UNACCOUNTED = {"disagreement", "uninspectable", "signature", "unread",
+               "declaration", "consent", "assessment", "sensitive",
+               "never_touch", "payment", "captcha", "other_person",
+               "automation", "required_empty"}
+
+# A declaration/consent box that arrives ticked is never "filled" by its
+# value alone (H3): only the candidate's own recorded action accounts it.
+DECLARATION = re.compile(
+    r"\bi (confirm|declare|agree|consent|certify|understand|acknowledge|"
+    r"accept)\b|declaration|\bconsent\b|privacy (notice|policy)|"
+    r"terms (and|&|of)|i have read|truthful|accurate and complete|"
+    r"gdpr|data protection", re.I)
 
 REASONS = {
     "disagreement": "Visaly could see this box one way but not another, so it "
@@ -49,6 +60,25 @@ def _key(label):
     return re.sub(r"[^a-z0-9]+", " ", str(label or "").lower()).strip()
 
 
+_TEXT_KINDS = {"text", "email", "tel", "url", "search", "number",
+               "password", "date", "month", "week", "time",
+               "datetime-local", "textarea", "textbox", "searchbox",
+               "spinbutton"}
+_CHOICE_KINDS = {"select", "select-one", "select-multiple", "combobox",
+                 "listbox"}
+
+
+def _kind(entry):
+    """Witnesses name the same control differently (dom type=email,
+    a11y role=textbox): those are one question, not duplicates (H4)."""
+    kind = str(entry.get("type") or entry.get("role") or "").lower()
+    if kind in _TEXT_KINDS:
+        return "text"
+    if kind in _CHOICE_KINDS:
+        return "choice"
+    return kind
+
+
 def _identity(entry, occurrence):
     """How the same control is recognised across inventories: a stable id the
     collector gave the element, else its group, else label+kind+occurrence
@@ -57,7 +87,7 @@ def _identity(entry, occurrence):
         return "group:" + str(entry["group"])
     if entry.get("id") not in (None, ""):
         return "id:" + str(entry["id"])
-    base = f"{entry.get('type') or entry.get('role') or ''}:{_key(entry.get('label'))}"
+    base = f"{_kind(entry)}:{_key(entry.get('label'))}"
     return f"{base}#{occurrence.get(base, 0)}"
 
 
@@ -85,7 +115,7 @@ def reconcile(inventories, outcomes=None):
             if not isinstance(raw, dict):
                 continue
             entry = dict(raw)
-            base = f"{entry.get('type') or entry.get('role') or ''}:{_key(entry.get('label'))}"
+            base = f"{_kind(entry)}:{_key(entry.get('label'))}"
             occurrence[base] = occurrence.get(base, 0) + 1
             identity = _identity(entry, occurrence)
             held = merged.get(identity)
@@ -96,6 +126,7 @@ def reconcile(inventories, outcomes=None):
                     "members": 0, "honeypot": False, "uninspectable": "",
                     "signature": False, "disabled": False, "readonly": False,
                     "value_present": False, "filled": False, "assisted": False,
+                    "verified": False,
             "parked_reason": "",
                     "not_question_reason": "", "note": "", "expected": [],
                     "rect": None, "kit_hint": "",
@@ -136,9 +167,31 @@ def reconcile(inventories, outcomes=None):
                     held[text] = str(entry[text])[:300]
 
     entries = []
+    label_counts = {}
+    for identity in order:
+        label_counts[_key(merged[identity]["label"])] = \
+            label_counts.get(_key(merged[identity]["label"]), 0) + 1
+    label_seen = {}
     for identity in order:
         held = merged[identity]
-        outcome = outcomes.get(held["label"]) or outcomes.get(_key(held["label"]))
+        key = _key(held["label"])
+        label_seen[key] = label_seen.get(key, 0) + 1
+        occurrence = label_seen[key]
+        # H4: a label-keyed outcome accounts a duplicate only with an
+        # explicit index ("Email#2"), an identity key, or a list whose
+        # count matches the duplicates exactly. A bare label outcome for
+        # one of several identical labels accounts none of them: which
+        # one it meant is a guess, and value_present must prove the rest.
+        outcome = outcomes.get(identity) or outcomes.get(
+            f"{held['label']}#{occurrence}") or outcomes.get(
+            f"{key}#{occurrence}")
+        if outcome is None:
+            raw = outcomes.get(held["label"], outcomes.get(key))
+            if isinstance(raw, (list, tuple)):
+                if len(raw) == label_counts.get(key, 0):
+                    outcome = raw[occurrence - 1]
+            elif label_counts.get(key, 0) <= 1:
+                outcome = raw
         if outcome == "assisted":
             # the candidate filled this unreadable box themselves in guided
             # mode (Bit 13) and a fresh ledger verified it: filled, and
@@ -149,6 +202,7 @@ def reconcile(inventories, outcomes=None):
             # the worker operated a drawn control and read the page state
             # change back (Bit 8 vision rescue): that is proof, not a label
             held["filled"] = True
+            held["verified"] = True
         elif outcome == "filled" and (held["type"] in ("file", "listbox", "combobox",
                                                      "radio", "checkbox", "dateparts")
                                     or held["role"] in ("combobox", "listbox", "radio",
@@ -156,7 +210,9 @@ def reconcile(inventories, outcomes=None):
             # a label alone never proves a typing box still holds its answer:
             # value_present, read back from the page, does that
             held["filled"] = True
-        elif outcome and not held["parked_reason"]:
+        elif outcome and outcome != "filled" and not held["parked_reason"]:
+            # a typing box's "filled" outcome is proved by value_present
+            # read back from the page, never by parking it as a reason
             held["parked_reason"] = str(outcome)[:300]
         held["disposition"], held["reason"], held["reason_code"] = _disposition(
             held, {s for s in SOURCES if s in (inventories or {})})
@@ -213,12 +269,21 @@ def _disposition(e, present=None):
         return "parked", REASONS["signature"], "signature"
     if not e["question"]:
         return "not-a-question", e["not_question_reason"] or "not a question", "not_a_question"
+    # H3: a value sitting in the box never overrides uninspectable,
+    # parked or declaration. Only the candidate's own guided fill
+    # (assisted) or a verified rescue accounts those.
+    proven = e.get("assisted") or e.get("verified")
+    if DECLARATION.search(e.get("label") or "") and not proven \
+            and not e["filled"]:  # a mere value_present never accounts it
+        return ("parked",
+                "a declaration or consent: only you can tick this, if it "
+                "is true", "declaration")
+    if e["uninspectable"] and not proven:
+        return "uninspectable", e["uninspectable"], "uninspectable"
+    if e["parked_reason"] and not proven:
+        return "parked", e["parked_reason"], _reason_code(e["parked_reason"])
     if e["filled"] or e["value_present"]:
         return "filled", "", ""
-    if e["uninspectable"]:
-        return "uninspectable", e["uninspectable"], "uninspectable"
-    if e["parked_reason"]:
-        return "parked", e["parked_reason"], _reason_code(e["parked_reason"])
     if (e["disabled"] or e["readonly"]) and not e["required"]:
         return "not-a-question", "switched off or read-only on the page", "disabled"
     if e["disabled"] or e["readonly"]:
@@ -237,15 +302,40 @@ def _disposition(e, present=None):
 
 
 def _reason_code(reason):
+    """Serious parked reasons get blocking codes (H5), mirrored in
+    fill.js / forms.LEDGER_JS: an optional declaration, assessment,
+    code box or unread control still blocks submit."""
     text = str(reason or "").lower()
-    if "could not read" in text or "cannot read" in text:
+    if re.search(r"password|passcode|\botp\b|verification code|"
+                 r"security code|one[- ]time|never types|never handles", text):
+        return "never_touch"
+    if re.search(r"captcha|robot check|human verification", text):
+        return "captcha"
+    if re.search(r"assessment|measures your own ability|take the test", text):
+        return "assessment"
+    if re.search(r"declaration|consent|never agrees|never declares|"
+                 r"only you can tick", text):
+        return "declaration"
+    if re.search(r"bank|payment|card number|cvv|sort code|iban", text):
+        return "payment"
+    if "another person" in text or "their details" in text:
+        return "other_person"
+    if re.search(r"who is filling|human or|automation question", text):
+        return "automation"
+    if re.search(r"sensitive|diversity|personal question|identity or "
+                 r"right-to-work", text):
+        return "sensitive"
+    if "could not read" in text or "cannot read" in text \
+            or "needs your eyes" in text or "hidden on the page" in text:
         return "unread"
-    if "signature" in text or "sign it" in text:
+    if "signature" in text or "sign it" in text or "only you can sign" in text:
         return "signature"
     if "cannot look inside" in text or "could not look inside" in text:
         return "uninspectable"
     if "one way but not another" in text:
         return "disagreement"
+    if "required box is still empty" in text:
+        return "required_empty"
     return "left"
 
 

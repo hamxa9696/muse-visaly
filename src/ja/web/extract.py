@@ -58,7 +58,9 @@ STOP = {"the", "and", "for", "with", "our", "you", "your", "are", "will", "that"
 
 
 def words(text):
-    return [w for w in re.findall(r"[a-z0-9][a-z0-9+#.-]*", (text or "").lower()) if w not in STOP]
+    text = text if isinstance(text, str) else ""
+    return [w for w in re.findall(r"[^\W_][\w+#.-]*", text.casefold(), re.UNICODE)
+            if w not in STOP]
 
 
 def grounded(phrase, ad, share=0.75):
@@ -71,9 +73,14 @@ def grounded(phrase, ad, share=0.75):
 
 
 def checked(raw, ad, apply_url):
+    raw = raw if isinstance(raw, dict) else {}
+    ad = ad if isinstance(ad, str) else ""
     requirements = []
-    for item in raw.get("requirements") or []:
-        item = re.sub(r"\s+", " ", str(item)).strip(" .;-")
+    raw_requirements = raw.get("requirements")
+    for item in raw_requirements if isinstance(raw_requirements, list) else []:
+        if not isinstance(item, str):
+            continue
+        item = re.sub(r"\s+", " ", item).strip(" .;-")
         if 2 <= len(item) <= 80 and grounded(item, ad) and item.lower() not in {
             r.lower() for r in requirements
         }:
@@ -91,9 +98,12 @@ def checked(raw, ad, apply_url):
     for key in ("client_facing", "accepts_english", "english_only"):
         if isinstance(raw.get(key), bool):
             fields[key] = raw[key]
+    if fields.get("english_only") and fields.get("accepts_english") is False:
+        fields["accepts_english"] = True  # English-only cannot refuse English
     for key in ("recipient", "reference"):
         value = raw.get(key)
-        if isinstance(value, str) and value.strip() and value.strip().lower() in ad.lower():
+        if isinstance(value, str) and len(value.strip()) >= 3 \
+                and value.strip().casefold() in ad.casefold():
             fields[key] = value.strip()[:120]
     return fields
 
@@ -126,7 +136,10 @@ def cloud_host():
     It reads the ad in seconds and loads nothing into this Mac's memory."""
     from .. import hosts, policy
 
-    writer = policy.load(state.folder()).get("writer", "codex")
+    try:
+        writer = policy.load(state.folder()).get("writer", "codex")
+    except (ValueError, OSError):
+        writer = "codex"
     if os.environ.get("ROLECRAFT_HOST") in hosts.HOSTS:
         writer = os.environ["ROLECRAFT_HOST"]
     return writer if writer in hosts.HOSTS and hosts.binary(writer) else None
@@ -135,8 +148,10 @@ def cloud_host():
 def spent(kind, host, usage, jobs=1):
     """Keep the real token counts of a reading call (writer/usage.jsonl), for the candidate."""
     try:
+        usage = usage if isinstance(usage, dict) else {}
         line = {"at": state.now(), "kind": kind, "host": host, "jobs": jobs,
-                **{k: (usage or {}).get(k, 0) for k in ("input", "cached", "output")}}
+                **{k: usage.get(k, 0) if isinstance(usage.get(k), (int, float)) else 0
+                   for k in ("input", "cached", "output")}}
         path = state.folder() / "writer" / "usage.jsonl"
         with path.open("a", encoding="utf-8") as out:
             out.write(json.dumps(line) + "\n")
@@ -149,7 +164,10 @@ def read_ad(prompt, invoker=None):
     is no cloud writer or its call fails."""
     from .. import hosts
 
-    host = cloud_host()
+    try:
+        host = cloud_host()
+    except Exception:  # noqa: BLE001 - no writer configured: local/dictionary path
+        host = None
     if host:
         strict = {**SCHEMA, "required": list(SCHEMA["properties"]), "additionalProperties": False}
         for _attempt in range(2):  # a timeout or a hiccup: once more before the local model
@@ -161,16 +179,23 @@ def read_ad(prompt, invoker=None):
                     return answer
             except hosts.HostLimit:
                 break
-            except hosts.HostError:
+            except (hosts.HostError, OSError, ValueError, TypeError):
                 continue
-    name, model = provider()
     try:
-        return llm.complete(name, model, SYSTEM, prompt, temperature=0.2, schema=SCHEMA,
-                            max_tokens=700)
-    except OSError:  # no local model running (Ollama not installed or not started): the
-        return {}    # code's own dictionary still reads the ad's skills
+        name, model = provider()
+    except Exception:  # noqa: BLE001
+        return {}
+    try:
+        answer = llm.complete(name, model, SYSTEM, prompt, temperature=0.2, schema=SCHEMA,
+                              max_tokens=700)
+        return answer if isinstance(answer, dict) else {}
+    except Exception:  # noqa: BLE001 - no local model, a bad reply, a timeout:
+        return {}       # the code's own dictionary still reads the ad's skills
     finally:
-        llm.unload(name, model)
+        try:
+            llm.unload(name, model)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 MANY_PROMPT = """Here are {n} job ads. Each starts with a line "AD <id>: <title> at <company>".
@@ -196,10 +221,13 @@ def readings_file():
 def saved(vacancy_id, ad):
     """A batch reading of this exact ad, if one was made; None otherwise."""
     try:
-        found = json.loads(readings_file().read_text("utf-8")).get(vacancy_id)
+        kept = json.loads(readings_file().read_text("utf-8"))
     except (OSError, ValueError):
         return None
-    if found and found.get("ad") == hashlib.sha256(ad.encode()).hexdigest()[:16]:
+    found = kept.get(vacancy_id) if isinstance(kept, dict) else None
+    if isinstance(found, dict) and isinstance(found.get("raw"), dict) \
+            and found.get("ad") == hashlib.sha256(
+                (ad if isinstance(ad, str) else "").encode()).hexdigest()[:16]:
         return found["raw"]
     return None
 
@@ -215,12 +243,15 @@ def read_many(vacancy_ids, invoker=None):
         return 0
     ads = {}
     with state.db() as connection:
-        for vacancy_id in vacancy_ids:
+        for vacancy_id in dict.fromkeys(vacancy_ids):
             try:
                 _row, data = discovery.vacancy(connection, vacancy_id)
-            except ValueError:
+            except (ValueError, TypeError, KeyError):
                 continue
-            ads[vacancy_id] = (data["title"], data["company"], data["description"][:6000])
+            if not isinstance(data, dict) or not isinstance(data.get("description"), str):
+                continue
+            ads[vacancy_id] = (str(data.get("title") or ""), str(data.get("company") or ""),
+                               data["description"][:6000])
     text = "\n\n".join(f"AD {key}: {title} at {company}\n<<<\n{ad}\n>>>"
                        for key, (title, company, ad) in ads.items())
     one = {**SCHEMA, "properties": {"id": {"type": "string"}, **SCHEMA["properties"]}}
@@ -246,10 +277,14 @@ def read_many(vacancy_ids, invoker=None):
         kept = json.loads(readings_file().read_text("utf-8"))
     except (OSError, ValueError):
         kept = {}
+    if not isinstance(kept, dict):
+        kept = {}
     count = 0
+    seen = set()
     for row in rows:
-        key = isinstance(row, dict) and row.get("id")
-        if key in ads:
+        key = row.get("id") if isinstance(row, dict) else None
+        if isinstance(key, str) and key in ads and key not in seen:
+            seen.add(key)
             kept[key] = {"ad": hashlib.sha256(ads[key][2].encode()).hexdigest()[:16],
                          "at": date.today().isoformat(),
                          "raw": {k: v for k, v in row.items() if k != "id"}}
@@ -263,10 +298,12 @@ def read_many(vacancy_ids, invoker=None):
 def run(vacancy_id):
     with state.db() as connection:
         row, data = discovery.vacancy(connection, vacancy_id)
-    ad = data["description"][:6000]
+    description = data.get("description") if isinstance(data, dict) else ""
+    description = description if isinstance(description, str) else ""
+    ad = description[:6000]
     # the batch's one shared reading when there is one; else this ad on its own
     raw = saved(vacancy_id, ad)
-    fields = checked(raw, data["description"], data["apply_url"]) if raw else None
+    fields = checked(raw, description, str(data.get("apply_url") or "")) if raw else None
     if not fields or len(fields["requirements"]) < 3:  # the shared reading missed this ad
         raw = read_ad(PROMPT.format(title=data["title"], company=data["company"], text=ad))
         fields = checked(raw if isinstance(raw, dict) else {}, data["description"],

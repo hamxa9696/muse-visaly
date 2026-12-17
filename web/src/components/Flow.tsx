@@ -6,7 +6,7 @@ import type { FindState, Stats } from "../pages/Today";
 import { useQueue } from "../queue";
 import { isLive, useRun } from "../run";
 import { BorderBeam } from "./magic";
-import { useToast } from "./ui";
+import { LoadError, useToast } from "./ui";
 import { useYourTurn } from "../pages/Run";
 
 export type Step = "start" | "finding" | "ready" | "applying" | "yours" | "done";
@@ -15,8 +15,8 @@ const today = (iso?: string | null) => !!iso && new Date(iso).toDateString() ===
 
 /** Where the candidate is in today's three steps: find jobs, apply, submit the ones left to them. */
 export function useFlow() {
-  const { data: find, reload: reloadFind } = useApi<FindState>("/find-jobs", 4000);
-  const { data: stats } = useApi<Stats>("/stats", 8000);
+  const { data: find, error: findError, reload: reloadFind } = useApi<FindState>("/find-jobs", 4000);
+  const { data: stats, error: statsError, reload: reloadStats } = useApi<Stats>("/stats", 8000);
   const { data: runState, reload: reloadRun } = useRun(4000);
   const { data: queue } = useQueue(5000);
   const run = runState?.run;
@@ -28,7 +28,8 @@ export function useFlow() {
   const ranToday = !!run && today(run.started_at);
   const step: Step = finding ? "finding" : isLive(run) ? "applying" : yours ? "yours"
     : ranToday && run!.status === "done" ? "done" : found || (stats?.jobs.with_route ?? 0) > 0 && !!find?.last_finished ? "ready" : "start";
-  return { step, find, stats, run, runState, needs, yours, reloadFind, reloadRun, searchedToday: found };
+  return { step, find, stats, run, runState, needs, yours, reloadFind, reloadRun, searchedToday: found,
+    error: findError || statsError, reload: () => { reloadFind(); reloadStats(); reloadRun(); } };
 }
 
 const STEPS = ["Find jobs", "Apply", "Submit yours"];
@@ -62,10 +63,17 @@ export function FlowCard({ onFound }: { onFound?: () => void }) {
   const { step, find, stats, run, yours } = flow;
   const was = useRef(false);
   useEffect(() => { if (was.current && step !== "finding") onFound?.(); was.current = step === "finding"; }, [step]); // eslint-disable-line
-  if (!find || !stats) return <div className="card mb-6 h-[196px] animate-pulse" />;
+  if (!find || !stats) return flow.error
+    ? <div className="mb-6"><LoadError error={flow.error} onRetry={flow.reload} /></div>
+    : <div className="card mb-6 h-[196px] animate-pulse motion-reduce:animate-none" role="status" aria-label="Loading" />;
 
+  const posting = useRef(false);
   const post = async (body: object, note: string) => {
-    try { await api("/find-jobs", body); toast(note); flow.reloadFind(); } catch (e) { toast((e as Error).message, "error"); }
+    if (posting.current) return;
+    posting.current = true;
+    try { await api("/find-jobs", body); toast(note); flow.reloadFind(); }
+    catch (e) { toast((e as Error).message, "error"); flow.reloadFind(); }
+    finally { posting.current = false; }
   };
   const found = find.last_result?.new;
   const copy: Record<Step, { title: string; sub: string }> = {

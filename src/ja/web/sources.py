@@ -23,15 +23,13 @@ its canonical URL when ranked.
 import html
 import json
 import re
-import subprocess
 import time
 from contextlib import closing
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urljoin, urlsplit
-from urllib.request import Request, urlopen
 
-from .. import boards, discovery, keystore, places, sponsors
+from .. import boards, discovery, keystore, netguard, places, sponsors
 from . import places as tags
 
 AGENT = "Visaly/0.1 (personal job search)"
@@ -39,11 +37,14 @@ MAX_BYTES = 8_000_000
 
 
 def fetch(url, accept="application/json"):
-    request = Request(url, headers={"User-Agent": AGENT, "Accept": accept})
-    with urlopen(request, timeout=20) as response:  # noqa: S310 — https URLs we build
-        body = response.read(MAX_BYTES + 1)
-    if len(body) > MAX_BYTES:
-        raise ValueError("Response too large.")
+    """One read through netguard: public https only, every redirect
+    re-checked before it is followed (a careers page, a robots.txt host or
+    an API answer must never redirect Visaly to this computer or the local
+    network), one deadline, and a body over the cap is an error, never a
+    silently truncated page."""
+    _final, body = netguard.fetch_bytes(
+        url, limit=MAX_BYTES, timeout=20,
+        headers={"User-Agent": AGENT, "Accept": accept})
     return body.decode("utf-8", "replace")
 
 
@@ -90,8 +91,10 @@ def robots_match(rules, path):
 def allowed(url, get=None):
     """Whether the host's robots.txt lets Visaly read this URL. A host without a robots.txt
     allows everything; one that cannot be read allows nothing."""
-    parts = urlsplit(url)
+    parts = urlsplit(str(url or ""))
     host = parts.hostname
+    if not host or parts.scheme != "https":
+        return False
     if host not in _robots:
         try:
             _robots[host] = robots_rules((get or fetch)(f"https://{host}/robots.txt", "text/plain"))
@@ -114,8 +117,11 @@ def keychain(service, account):
 def vacancy(source, board, external, title, company, location, description, url, remote=None,
             posted=None, closes=None):
     """One posting in the engine's vacancy format, with the engine's visa signals."""
-    if not (title and company and url and external):
+    if not all(isinstance(v, str) and v.strip() for v in (title, company, url)) \
+            or not external or isinstance(external, (dict, list)):
         return None
+    location = location if isinstance(location, str) else ""
+    description = description if isinstance(description, str) else ""
     try:
         apply_url = discovery.safe_url(url)
     except ValueError:
@@ -136,7 +142,7 @@ def vacancy(source, board, external, title, company, location, description, url,
         "external_id": str(external)[:200],
         "title": str(title)[:180],
         "company": str(company)[:180],
-        "location": (location or "").strip()[:200],
+        "location": location.strip()[:200],
         "structured_location": structured,
         "description": body,
         "apply_url": apply_url,
@@ -144,7 +150,7 @@ def vacancy(source, board, external, title, company, location, description, url,
         "sponsorship": discovery.classify_sponsorship(
             body, register, programme, structured["country"] if structured else None
         ),
-        "remote": places.is_remote(location or "", body) if remote is None else bool(remote),
+        "remote": places.is_remote(location, body) if remote is None else remote is True,
         "posted_at": discovery.day(posted), "closes_at": discovery.day(closes),
     }
 
@@ -170,22 +176,26 @@ def arbeitnow(query="", pages=2):
         for page in range(1, pages + 1):
             data = json.loads(fetch(ARBEITNOW + urlencode({**feed, "page": page})))
             out.extend(arbeitnow_rows(data, query, seen))
-            if not data.get("links", {}).get("next"):
+            links = data.get("links") if isinstance(data, dict) else None
+            if not (isinstance(links, dict) and links.get("next")):
                 break
     return out
 
 
 def arbeitnow_rows(data, query, seen):
     out = []
-    for row in data.get("data", []):
-        if row.get("slug") in seen:
+    rows = data.get("data") if isinstance(data, dict) else None
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or row.get("slug") in seen:
             continue
         seen.add(row.get("slug"))
-        text = f"{row.get('title', '')} {' '.join(row.get('tags') or [])}".lower()
-        if query and not all(w in text or w in (row.get("description") or "").lower()
+        tags_ = row.get("tags")
+        text = f"{row.get('title', '')} {' '.join(t for t in tags_ if isinstance(t, str)) if isinstance(tags_, list) else ''}".lower()
+        description = row.get("description")
+        description = description if isinstance(description, str) else ""
+        if query and not all(w in text or w in description.lower()
                              for w in query.lower().split()):
             continue
-        description = row.get("description") or ""
         if row.get("visa_sponsorship"):
             description += "\n\nVisa sponsorship is available for this role."
         out.append(vacancy("arbeitnow", "arbeitnow", row.get("slug"), row.get("title"),
@@ -201,14 +211,25 @@ def jobtech(query, limit=100):
     url = "https://jobsearch.api.jobtechdev.se/search?" + urlencode({"q": query, "limit": limit})
     data = json.loads(fetch(url))
     out = []
-    for hit in data.get("hits", []):
-        address = hit.get("workplace_address") or {}
-        location = ", ".join(filter(None, [address.get("city") or address.get("municipality"),
-                                           address.get("country") or "Sweden"]))
-        apply = (hit.get("application_details") or {}).get("url") or hit.get("webpage_url")
+    hits = data.get("hits") if isinstance(data, dict) else None
+    for hit in hits if isinstance(hits, list) else []:
+        if not isinstance(hit, dict):
+            continue
+        address = hit.get("workplace_address")
+        address = address if isinstance(address, dict) else {}
+        location = ", ".join(str(v) for v in (
+            address.get("city") or address.get("municipality"),
+            address.get("country") or "Sweden") if isinstance(v, str) and v)
+        details = hit.get("application_details")
+        apply = (details.get("url") if isinstance(details, dict) else None) \
+            or hit.get("webpage_url")
+        employer = hit.get("employer")
+        description = hit.get("description")
         out.append(vacancy("jobtech", "jobtech-se", hit.get("id"), hit.get("headline"),
-                           (hit.get("employer") or {}).get("name"), location,
-                           (hit.get("description") or {}).get("text"), apply,
+                           employer.get("name") if isinstance(employer, dict) else None,
+                           location,
+                           description.get("text") if isinstance(description, dict) else None,
+                           apply,
                            posted=hit.get("publication_date"),
                            closes=hit.get("application_deadline")))
     return out
@@ -234,10 +255,15 @@ def adzuna(query, countries=("gb", "ca", "nl", "ie", "de")):
             data = json.loads(fetch(url))
         except (HTTPError, URLError, ValueError):
             continue
-        for row in data.get("results", []):
+        results = data.get("results") if isinstance(data, dict) else None
+        for row in results if isinstance(results, list) else []:
+            if not isinstance(row, dict):
+                continue
+            company = row.get("company")
+            place = row.get("location")
             out.append(vacancy("adzuna", f"adzuna-{country}", row.get("id"), row.get("title"),
-                               (row.get("company") or {}).get("display_name"),
-                               (row.get("location") or {}).get("display_name"),
+                               company.get("display_name") if isinstance(company, dict) else None,
+                               place.get("display_name") if isinstance(place, dict) else None,
                                row.get("description"), row.get("redirect_url"),
                                posted=row.get("created")))
     return out
@@ -283,8 +309,9 @@ def _location(posting):
         if isinstance(address, dict):
             country = address.get("addressCountry")
             country = country.get("name") if isinstance(country, dict) else country
-            return ", ".join(filter(None, [address.get("addressLocality"),
-                                           address.get("addressRegion"), country]))
+            return ", ".join(str(v) for v in (address.get("addressLocality"),
+                                              address.get("addressRegion"), country)
+                             if isinstance(v, str) and v)
     if posting.get("jobLocationType") == "TELECOMMUTE":
         return "Remote"
     return ""
@@ -424,7 +451,8 @@ def workable_page(page):
         return []
     try:
         data, _ = json.JSONDecoder().raw_decode(page[mark + len("initialState:"):].lstrip())
-        return data["api/v1/jobs"]["data"]["jobs"]
+        jobs = data["api/v1/jobs"]["data"]["jobs"]
+        return jobs if isinstance(jobs, list) else []
     except (ValueError, KeyError, TypeError):
         return []
 
@@ -437,12 +465,15 @@ def workable_vacancy(job, code):
     title = job.get("title") or ""
     if not tags.collar_of(title):
         return None
-    where = job.get("location") or {}
-    company = job.get("company") or {}
-    location = ", ".join(filter(None, (where.get("city"), where.get("subregion"),
-                                       where.get("countryName"))))
-    description = "\n".join(filter(None, (job.get("description"), job.get("requirementsSection"),
-                                           job.get("benefitsSection"))))
+    where = job.get("location")
+    where = where if isinstance(where, dict) else {}
+    company = job.get("company")
+    company = company if isinstance(company, dict) else {}
+    location = ", ".join(str(where[k]) for k in ("city", "subregion", "countryName")
+                          if isinstance(where.get(k), str) and where[k])
+    description = "\n".join(str(job[k]) for k in
+                             ("description", "requirementsSection", "benefitsSection")
+                             if isinstance(job.get(k), str) and job[k])
     row = vacancy("workable", f"workable-{code.lower()}", job.get("id"), title,
                   company.get("title"), location, description, job.get("url"),
                   job.get("workplace") == "remote")
@@ -517,7 +548,8 @@ def s1_results(page):
     found = re.search(r'<script type="application/json" id="initial-data">(.*?)</script>',
                       page, re.S)
     try:
-        return json.loads(found.group(1)).get("results") or [] if found else []
+        results = json.loads(found.group(1)).get("results") if found else []
+        return results if isinstance(results, list) else []
     except (ValueError, AttributeError):
         return []
 
@@ -537,19 +569,27 @@ def s1_posting(page):
 def s1_vacancy(result, posting=None):
     """One s1jobs result as a vacancy (its job page's full ad when read), or None when the
     title is not for the candidate."""
+    if not isinstance(result, dict):
+        return None
+    posting = posting if isinstance(posting, dict) else {}
     title = result.get("JobTitle") or ""
-    if not result.get("url") or not tags.collar_of(title):
+    if not isinstance(result.get("url"), str) or not result["url"] \
+            or not result["url"].startswith("/") or result["url"].startswith("//") \
+            or not tags.collar_of(title):
         return None
     where = result.get("_search_location_label") or result.get("seo_location_label") or ""
     country = result.get("JobLocationCountry") or "Scotland"
+    org = posting.get("hiringOrganization")
     company = (result.get("CompanyName")
-               or ((posting or {}).get("hiringOrganization") or {}).get("name"))
-    description = (posting or {}).get("description") or result.get("JobDescription") or ""
+               or (org.get("name") if isinstance(org, dict) else None))
+    description = posting.get("description") or result.get("JobDescription") or ""
+    description = description if isinstance(description, str) else ""
     if result.get("AgencyOrEmployer") == "Agency":
         description += "\n\n(Advertised by a recruitment agency.)"
     return vacancy("s1jobs", "s1jobs", result.get("_id") or result["url"], title,
                    str(company or "").title() if str(company or "").isupper() else company,
-                   ", ".join(filter(None, (where, country))), description,
+                   ", ".join(str(v) for v in (where, country)
+                             if isinstance(v, str) and v), description,
                    S1_SITE + result["url"], posted=result.get("first_live"),
                    closes=result.get("ExpiryDate"))
 
@@ -638,16 +678,16 @@ EURES_TITLES = ("project manager", "project coordinator", "account manager",
 
 
 def eures_post(body, get=None, url=EURES_API):
-    """One request to EURES' public search (the one its own search pages make)."""
+    """One request to EURES' public search (the one its own search pages make),
+    through netguard: the fixed europa.eu host only, redirects re-checked."""
     if get:
         return get(url, body)
-    request = Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
-                      headers={"User-Agent": AGENT, "Accept": "application/json",
-                               "Content-Type": "application/json"})
-    with urlopen(request, timeout=40) as response:  # noqa: S310 — the fixed https addresses above
-        data = response.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise ValueError("Response too large.")
+    if urlsplit(url).hostname != "europa.eu":
+        raise ValueError("EURES requests go to europa.eu only.")
+    _final, data = netguard.fetch_bytes(
+        url, limit=MAX_BYTES, timeout=40, data=json.dumps(body).encode("utf-8"),
+        headers={"User-Agent": AGENT, "Accept": "application/json",
+                 "Content-Type": "application/json"})
     return json.loads(data.decode("utf-8", "replace"))
 
 
@@ -685,9 +725,12 @@ def eures_vacancy(job, code, occupations=None):
     language), shown with the original title."""
     if not isinstance(job, dict) or not job.get("id"):
         return None
-    if code not in (job.get("locationMap") or {}):
+    locations = job.get("locationMap")
+    if code not in (locations if isinstance(locations, dict) else {}):
         return None
-    english = (job.get("translations") or {}).get("en") or {}
+    translations = job.get("translations")
+    english = translations.get("en") if isinstance(translations, dict) else None
+    english = english if isinstance(english, dict) else {}
     original = job.get("title") or ""
     title = english.get("title")
     if not title:
@@ -697,11 +740,13 @@ def eures_vacancy(job, code, occupations=None):
     if not tags.collar_of(title):
         return None
     description = english.get("description") or job.get("description") or ""
+    description = description if isinstance(description, str) else ""
     description += ("\n\nPublished on EURES, the European Union's job portal, with the EURES "
                     "flag: the employer welcomes applicants from other European countries."
                     if job.get("euresFlag") else
                     "\n\nPublished on EURES, the European Union's job portal.")
-    company = (job.get("employer") or {}).get("name")
+    employer = job.get("employer")
+    company = employer.get("name") if isinstance(employer, dict) else None
     return vacancy("eures", f"eures-{code.lower()}", job["id"], title, company,
                    tags.COUNTRY_NAMES.get(code, code), description,
                    EURES_JOB.format(id=quote(str(job["id"]), safe="")),
@@ -729,9 +774,13 @@ def eures_search(code, *, period="LAST_WEEK", pages=EURES_PAGES, titles=EURES_TI
                  f"({len(rows)} relevant so far)")
         try:
             data = eures_call(eures_query(code, page, period, title), get, wait=wait)
-            jobs_ = data.get("jvs") or []
-            unnamed = sorted({uri for job in jobs_ for uri in job.get("jobCategoriesCodes") or []
-                              if uri not in occupations})
+            jobs_ = data.get("jvs") if isinstance(data, dict) else None
+            jobs_ = [j for j in jobs_ if isinstance(j, dict)] if isinstance(jobs_, list) else []
+            unnamed = sorted({uri for job in jobs_
+                              for uri in (job.get("jobCategoriesCodes")
+                                          if isinstance(job.get("jobCategoriesCodes"), list)
+                                          else [])
+                              if isinstance(uri, str) and uri not in occupations})
             if unnamed:  # one request names every new occupation on the page
                 wait(EURES_DELAY)
                 named = eures_call(unnamed, get, url=EURES_LABELS, wait=wait) or {}

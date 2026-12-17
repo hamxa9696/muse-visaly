@@ -7,7 +7,7 @@
   --font-sans: "Twemoji Country Flags", "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --color-ink: #0b1f2a;
   --color-muted: #5b6c74;
-  --color-faint: #647680; /* small text still clears 4.5:1 on white */
+  --color-faint: #52646d; /* small text clears 4.5:1 on white and canvas */
   --color-line: #e2ebe8;
   --color-canvas: #f3f7f6;
   --color-deep: #06283a;
@@ -36,12 +36,16 @@ body {
 :where(a, button, input, select, textarea, [role=tab], [tabindex]):focus-visible { outline: 2px solid rgb(13 148 136 / .7); outline-offset: 2px; }
 /* screen headings take focus for screen readers without a visible box */
 h2[tabindex="-1"]:focus { outline: none; }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+/* A2: [hidden] must win over component display (buttons, chips, cards). */
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
 
 @layer components {
-.brand-gradient { background-image: linear-gradient(135deg, #10b981 0%, #14b8a6 45%, #2563eb 100%); }
+.brand-gradient { background-image: linear-gradient(135deg, #047857 0%, #0f766e 45%, #1d4ed8 100%); }
 .brand-text {
-  background-image: linear-gradient(120deg, #059669, #0d9488 40%, #2563eb);
+  background-image: linear-gradient(120deg, #047857, #0f766e 40%, #1d4ed8);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 /* solid white on the calm ground, a hairline edge and a quiet shadow: easy to read, quick to draw */
@@ -54,12 +58,12 @@ h2[tabindex="-1"]:focus { outline: none; }
 .card-hover { transition: box-shadow .2s ease, border-color .2s ease; }
 .card-hover:hover { border-color: rgb(20 184 166 / .28); box-shadow: 0 1px 2px rgb(6 40 58 / .05), 0 14px 32px -20px rgb(6 40 58 / .3); }
 .btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 h-9 text-sm font-semibold
+  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold
     transition-[transform,box-shadow,background-color,opacity] duration-150 select-none whitespace-nowrap;
 }
 .btn:active { transform: scale(0.97); }
-.btn:disabled { @apply opacity-50 pointer-events-none; }
-.btn-primary { @apply text-white; background-image: linear-gradient(135deg, #0ea37a, #0f9a8f 45%, #1d5fe0);
+.btn:disabled { @apply cursor-not-allowed opacity-70; } /* keep pointer events: title/reason stays reachable */
+.btn-primary { @apply text-white; background-image: linear-gradient(135deg, #047857, #0f766e 45%, #1d4ed8);
   box-shadow: 0 1px 0 rgb(255 255 255 / .25) inset, 0 6px 16px -6px rgb(13 148 136 / .55); }
 .btn-primary:hover { box-shadow: 0 1px 0 rgb(255 255 255 / .25) inset, 0 10px 22px -8px rgb(37 99 235 / .55); }
 .btn-ghost { @apply text-ink; background: #fff; border: 1px solid rgb(6 40 58 / .12); box-shadow: 0 1px 2px rgb(6 40 58 / .04); }
@@ -92,7 +96,7 @@ h2[tabindex="-1"]:focus { outline: none; }
   background: radial-gradient(closest-side, rgb(20 184 166 / .16), transparent); pointer-events: none; }
 .btn-quiet { @apply text-muted hover:text-ink hover:bg-black/[.04]; }
 .input {
-  @apply h-10 w-full rounded-xl px-3 text-sm outline-none transition placeholder:text-faint focus:ring-4 focus:ring-teal/15;
+  @apply min-h-11 w-full rounded-xl px-3 py-2 text-sm outline-none transition placeholder:text-faint focus:ring-4 focus:ring-teal/15;
   background: #fff; border: 1px solid rgb(6 40 58 / .14);
   box-shadow: 0 1px 2px rgb(6 40 58 / .04);
 }
@@ -196,10 +200,15 @@ h2[tabindex="-1"]:focus { outline: none; }
 /* Windows: slim scrollbars like the Mac's (its own are thick and grey), and slightly firmer
    text and edges, since Windows draws text thinner and soft shadows flatter */
 .os-windows, .os-windows * { scrollbar-width: thin; scrollbar-color: #c9d6d3 transparent; }
-.os-windows { --color-muted: #4d5e66; --color-faint: #73858d; --color-line: #d8e3e0; }
+.os-windows { --color-muted: #43545c; --color-faint: #52646d; --color-line: #d8e3e0; }
 .os-windows .card { border-color: rgb(6 40 58 / .11); }
 
 @keyframes ripple {
   0%, 100% { transform: translate(-50%, -50%) scale(1); }
   50% { transform: translate(-50%, -50%) scale(0.9); }
 }
+
+/* Touch targets + readable disabled controls (accessibility pass). */
+summary { min-height: 2.5rem; }
+input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; opacity: .75; }
+@media (pointer: coarse) { .btn { min-height: 2.75rem; } .chip { min-height: 2rem; } }

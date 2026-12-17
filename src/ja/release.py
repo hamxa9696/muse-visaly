@@ -105,14 +105,91 @@ def list_backups(folder):
     for path in sorted(backups.glob("profile-v*.db")):
         entry = {"file": str(path)}
         sidecar = path.with_suffix(".json")
-        if sidecar.is_file():
+        if sidecar.is_file() and not sidecar.is_symlink():
             try:
-                entry.update(json.loads(sidecar.read_text("utf-8")))
+                manifest = json.loads(sidecar.read_text("utf-8"))
+                if isinstance(manifest, dict):
+                    entry.update(manifest)
+                else:
+                    entry["manifest"] = "unreadable"
             except (ValueError, OSError):
                 entry["manifest"] = "unreadable"
             entry["file"] = str(path)
         out.append(entry)
     return out
+
+
+def _unique(path):
+    """path, or path with -2, -3... until the name is free (never overwrite)."""
+    if not path.exists() and not path.is_symlink():
+        return path
+    for counter in range(2, 10000):
+        candidate = path.with_name(f"{path.stem}-{counter}{path.suffix}")
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
+    raise ValueError("Too many backup files with that name.")
+
+
+def _keep_current(folder, current):
+    """Keep the current database as a pre-restore copy, even when it is the
+    corrupt file the restore is meant to replace: a verified sqlite backup
+    when it can be read, a raw byte copy (with its write-ahead log) when it
+    cannot. Returns the kept path, or None when there is no current file."""
+    if current.is_symlink():
+        raise ValueError("The current data file is a link, not a local file; "
+                         "nothing was restored.")
+    if not current.is_file():
+        return None
+    try:
+        integrity, current_version = _db_facts(current)
+        if integrity != "ok":
+            raise ValueError("current database is damaged")
+        connection = sqlite3.connect(current)
+        try:
+            kept = db.backup_database(connection, folder, current_version,
+                                      db.SCHEMA_VERSION)
+        finally:
+            connection.close()
+    except (sqlite3.Error, ValueError, OSError):
+        # Corrupt current database: the raw bytes are still the only copy of
+        # whatever can be salvaged, so keep them exactly as they are.
+        backups = folder / "backups"
+        backups.mkdir(mode=0o700, parents=True, exist_ok=True)
+        import datetime
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        kept = _unique(backups / f"profile-corrupt-pre-restore-{stamp}.db")
+        shutil.copyfile(current, kept)
+        os.chmod(kept, 0o600)
+        for suffix in ("-wal", "-shm"):
+            side = Path(str(current) + suffix)
+            if side.is_file() and not side.is_symlink():
+                shutil.copyfile(side, Path(str(kept) + suffix))
+                os.chmod(Path(str(kept) + suffix), 0o600)
+        manifest = {"file": kept.name, "schema_version": None,
+                    "before_schema_version": db.SCHEMA_VERSION,
+                    "sha256": _sha256(kept), "bytes": kept.stat().st_size,
+                    "note": "raw copy of a damaged database, kept before restore"}
+        sidecar = kept.with_suffix(".json")
+        sidecar.write_text(json.dumps(manifest, indent=2), "utf-8")
+        os.chmod(sidecar, 0o600)
+        return kept
+    # Rename the backup and its manifest together, to a free name, and keep
+    # the manifest's own record of the filename true.
+    renamed = _unique(kept.with_name(
+        kept.name.replace("before-v", "pre-restore-before-v")))
+    if renamed != kept:
+        sidecar = kept.with_suffix(".json")
+        kept.rename(renamed)
+        if sidecar.is_file():
+            try:
+                manifest = json.loads(sidecar.read_text("utf-8"))
+                if isinstance(manifest, dict):
+                    manifest["file"] = renamed.name
+                    sidecar.write_text(json.dumps(manifest, indent=2), "utf-8")
+            except (ValueError, OSError):
+                pass
+            sidecar.rename(renamed.with_suffix(".json"))
+    return renamed
 
 
 def restore(folder, backup):
@@ -122,13 +199,13 @@ def restore(folder, backup):
     if backup.is_symlink() or not backup.is_file():
         raise ValueError("That backup file does not exist.")
     sidecar = backup.with_suffix(".json")
-    if sidecar.is_file():
+    if sidecar.is_file() and not sidecar.is_symlink():
         try:
             manifest = json.loads(sidecar.read_text("utf-8"))
         except (ValueError, OSError) as error:
             raise ValueError("The backup's record is unreadable; "
                              "nothing was restored.") from error
-        if manifest.get("sha256") != _sha256(backup):
+        if not isinstance(manifest, dict) or manifest.get("sha256") != _sha256(backup):
             raise ValueError("The backup file does not match its "
                              "recorded checksum, so it may be damaged. "
                              "Nothing was restored.")
@@ -144,21 +221,24 @@ def restore(folder, backup):
             f"That backup uses data format {version}, newer than this "
             f"Visaly understands ({db.SCHEMA_VERSION}). Update Visaly "
             "first; nothing was restored.")
-    current = folder / "profile.db"
-    kept = None
-    if current.is_file():
-        _, current_version = _db_facts(current)
-        connection = sqlite3.connect(current)
-        try:
-            kept = db.backup_database(connection, folder, current_version,
-                                      db.SCHEMA_VERSION)
-        finally:
-            connection.close()
-        kept = kept.rename(kept.with_name(
-            kept.name.replace("before-v", "pre-restore-before-v")))
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Stage the source first: keeping the current database makes a new
+    # backup, whose pruning of old backups must never delete the very
+    # backup being restored (it is often the oldest one in the folder).
     staging = folder / "profile.db.restore-tmp"
+    if staging.is_symlink():
+        staging.unlink()
     shutil.copyfile(backup, staging)
     os.chmod(staging, 0o600)
+    try:
+        if _sha256(staging) != _sha256(backup):
+            raise ValueError("The backup could not be copied faithfully; "
+                             "nothing was restored.")
+        kept = _keep_current(folder, folder / "profile.db")
+    except BaseException:
+        staging.unlink(missing_ok=True)
+        raise
+    current = folder / "profile.db"
     for suffix in ("-wal", "-shm"):
         Path(str(current) + suffix).unlink(missing_ok=True)
     os.replace(staging, current)
@@ -166,19 +246,52 @@ def restore(folder, backup):
             "previous_kept_as": str(kept) if kept else None}
 
 
+# Never release files: environments, dependency trees, caches and the
+# manifest itself (a checksum file cannot checksum itself, and a stale
+# SHA256SUMS from an earlier run must not poison the next one).
+_EXCLUDED_PARTS = {".git", ".venv", "node_modules", "__pycache__",
+                   ".pytest_cache", ".ruff_cache", ".mypy_cache", ".tox",
+                   ".cache", "htmlcov"}
+_EXCLUDED_NAMES = {"SHA256SUMS", "SHA256SUMS.json", ".DS_Store", ".coverage"}
+_EXCLUDED_SUFFIXES = (".pyc", ".pyo", ".tsbuildinfo")
+
+
+def _release_files(root):
+    """Release files under root, as sorted POSIX-style relative names
+    (the same manifest on Windows and Mac)."""
+    root = Path(root)
+    names = []
+    for path in root.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        relative = path.relative_to(root)
+        if _EXCLUDED_PARTS.intersection(relative.parts):
+            continue
+        if any(part.endswith(".egg-info") for part in relative.parts):
+            continue
+        if relative.name in _EXCLUDED_NAMES \
+                or relative.name.endswith(_EXCLUDED_SUFFIXES):
+            continue
+        names.append(relative.as_posix())
+    return sorted(names)
+
+
 def manifest(root, names=None):
     """SHA-256 manifest for release files (integrity, not signing)."""
     root = Path(root)
     if names is None:
-        names = sorted(str(p.relative_to(root)) for p in root.rglob("*")
-                       if p.is_file() and ".venv" not in p.parts
-                       and "__pycache__" not in p.parts
-                       and ".git" not in p.parts)
+        names = _release_files(root)
     return {name: _sha256(root / name) for name in names}
 
 
 def verify(root, expected):
-    """Compare files under root with a manifest; plain report."""
+    """Compare files under root with a manifest; plain report.
+
+    Missing and changed files are named, and so are extra release
+    files the manifest does not list — an added file is as much a
+    difference from the recorded release as a changed one. The same
+    exclusions as manifest() apply, so caches, node_modules and the
+    SHA256SUMS file itself never count as extras."""
     root = Path(root)
     problems = []
     for name, digest in sorted(expected.items()):
@@ -187,4 +300,7 @@ def verify(root, expected):
             problems.append(f"missing: {name}")
         elif _sha256(path) != digest:
             problems.append(f"changed: {name}")
+    for name in _release_files(root):
+        if name not in expected:
+            problems.append(f"extra: {name}")
     return problems

@@ -63,8 +63,9 @@ _DRAFT = re.compile(
 _NAV = (
     ("submit", re.compile(
         r"^(submit|send)( (my|your|the))?( application| form)?$|"
-        r"^(apply now|complete application|finish( and)?( submit| send)?|"
-        r"confirm and (submit|send)|bewerbung (absenden|senden)|absenden|"
+        r"^(apply( now)?|complete application|finish( and)?( submit| send)?|"
+        r"confirm( and (submit|send))?|confirm application|"
+        r"bewerbung (absenden|senden)|absenden|"
         r"verzenden|envoyer( ma candidature)?|enviar( solicitud)?|"
         r"invia( candidatura)?)$", re.I)),
     ("save_exit", re.compile(
@@ -105,12 +106,55 @@ def parse_progress(text):
     return {}
 
 
-def nav_kind(label):
-    """What a navigation control does, from its words: submit / save_exit /
-    back / edit / next / "" (not navigation Visaly will press)."""
+_AMBIGUOUS_ADVANCE = re.compile(
+    r"^(continue|proceed|continue application|proceed to (apply|submit))$",
+    re.I)
+_CLEAR_NEXT = re.compile(
+    r"^(next|next step|save and continue|save & continue|weiter|"
+    r"volgende|suivant|siguiente|avanti|fortfahren)$", re.I)
+
+
+def clear_multistep(progress=None):
+    """Progress that proves another step follows: Step k of n, k<n, or a
+    percentage plainly short of complete."""
+    progress = progress or {}
+    current, total = progress.get("current"), progress.get("total")
+    if isinstance(current, int) and isinstance(total, int) \
+            and 1 <= current < total:
+        return True
+    percent = progress.get("percent")
+    return isinstance(percent, (int, float)) and 0 < percent < 90 \
+        and not (isinstance(current, int) and isinstance(total, int)
+                 and current >= total)
+
+
+def final_step(progress=None, review=False):
+    progress = progress or {}
+    current, total = progress.get("current"), progress.get("total")
+    return bool(review or (isinstance(current, int)
+                           and isinstance(total, int)
+                           and total >= 1 and current >= total)
+                or progress.get("percent") == 100)
+
+
+def nav_kind(label, progress=None, review=False):
+    """What a navigation control does: submit / save_exit / back / edit /
+    next / "" (not navigation Visaly will press).
+
+    C2: bare Continue/Proceed/Apply/Send/Confirm are submit-like unless
+    clear multi-step progress proves another step follows — on a final
+    or unmarked step pressing one may send the application, so it goes
+    through the submit safeguards, never the Next path. A clear Next on
+    a final/review step is submit-like for the same reason."""
     said = re.sub(r"\s+", " ", str(label or "")).strip().strip("›»→").strip()
+    if _AMBIGUOUS_ADVANCE.search(said):
+        return "next" if clear_multistep(progress) and not review else "submit"
+    if _CLEAR_NEXT.search(said) and final_step(progress, review):
+        return "submit"
     for kind, pattern in _NAV:
         if pattern.search(said):
+            if kind == "next" and final_step(progress, review):
+                return "submit"
             return kind
     return ""
 
@@ -193,6 +237,19 @@ def record_step(graph, *, url="", title="", progress=None, fields=None,
                 if later["id"] not in graph["stale"]:
                     graph["stale"].append(later["id"])
         visits = known.get("visits", 1) + 1
+        # M3: a revisit with empty/partial dispositions never clears a
+        # parked disposition recorded before; only an explicit filled
+        # disposition for that label does.
+        merged_dispositions = dict(known.get("dispositions") or {})
+        for label, disposition in entry["dispositions"].items():
+            if disposition == "filled" or label not in merged_dispositions:
+                merged_dispositions[label] = disposition
+            elif merged_dispositions[label] not in (
+                    "parked-required", "unaccounted"):
+                merged_dispositions[label] = disposition
+        entry["dispositions"] = merged_dispositions
+        if not entry["fields"]:
+            entry["fields"] = known.get("fields") or []
         known.update(entry)
         known["visits"] = visits
         if identity in graph["stale"]:
@@ -230,8 +287,11 @@ def graph_summary(graph):
 def graph_verdict(graph):
     """May the whole form be called filled? Every recorded step accounted
     (no required parked disposition), none stale, review (if seen) clean."""
-    if not isinstance(graph, dict) or not graph.get("steps"):
+    if not isinstance(graph, dict) or "steps" not in graph:
         return {"filled_ok": True, "reasons": []}
+    if not graph.get("steps"):
+        return {"filled_ok": False,
+                "reasons": ["no step of this form has been checked yet"]}
     reasons = []
     for step in graph["steps"]:
         for label, disposition in (step.get("dispositions") or {}).items():
@@ -307,8 +367,17 @@ def fix_value(label, value, message=""):
         return f"{date.group(3)}-{int(date.group(2)):02d}-{int(date.group(1)):02d}"
     if re.search(r"\b(salary|pay|amount|number|years|notice|rate)\b", name) \
             or re.search(r"number|digits", want, re.I):
+        # M1: "40k" is 40000, never 40: the k is a multiplier, and a
+        # grouped/decimal amount keeps its value through the fix.
+        from . import values as _values  # noqa: PLC0415
+
+        amount = _values.parse_amount(said)
+        if amount is not None and re.search(
+                r"\d\s*(k|thousand|m|million)\b|[£$€]|\d[.,]\d{3}\b",
+                said, re.IGNORECASE):
+            return str(amount) if str(amount) != said else None
         fixed = re.sub(r"[£$€,\s]", "", said)
-        fixed = re.sub(r"(?i)(k|per annum|pa|/year)$", "", fixed)
+        fixed = re.sub(r"(?i)(per annum|pa|/year)$", "", fixed)
         if re.fullmatch(r"\d+(\.\d+)?", fixed) and fixed != said:
             return fixed
     if re.search(r"\b(postcode|postal|zip)\b", name):
@@ -340,18 +409,51 @@ def route_validation(errors, fields, known_labels=()):
 
 
 def _same_value(now, want):
-    fold = lambda s: re.sub(r"[^0-9a-z]+", "", str(s).lower())  # noqa: E731
-    if fold(now) == fold(want):
+    """Strict review comparison (M2): punctuation that carries meaning
+    (@ and . in an email, a decimal point) is kept, a phone matches
+    only as the same number (national trunk vs dial code aside), and an
+    ambiguous shown date never proves the filled one."""
+    def fold(s):
+        text = re.sub(r"\s+", " ", str(s).strip().lower())
+        return re.sub(r"[^0-9a-z@. ]+", "", text).strip(" .")
+
+    if fold(now) and fold(now) == fold(want):
         return True
+    # grouped money/numbers: 40,000 == 40000 == £40,000, but 40k != 40
+    def amount(s):
+        from . import values as _values  # noqa: PLC0415
+
+        return _values.parse_amount(s) if re.search(
+            r"[£$€]|\d[.,\s]\d{3}\b|\d\s*(k|thousand|m|million)\b",
+            str(s), re.IGNORECASE) else None
+
+    a_amount, b_amount = amount(now), amount(want)
+    if a_amount is not None and b_amount is not None:
+        return a_amount == b_amount
     digits = lambda s: re.sub(r"\D", "", str(s))  # noqa: E731
     a, b = digits(now), digits(want)
-    if len(a) >= 7 and len(b) >= 7 and a[-9:] == b[-9:]:
-        return True
+    phone_shaped = lambda s: bool(re.fullmatch(  # noqa: E731
+        r"\+?[\d\s().-]{7,}", str(s).strip()))
+    if phone_shaped(now) and phone_shaped(want) and len(a) >= 7 and len(b) >= 7:
+        if a == b:
+            return True
+        # national trunk 0 vs dial code: 07700 900123 == +44 7700 900123
+        short, long = (a, b) if len(a) < len(b) else (b, a)
+        if short.startswith("0") and long.endswith(short[1:]) \
+                and 1 <= len(long) - len(short) + 1 <= 3:
+            return True
+        return False
     iso = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(want))
     shown = re.match(r"(\d{1,2})[/.](\d{1,2})[/.](\d{4})", str(now))
-    if iso and shown:  # the review page's own date order
-        return (int(shown.group(3)), int(shown.group(2)), int(shown.group(1))) == \
-               (int(iso.group(1)), int(iso.group(2)), int(iso.group(3)))
+    if iso and shown:
+        first, second = int(shown.group(1)), int(shown.group(2))
+        year = int(shown.group(3))
+        target = (int(iso.group(1)), int(iso.group(2)), int(iso.group(3)))
+        if first > 12:  # plainly day first
+            return (year, second, first) == target
+        if second > 12:  # plainly month first
+            return (year, first, second) == target
+        return False  # ambiguous order: not proof either way
     return False
 
 

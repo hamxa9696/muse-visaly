@@ -1,5 +1,4 @@
 """Bit 28: release/rollback safety."""
-import json
 import sqlite3
 import tempfile
 import unittest
@@ -80,8 +79,6 @@ class ReleaseTests(unittest.TestCase):
 
     def test_interrupted_migration_rolls_back(self):
         make_db(self.folder, db.SCHEMA_VERSION - 1, rows=["still here"])
-        real_files = db.files
-
         class BadMigration:
             def joinpath(self, *parts):
                 class _F:
@@ -146,6 +143,23 @@ class ReleaseTests(unittest.TestCase):
         (root / "sub" / "b.txt").unlink()
         problems = release.verify(root, sums)
         self.assertEqual(len(problems), 2)
+
+    def test_manifest_excludes_caches_deps_and_itself_and_verify_names_extras(self):
+        root = Path(self.tmp.name) / "tree"
+        for name in ("a.txt", "SHA256SUMS.json", "SHA256SUMS",
+                     "node_modules/pkg/index.js", "web/node_modules/x.js",
+                     "__pycache__/a.pyc", ".ruff_cache/x", ".pytest_cache/x",
+                     ".venv/lib/x.py", "src/__pycache__/b.pyc",
+                     "web/tsconfig.tsbuildinfo", ".DS_Store"):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x", encoding="utf-8")
+        sums = release.manifest(root)
+        self.assertEqual(set(sums), {"a.txt"})
+        # the checksum file and the caches are not "extras" either
+        self.assertEqual(release.verify(root, sums), [])
+        (root / "added.txt").write_text("new", encoding="utf-8")
+        self.assertEqual(release.verify(root, sums), ["extra: added.txt"])
 
     def test_backups_pruned(self):
         make_db(self.folder, 1)
