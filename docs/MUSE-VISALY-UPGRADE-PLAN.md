@@ -1078,3 +1078,27 @@ check, troubleshooting copy-words), linked from INSTALL. CI matrix
 checklist tests in `tests/test_setup_parity.py` (same steps, own words,
 Chrome places, mirrored docs, installer/CI coverage). Bits 11/12 remain
 PENDING live proof; next Bit 33 form database for every user.
+
+### Bit 33 — DONE
+
+Form database for every user: `src/ja/form_database.json` (database v1,
+103 structure entries: 52 prototype, 27 catalogue, 18 zoo question
+wordings as hashes to safe kinds, 6 canonical kit drivers) generated
+reproducibly by `scripts/build_form_database.py` from the taxonomy,
+question catalogue and form zoo — structure only, no answers or personal
+data, checksum-verified. The same file ships in the package on Mac and
+Windows (package data, covered by the release checksum manifest) and
+imports on first run and whenever a release ships a newer database
+version (`ja.formdb.ensure_current`, wired into first run and app start;
+`ja forms form-database status|update|opt-out|opt-in`). Entries land as
+`bundled` provenance (migration 0017): lower confidence, decay and
+first-failure quarantine like imported knowledge, never re-exported, and
+the candidate's own/candidate-confirmed/imported learning always stands
+over them. Opting out deletes the bundled lessons and stops re-import;
+opting back in restores them. Updating the database = bump
+`formdb.DATABASE_VERSION`, regenerate, ship in a release; every install
+imports the newer version on next start. Proof: `tests/test_formdb.py`
+(valid/scrubbed pack, reproducible seed, first-run import + idempotence,
+own wins, opt-out/opt-in, tampered/poisoned refusal, never exported,
+quarantine, version update, same file both systems). Bits 11/12 remain
+PENDING live proof; next Bit 34 minimal-question inference onboarding.

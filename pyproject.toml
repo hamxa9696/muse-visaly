@@ -24,7 +24,7 @@ visaly = "ja.web.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ja = ["migrations/*.sql", "web/static/*", "web/static/assets/*", "web/static/flags/*", "known_boards.json"]
+ja = ["migrations/*.sql", "web/static/*", "web/static/assets/*", "web/static/flags/*", "known_boards.json", "form_database.json"]
 
 [tool.ruff]
 line-length = 100

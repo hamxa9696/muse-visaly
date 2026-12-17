@@ -1367,3 +1367,17 @@ no answers and no telemetry. Shared state logic lives in
 Wrapper assessment (Tauri/Electron/PWA vs localhost + extension) is in
 `extension/README.md`: stay as-is; Tauri is only a Bit 31 candidate if
 live proof shows install/update friction is the blocker.
+
+## Bundled form database (Bit 33)
+
+Every user starts with the same form-structure knowledge, on Mac and
+Windows alike: `src/ja/form_database.json` ships in the package and
+imports on first run (and when a release carries a newer database
+version) into the candidate's learning record as `bundled` lessons —
+question wordings as hashes mapped to safe kinds, canonical control-kit
+drivers, generated reproducibly from the taxonomy, catalogue and zoo by
+`scripts/build_form_database.py`. No answers or personal data are in it;
+it is checksum-verified before import, subject to decay and quarantine,
+never re-exported, and the candidate's own verified learning always
+stands over it. `ja forms form-database status|update|opt-out|opt-in`
+controls it; opting out deletes the bundled lessons.

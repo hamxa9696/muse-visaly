@@ -231,6 +231,10 @@ def parser():
         help="delete learned form structure (one site, or all)")
     form_forget.add_argument("--host", help="only this site, e.g. boards.greenhouse.io")
     form_forget.add_argument("--all", action="store_true", help="all learned structure")
+    form_db = form_steps.add_parser(
+        "form-database", parents=[shared],
+        help="the bundled form database every user ships with (structure only)")
+    form_db.add_argument("state", choices=("status", "update", "opt-out", "opt-in"))
     # Live proof (Bit 11): measured runs on real forms, structure only.
     from . import liveproof as _liveproof  # noqa: PLC0415 - choices for argparse
 
@@ -751,6 +755,13 @@ def execute(args):
             return 0, {"file": str(args.file), "entries": len(pack["entries"])}
         if args.action == "import-structure":
             return 0, structure.import_pack(folder, args.file.read_bytes())
+        if args.action == "form-database":
+            from . import formdb  # noqa: PLC0415
+            if args.state == "status":
+                return 0, formdb.status(folder)
+            if args.state == "update":
+                return 0, formdb.ensure_current(folder)
+            return 0, formdb.set_opt_out(folder, args.state == "opt-out")
         if args.action == "forget-structure":
             if bool(args.host) == bool(args.all):
                 raise ValueError("Choose --host <site> or --all.")

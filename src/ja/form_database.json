@@ -1,0 +1,785 @@
+{
+ "checksum": "374a0e7dd073abccee267735eba33a3b8f3f57bb2bb1c37074b2a12a943f2ee0",
+ "created": "2026-12-17",
+ "database_version": 1,
+ "entries": [
+  {
+   "driver": [
+    {
+     "do": "click",
+     "index": 0
+    },
+    {
+     "do": "type",
+     "index": 0,
+     "text": "ANSWER"
+    },
+    {
+     "do": "click",
+     "index": 2
+    }
+   ],
+   "fingerprint": "4275958c5a6f96ff",
+   "kind": "kit_driver",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "driver": [
+    {
+     "do": "click",
+     "index": 0
+    },
+    {
+     "do": "select_option",
+     "index": 0,
+     "option": "ANSWER"
+    }
+   ],
+   "fingerprint": "608ab3e8208161af",
+   "kind": "kit_driver",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "driver": [
+    {
+     "do": "toggle",
+     "index": 0
+    }
+   ],
+   "fingerprint": "9203e83f76ccc2e8",
+   "kind": "kit_driver",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "driver": [
+    {
+     "do": "toggle",
+     "index": 1
+    }
+   ],
+   "fingerprint": "99730ed2664ae9a7",
+   "kind": "kit_driver",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "driver": [
+    {
+     "do": "click",
+     "index": 0
+    },
+    {
+     "do": "type",
+     "index": 0,
+     "text": "ANSWER"
+    }
+   ],
+   "fingerprint": "db8df6f6baa7a755",
+   "kind": "kit_driver",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "driver": [
+    {
+     "do": "toggle",
+     "index": 0
+    }
+   ],
+   "fingerprint": "f04aa0eb3a03db92",
+   "kind": "kit_driver",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "over_18",
+   "fingerprint": "0124d363fc41571464f1c34c28caf4e3",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "start_date",
+   "fingerprint": "020588fc12747ad33d0c3037b75047af",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "over_18",
+   "fingerprint": "09f922ae659f40aa7d3d77d5b9cc222c",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "current_title",
+   "fingerprint": "0a4116743cb20ae95d247e8de2d77aea",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "full_time",
+   "fingerprint": "1173127e3572e3368a9c2cb6a421cd64",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "location",
+   "fingerprint": "11a62c23412b77477a71481aa2dc7323",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "education_level",
+   "fingerprint": "12ed086c8dce8c770caf58e1420e2cc5",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "last_name",
+   "fingerprint": "139ebed352a40cc61399af7ed2086c95",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "full_time",
+   "fingerprint": "155fe228decc4fbc8b66626829a6f4c7",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "full_time",
+   "fingerprint": "1acc3fcd002d6f92f3ef1c1fb1559240",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "first_name",
+   "fingerprint": "1b836d86806e16bd45164b9d665ce86d",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "phone",
+   "fingerprint": "1e3d652d7ce5f921d43319b9c9622a11",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "relocation",
+   "fingerprint": "2f07555d3e64c04d1b8e267cdf246007",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "phone",
+   "fingerprint": "2f428b07b7cc7836f18aabd59bd3d12b",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "linkedin",
+   "fingerprint": "3312ffe26d39a6506f1010225883ca46",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "full_name",
+   "fingerprint": "3409ef498120804f26f589724a498c96",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "source",
+   "fingerprint": "35892da6f7a5c2b929afc731e16af90e",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "previous",
+   "fingerprint": "39f669ce6fdec7937f0c667e922118b3",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "email",
+   "fingerprint": "3d4eda85cf53df4ad7835510092876b2",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "address",
+   "fingerprint": "3d8d4e6d51f9c16a1ceb92da64086c16",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "notice",
+   "fingerprint": "3e3cc0f7619e7a8ec169dc19fb6ba83a",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "phone",
+   "fingerprint": "3e7a939e96c40090be3f2102375e51dd",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "driving_licence",
+   "fingerprint": "440c4e512056cd8e59cf1db20ee0193a",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "phone",
+   "fingerprint": "45569da57f4b7bf472d7a864ef478145",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "current_company",
+   "fingerprint": "467aa0c9a4798d79e7a86d5487abc836",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "linkedin",
+   "fingerprint": "48390e36601ada46f67a00e7c49d6339",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "notice",
+   "fingerprint": "4b9b6efee5a21b639b1352262c963939",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "first_name",
+   "fingerprint": "4c91fd6308c4379e411b5c28ce11f8e8",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "email",
+   "fingerprint": "4fee9a83c31d8cf755932478a6b193b1",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "start_date",
+   "fingerprint": "505a0e8fc34f59e4b54c7cb90e102425",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "start_date",
+   "fingerprint": "534be63b331413455ebf3ea104b8ecf2",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "country_of_residence",
+   "fingerprint": "5757faa9a8b558e55fef99e77d916975",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "last_name",
+   "fingerprint": "5b87de02aa741b042511fd277db127a8",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "location",
+   "fingerprint": "605e373d7b1bd00c59813a37dd221e42",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "located_in",
+   "fingerprint": "609491ecd50ff99c6dcde4bc52450043",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "field_of_study",
+   "fingerprint": "6558a6a3379db4f310398d1ddd7c8bb4",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "last_name",
+   "fingerprint": "655c32fb8455e927ccbd105738008108",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "languages",
+   "fingerprint": "6cb574fa10b6ee206bf9b8e73dcb1913",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "languages",
+   "fingerprint": "75e0b6ff14d1f4dc3a88e9616ed2c81b",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "full_name",
+   "fingerprint": "77dbe38ee95e5b27d803c49ea2412473",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "located_in",
+   "fingerprint": "7cea47c6c256e42555a5819943ec7560",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "website",
+   "fingerprint": "7ff81be6bfd663b9cb3d33d5fc190555",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "total_years",
+   "fingerprint": "8043677cf0cbbe1eccd155f076f9bd3c",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "full_time",
+   "fingerprint": "804b3e7408d631925e3c6a561db41afd",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "email",
+   "fingerprint": "82244417f956ac7c599f191593f7e441",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "start_date",
+   "fingerprint": "840d1b53cd0aeb9bcfc94e8c2fb0d7f0",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "currently_employed",
+   "fingerprint": "87f4e1902d3970cbe373b0edaf2997d3",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "over_18",
+   "fingerprint": "891088740d381c0bf2f0746f5b8bf5c9",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "language_level",
+   "fingerprint": "899eeb3ed8338ac33bb4ca04032d09f9",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "previous",
+   "fingerprint": "8e38fe5c1d13e3fbd64023c29b0f02e6",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "education_level",
+   "fingerprint": "9862c1c82a927f54d03a1f6f4f544593",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "shifts",
+   "fingerprint": "9990b261356de95a110cd0e389b51bc7",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "location",
+   "fingerprint": "9ae4052ea347bbbce1c78b02e6655f9c",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "start_date",
+   "fingerprint": "9b71cb6b21856f3b3fb6c64c6b7f2d32",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "source",
+   "fingerprint": "9c081306562132f6943c52d659006357",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "total_years",
+   "fingerprint": "9d1d62eaf5c4674cf60af8786f35bf8e",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "source",
+   "fingerprint": "9e18f72af48c49026734ad091daf3304",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "full_time",
+   "fingerprint": "9f478b15bed7e69a045adec3b981a3d8",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "graduation_year",
+   "fingerprint": "a36998059ae8a0526f95b21df9e4194a",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "linkedin",
+   "fingerprint": "a4d0d9bddcc0b520713fd72cbed1edb1",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "current_title",
+   "fingerprint": "aaf2320646108059a87ab5017a86aee4",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "travel",
+   "fingerprint": "ab5920d78fdbf4f54eba74e41a0e38db",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "language_level",
+   "fingerprint": "ab6963b6690524fa64307b8d3b63ee06",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "school",
+   "fingerprint": "adba6c0ec8a8d89efb03de642427a093",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "country_of_residence",
+   "fingerprint": "aff64e4fd520bd185cb01adab98d2d20",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "over_18",
+   "fingerprint": "b26189e7097fb518b398894c5dcdd868",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "last_name",
+   "fingerprint": "b755624409abe441f8bb90cbe4ef8222",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "field_of_study",
+   "fingerprint": "ba9863e90459cad769723f44dceedfca",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "current_title",
+   "fingerprint": "bba50941610cf7ac65156f5ad24fc96d",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "language_level",
+   "fingerprint": "bbab4c79d730ec2db4954b25f06f8e2f",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "address",
+   "fingerprint": "bf3a074eace1ec30ebcacb50c76479c8",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "relocation",
+   "fingerprint": "bf4a810ae9d24f90c3e4353f5c21073a",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "phone",
+   "fingerprint": "bf8d5d28f3d5c7c6c05270034d124257",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "travel",
+   "fingerprint": "bfbfd0c06fd806e0af48a5fe6d22e64f",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "office",
+   "fingerprint": "c1f93acf5766c8df2904559043f1b9d9",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "email",
+   "fingerprint": "c244b578efcefc1b80472b91e644bc02",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "located_in",
+   "fingerprint": "c25e3a1f6897c1d4a902542d3911c1a1",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "location",
+   "fingerprint": "c3cb84f8db8d279060ad4634de2bc4d9",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "relocation",
+   "fingerprint": "c880b00eba7b4cebec222fca311cc6e1",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "current_company",
+   "fingerprint": "cbb6152c538f9602e8bf6266e8f374f1",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "relocation",
+   "fingerprint": "d07be35ffae924250329e98b7038add6",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "school",
+   "fingerprint": "d64debd942d7dc26a851231583b1721f",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "current_company",
+   "fingerprint": "d698be8b25996bfa3ae2448a57528d56",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "address",
+   "fingerprint": "d80c9bf910f144738ef983724bc04bd6",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "phone",
+   "fingerprint": "df6fa77c83324f6ea1c481e585d05488",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "location",
+   "fingerprint": "e0e485b33ccb03f8f23522016b477cc0",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "source",
+   "fingerprint": "e9f5b1fa090a0e2050ff5939cd364436",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "currently_employed",
+   "fingerprint": "ee4b8aa6760498c76d895844d8d3f033",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "currently_employed",
+   "fingerprint": "ee90b138992ca0d6deb581eb7fa3a988",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "education_level",
+   "fingerprint": "efdad04817370dd1a59b883f60c93370",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "total_years",
+   "fingerprint": "f18ebc5f69e0dc8e0d5415cc5b41b9c4",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "full_name",
+   "fingerprint": "f22138b61f65d0190d102feb7b415466",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "referral",
+   "fingerprint": "f47202a6e652e45543ebd519ee8f9b00",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "school",
+   "fingerprint": "f8c935457222e069e7687d1e30fae11a",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "website",
+   "fingerprint": "fae62f33968ef305fb828e55e8ce06e1",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "first_name",
+   "fingerprint": "fc02ad0d29c90aaa542b22ae09ae8a91",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  },
+  {
+   "category": "location",
+   "fingerprint": "fcc0b397433f3715d22094a2aea5b9a8",
+   "kind": "question_kind",
+   "last_verified": "2026-12-17",
+   "ok": 2
+  }
+ ],
+ "format": "visaly-structure-pack",
+ "sources": {
+  "catalogue": 27,
+  "kits": 6,
+  "prototypes": 52,
+  "zoo": 18
+ },
+ "version": 1
+}

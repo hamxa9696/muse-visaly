@@ -212,7 +212,7 @@ def _note(folder, *, kind, fingerprint, host="", ats="", category="",
                 entry["failed"] += 1
                 entry["streak"] += 1
                 entry["confidence"] = max(0.0, float(entry["confidence"]) - 0.2)
-                limit = 1 if (entry["provenance"] == "imported"
+                limit = 1 if (entry["provenance"] in ("imported", "bundled")
                               and not entry["local_ok"]) else 2
                 if entry["streak"] >= limit:
                     entry["quarantined"] = 1
@@ -403,6 +403,7 @@ def summary(folder, now=None):
         "kit_drivers": by_kind.get("kit_driver", 0),
         "host_traits": by_kind.get("host_trait", 0),
         "imported": sum(1 for row in rows if row["provenance"] == "imported"),
+        "bundled": sum(1 for row in rows if row["provenance"] == "bundled"),
         "quarantined": sum(1 for row in rows if row["quarantined"]),
         "hosts": [{"host": host, "entries": count}
                   for host, count in sorted(hosts.items())],
@@ -617,10 +618,31 @@ def export_preview(folder, now=None):
             ]}
 
 
-def import_pack(folder, data, now=None):
+def forget_bundled(folder):
+    """Delete only the bundled form-database lessons (Bit 33 opt-out).
+    The candidate's own and imported learning is untouched."""
+    try:
+        with transaction(folder) as connection:
+            gone = connection.execute(
+                "DELETE FROM structure_learning WHERE provenance='bundled'").rowcount
+    except (ValueError, OSError, sqlite3.Error) as error:
+        raise ValueError("The learning record is unavailable.") from error
+    return {"forgotten": gone}
+
+
+def import_bundled(folder, pack, now=None):
+    """Import the shipped form database (Bit 33).  Same strict checks as
+    a shared pack, but no sharing opt-in is needed: nothing leaves the
+    computer, the pack arrived with Visaly itself.  Entries land as
+    ``bundled`` provenance and never stand over own/candidate/imported
+    learning."""
+    return import_pack(folder, pack, now=now, provenance="bundled")
+
+
+def import_pack(folder, data, now=None, provenance="imported"):
     """Take in a structure pack file the candidate chose.  Strictly checked,
     capped, and never allowed over the candidate's own verified learning."""
-    if not sharing_enabled(folder):
+    if provenance == "imported" and not sharing_enabled(folder):
         raise ValueError("Sharing is off. Turn it on in Settings first.")
     if isinstance(data, (bytes, bytearray)):
         if len(data) > MAX_PACK_BYTES:
@@ -629,7 +651,9 @@ def import_pack(folder, data, now=None):
             data = json.loads(bytes(data).decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as error:
             raise ValueError("That file is not a structure pack.") from error
-    if not isinstance(data, dict) or set(data) - {"format", "version", "created", "entries"} \
+    extra = {"database_version", "checksum", "sources"} if provenance == "bundled" else set()
+    if not isinstance(data, dict) \
+            or set(data) - {"format", "version", "created", "entries"} - extra \
             or data.get("format") != PACK_FORMAT:
         raise ValueError("That file is not a structure pack.")
     if data.get("version") != PACK_VERSION:
@@ -651,8 +675,12 @@ def import_pack(folder, data, now=None):
             row = connection.execute(
                 "SELECT * FROM structure_learning WHERE entry_key=?", (key,)).fetchone()
             existing = dict(row) if row else None
-            if existing and existing["provenance"] == "own":
+            if existing and existing["provenance"] in ("own", "candidate"):
                 rejected += 1  # our own verified learning always stands
+                continue
+            if existing and provenance == "bundled" \
+                    and existing["provenance"] == "imported":
+                rejected += 1  # a pack the candidate chose stands over bundled
                 continue
             if existing:
                 conflict = (
@@ -680,7 +708,7 @@ def import_pack(folder, data, now=None):
                 (key, entry["kind"], host, "", entry["fingerprint"],
                  entry.get("category", ""), entry.get("control", ""),
                  json.dumps(entry["driver"], sort_keys=True) if entry.get("driver") else "",
-                 "imported", IMPORTED_CONFIDENCE, entry["ok"], 0, 0, 0, 0,
+                 provenance, IMPORTED_CONFIDENCE, entry["ok"], 0, 0, 0, 0,
                  day, day, entry["last_verified"] or None))
             imported += 1
     return {"imported": imported, "merged": merged, "rejected": rejected}

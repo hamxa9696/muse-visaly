@@ -192,6 +192,8 @@ def start(name, email):
     folder = candidate_root(candidate, create=True)
     with transaction(folder, create=True):
         pass  # creates the private database
+    from .. import formdb  # noqa: PLC0415 - bundled form database (Bit 33)
+    formdb.ensure_current(folder)
     onboard.workspace(folder)
     draft_answers = folder / "onboarding" / "setup-answers.json"
     if not draft_answers.is_file():

@@ -18,7 +18,7 @@ MIGRATIONS = (
     "0010_form_episodes.sql", "0011_fill_sessions.sql",
     "0012_fill_ledger.sql", "0013_fill_steps.sql",
     "0014_structure_learning.sql", "0015_live_proof.sql",
-    "0016_candidate_lessons.sql",
+    "0016_candidate_lessons.sql", "0017_bundled_form_database.sql",
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 BACKUPS_KEPT = 5

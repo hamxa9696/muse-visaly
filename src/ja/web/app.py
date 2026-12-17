@@ -1782,6 +1782,9 @@ def main():
         print("Visaly did not start, so nothing could be damaged. "
               "Fix the STOP line above, then start Visaly again.")
         raise SystemExit(2)
+    if _folder is not None:  # Bit 33: newer shipped form database imports itself
+        from .. import formdb as _formdb  # noqa: PLC0415
+        _formdb.ensure_current(_folder)
     url = f"http://127.0.0.1:{PORT}"
     if _running():
         print(f"Visaly is already running: {url}")
