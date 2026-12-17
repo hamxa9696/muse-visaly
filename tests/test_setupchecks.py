@@ -99,7 +99,7 @@ class SetupChecks(unittest.TestCase):
             self.assertTrue(placed["pairing"]["code"])
             words = " ".join(placed["steps"])
             self.assertIn("Developer mode", words)
-            self.assertIn("Visaly shows you a code. Click “Copy the code”. Go to the new Visaly page in Chrome. Paste the code in the box. Click Save.", words)
+            self.assertIn("The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.", words)
             self.assertNotIn("name and email", words)
 
     def test_paired_hello_records_proof_without_code(self):

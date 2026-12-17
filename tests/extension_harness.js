@@ -224,7 +224,7 @@ function makeWorld(shared) {
   world.fetchBehaviour = () => ({status: 401, json: async () => ({})});
   status = (await world.message({op: "status"})).reply;
   check("status_wrong_code", status.server === "wrong-code" &&
-        /copy the code on the visaly screen/i.test(status.serverLabel), status);
+        /copy the code in the visaly app/i.test(status.serverLabel), status);
 
   // --- token rotation: storage change re-tests with the new code, unlogged ---
   world.fetchBehaviour = () => ({status: 200, json: async () => ({})});

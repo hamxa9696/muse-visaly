@@ -34,7 +34,7 @@ const refresh = async () => {
   const kept = await chrome.storage.local.get(["port", "token"]);
   if (kept.port) $("port").value = kept.port;
   if (kept.token) $("token").placeholder =
-    "Your code is saved. Paste a new code only if Visaly shows you one.";
+    "Your code is saved. Paste a new code only if the Visaly app shows you a new code.";
   await refresh();
 })();
 $("save").addEventListener("click", async () => {
@@ -97,7 +97,7 @@ chrome.permissions.onAdded.addListener(refresh);
 chrome.permissions.onRemoved.addListener(refresh);
 
 document.getElementById("copy-help")?.addEventListener("click", async () => {
-  const words = "Set up Visaly in my Chrome for me. Read AGENTS.md and docs/SETUP-FOR-AGENTS.md in the Visaly project and follow them. Do every technical step yourself. Show me each click only I can make, one at a time, in super simple words: click “Get the folder ready” (Visaly makes a folder on my computer; it is named Visaly-extension), pick my Chrome profile if Visaly asks, click “Open Manage extensions in my Chrome”, turn ON “Developer mode” (top right corner), click “Load unpacked” (top left; a window opens), pick the folder named Visaly-extension and click “Select Folder” one time, show me the code on the Visaly screen so I can click “Copy the code”, go to the new Visaly page in Chrome, paste the code in the box and click Save, then click “Allow Visaly on employer sites” and Allow. Never ask me for a password, code or technical detail.";
+  const words = "Set up Visaly in my Chrome for me. Read AGENTS.md and docs/SETUP-FOR-AGENTS.md in the Visaly project and follow them. Do every technical step yourself. Show me each click only I can make, one at a time, in super simple words: click “Get the folder ready” (Visaly makes a folder on my computer; it is named Visaly-extension), pick my Chrome profile if Visaly asks, click “Open Manage extensions in my Chrome”, turn ON “Developer mode” (top right corner), click “Load unpacked” (top left; a window opens), pick the folder named Visaly-extension and click “Select Folder” one time, the Visaly app shows me a code here on its screen, in the highlighted box, so I can click “Copy the code”, then go to the extension page Chrome opened for me, paste the code in the box there and click Save, then click “Allow Visaly on employer sites” and Allow. Never ask me for a password, code or technical detail.";
   const out = document.getElementById("copy-result");
   try { await navigator.clipboard.writeText(words); out.textContent = "Copied — paste it to Claude Code or Codex."; }
   catch { out.textContent = words; }

@@ -7,9 +7,12 @@ home folder / profile directory, and no explaining "unpacked".
 Technical detail may live only in the help-report/log content and
 docs for agents, which this contract deliberately does not scan.
 
-The code direction is pinned too: the code is shown on the Visaly
-screen, NOT in the extension; the extension page in Chrome has an
-empty box.
+The code direction is pinned too: the Visaly app shows the code
+here on its screen, in the highlighted box labelled "Your code —
+from the Visaly app", with a Copy button beside it; the person
+pastes it in the extension page Chrome opened for them. Vague
+phrases are banned: no "new Visaly page", and no "Visaly shows
+you" without "app" and "here on this screen".
 """
 import importlib.util
 import json
@@ -22,9 +25,14 @@ from unittest import mock
 from ja import extension_place, setupchecks, setupguide
 
 ROOT = Path(__file__).resolve().parents[1]
-FLOW = ("Visaly shows you a code. Click “Copy the code”. Go to the "
-        "new Visaly page in Chrome. Paste the code in the box. "
-        "Click Save.")
+TITLE = "Copy the code from the Visaly app. Paste it in the extension."
+LINES = ("The Visaly app shows you a code here on this screen.",
+         "The code is in the box below.",
+         "Click “Copy the code”.",
+         "Go to the extension page. Chrome opened it for you.",
+         "Paste the code in the box there. Click Save.")
+FLOW = " ".join(LINES)
+VAGUE = re.compile(r"new Visaly page|(?<!app )Visaly shows you(?! a code here)")
 BANNED = re.compile(
     r"\b(path|clipboard|stage|staged|verify|verified|pairing|paired|"
     r"diagnostics|directory)\b|home folder|not an upload|"
@@ -47,6 +55,8 @@ class SimpleWords(unittest.TestCase):
     def assert_simple(self, text, where):
         found = BANNED.search(text)
         self.assertIsNone(found, f"{where}: jargon {found and found.group(0)!r} in {text[:160]!r}")
+        vague = VAGUE.search(text)
+        self.assertIsNone(vague, f"{where}: vague {vague and vague.group(0)!r} in {text[:160]!r}")
 
     def test_setup_guide_words(self):
         for system in ("mac", "windows", "other"):
@@ -76,7 +86,10 @@ class SimpleWords(unittest.TestCase):
                           if system == "mac" else
                           "Ctrl+V in the bottom box, then Enter", manual)
             self.assert_simple(ext["prompt"], "setupguide prompt")
-            self.assertIn("code on the Visaly screen", ext["prompt"])
+            self.assertIn("the Visaly app shows me a code here on its screen",
+                      ext["prompt"])
+            self.assertIn("extension page Chrome opened for me",
+                          ext["prompt"])
 
     def test_setup_checks_proof_words(self):
         base = {
@@ -134,9 +147,8 @@ class SimpleWords(unittest.TestCase):
                          "4. Click “Load unpacked”. Top left. A window opens.",
                          "5. Pick the folder named Visaly-extension.",
                          f"Click “{select}” one time.", help_line,
-                         "6. Visaly shows you a code. Click “Copy the code”.",
-                         "Go to the new Visaly page in Chrome.",
-                         "Paste the code in the box. Click Save.",
+                         "6. Copy the code from the Visaly app. Paste it in",
+                         "the extension.", *LINES,
                          "7. Click “Allow Visaly on employer sites”. "
                          "Then click Allow."):
                 self.assertIn(line, words, system)
@@ -173,11 +185,13 @@ class SimpleWords(unittest.TestCase):
                      "Can't see it? Press Ctrl+V in the bottom box, then Enter.",
                      "Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return.",
                      "✓ Done. Chrome added Visaly.",
-                     FLOW,
+                     TITLE, *LINES,
                      "Copy the code", "Show my code",
-                     "Visaly screen", "Chrome page",
-                     "code on the Visaly screen → box on the Chrome page",
-                     "Paste the code from Visaly here",
+                     "Your code — from the Visaly app",
+                     "ring-2 ring-teal-500",
+                     "Visaly app", "Extension page in Chrome",
+                     "PICTURE — code in the Visaly app → box in the extension page",
+                     "Paste the code from the Visaly app here",
                      "Click “Allow Visaly on employer sites”",
                      "Then click Allow.",
                      "✓ Done. Visaly can work on employer sites.",
@@ -193,16 +207,17 @@ class SimpleWords(unittest.TestCase):
                        "Folder ready:", "Prepare again",
                        "Choose your Chrome profile",
                        "Choose the folder", "extension directory",
+                       "new Visaly page", "Visaly screen", "Chrome page",
+                       "Paste the code from Visaly here",
                        "Save and test"):
             self.assertNotIn(banned, ui)
 
     def test_extension_pages_words(self):
         options = (ROOT / "extension/options.html").read_text("utf-8")
         popup = (ROOT / "extension/popup.html").read_text("utf-8")
-        for line in ("Paste the code from Visaly here",
-                     "The code is on the Visaly screen. It is not on this page.",
-                     "Click “Copy the code” on the Visaly screen.",
-                     "Paste the code in", "the box here. Click Save.",
+        for line in ("Paste the code from the Visaly app here",
+                     "The code is in the Visaly app, on the ‘Add Visaly to Chrome’",
+                     "screen. Copy it there. Paste it here.",
                      ">Save</button>",
                      "Allow Visaly on employer sites",
                      "Then click Allow."):
@@ -240,8 +255,9 @@ console.log(JSON.stringify(out));
         for label in json.loads(done.stdout):
             self.assert_simple(label, "core label")
         labels = " ".join(json.loads(done.stdout))
-        self.assertIn("The code is on the Visaly screen. Copy it there. "
-                      "Paste it in the box here.", labels)
+        self.assertIn("The code is in the Visaly app, on the "
+                      "‘Add Visaly to Chrome’ screen. Copy it there. "
+                      "Paste it here.", labels)
         self.assertIn("✓ Done. Visaly can work on employer sites.", labels)
 
     def test_docs_and_fix_script_words(self):

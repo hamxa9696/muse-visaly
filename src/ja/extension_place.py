@@ -457,7 +457,7 @@ def _steps(system, staged, copied):
         "Click “Load unpacked”. Top left. A window opens.",
         "Pick the folder named Visaly-extension. "
         f"Click “{select}” one time. {help_line}",
-        "Visaly shows you a code. Click “Copy the code”. Go to the new Visaly page in Chrome. Paste the code in the box. Click Save.",
+        "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.",
         "Click “Allow Visaly on employer sites”. Then click Allow.",
     ]
 
@@ -496,7 +496,7 @@ def prepare(folder, profile_directory=None):
                 "steps": ["Click “Open Visaly in the Chrome Web Store”.",
                           "Click “Add to Chrome”. Then click "
                           "“Add extension”.",
-                          "Visaly shows you a code. Click “Copy the code”. Go to the new Visaly page in Chrome. Paste the code in the box. Click Save.",
+                          "The Visaly app shows you a code here on this screen. The code is in the box below. Click “Copy the code”. Go to the extension page. Chrome opened it for you. Paste the code in the box there. Click Save.",
                           "Click “Allow Visaly on employer sites”. "
                           "Then click Allow."],
                 "pairing": _pairing(folder)}

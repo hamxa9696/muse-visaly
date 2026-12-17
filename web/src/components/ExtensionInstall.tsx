@@ -198,7 +198,8 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   const selectLabel = mac ? "Select" : "Select Folder";
   const profileName = data.chosen_profile?.name;
 
-  type Row = { key: string; title: string; line: string; help?: string;
+  type Row = { key: string; title: string; line: string; lines?: string[];
+    help?: string;
     state: "done" | "next" | "todo"; action?: ReactNode };
   const rows: Row[] = [];
   const push = (row: Omit<Row, "state"> & { done: boolean }) => {
@@ -296,23 +297,33 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
           <Copy className="size-4" />Copy for {mac ? "Cmd+V" : "Ctrl+V"}</button>) });
   }
 
-  push({ key: "pair", title: "Copy the code. Paste it in Chrome",
-    line: paired ? "✓ Done. Your code worked."
-      : "Visaly shows you a code. Click “Copy the code”. Go to the new Visaly page in Chrome. Paste the code in the box. Click Save.",
+  push({ key: "pair",
+    title: "Copy the code from the Visaly app. Paste it in the extension.",
+    line: paired ? "✓ Done. Your code worked." : "",
+    lines: paired ? undefined : [
+      "The Visaly app shows you a code here on this screen.",
+      "The code is in the box below.",
+      "Click “Copy the code”.",
+      "Go to the extension page. Chrome opened it for you.",
+      "Paste the code in the box there. Click Save."],
     done: paired,
-    action: placed?.pairing ? (
-      <span className="flex flex-wrap items-center gap-3">
-        <code className="select-all rounded-xl bg-canvas px-4 py-2 text-xl font-bold tracking-wide">
-          {placed.pairing.code}</code>
-        <button className="btn btn-ghost h-11 px-5 text-base"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(placed.pairing!.code);
-              setCodeCopied(true);
-              toast("Code copied. Paste it in Chrome.", "ok");
-            } catch { toast("Copy did not work. Type the code in Chrome.", "error"); }
-          }}>
-          <Copy className="size-4" />{codeCopied ? "Copied — copy again" : "Copy the code"}</button>
+    action: paired ? undefined : placed?.pairing ? (
+      <span className="block">
+        <span className="mb-1 block text-base font-semibold">
+          Your code — from the Visaly app</span>
+        <span className="flex flex-wrap items-center gap-3">
+          <code className="select-all rounded-xl bg-teal-50 px-4 py-2 text-xl font-bold tracking-wide ring-2 ring-teal-500">
+            {placed.pairing.code}</code>
+          <button className="btn btn-ghost h-11 px-5 text-base"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(placed.pairing!.code);
+                setCodeCopied(true);
+                toast("Code copied. Paste it in the extension page in Chrome.", "ok");
+              } catch { toast("Copy did not work. Type the code in the extension page.", "error"); }
+            }}>
+            <Copy className="size-4" />{codeCopied ? "Copied — copy again" : "Copy the code"}</button>
+        </span>
       </span>) : (
       <button className="btn btn-ghost h-11 px-5 text-base" disabled={busy}
         onClick={() => prepare({})}>Show my code</button>) });
@@ -348,7 +359,10 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
                 {row.state === "done" ? <Check className="size-5" /> : i + 1}</span>
               <div className="min-w-0 flex-1">
                 <p className="text-lg font-semibold leading-snug">{row.title}</p>
-                <p className="mt-0.5 text-base">{row.line}</p>
+                {row.lines
+                  ? row.lines.map((line) => (
+                      <p key={line} className="mt-0.5 text-base">{line}</p>))
+                  : <p className="mt-0.5 text-base">{row.line}</p>}
                 {row.help && <p className="mt-0.5 text-sm text-muted">{row.help}</p>}
                 {row.action && <div className="mt-3">{row.action}</div>}
               </div>
@@ -375,7 +389,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
             {shown === "folder-ready"
               ? "PICTURE — this folder is on your computer"
               : shown === "pair"
-              ? "PICTURE — code on the Visaly screen → box on the Chrome page"
+              ? "PICTURE — code in the Visaly app → box in the extension page"
               : "PICTURE — do this in your Chrome window"}</figcaption>
           <div aria-hidden="true" className="pointer-events-none select-none">
             {shown === "folder-ready" && <FolderReadyPicture mac={mac} />}
@@ -521,7 +535,7 @@ function FolderReadyPicture({ mac }: { mac: boolean }) {
 /** The route there: ⋮ menu → Extensions → Manage extensions. Still. */
 function RoutePicture() {
   return (
-    <WindowFrame title="Any Chrome page" url="chrome://extensions">
+    <WindowFrame title="Any page in Chrome" url="chrome://extensions">
       <div className="relative min-h-64 rounded-xl bg-white p-4 ring-1 ring-[#e8eaed]">
         <p className="max-w-56 text-base text-[#3c4043]">
           Top right corner of Chrome:</p>
@@ -621,10 +635,13 @@ function PairPicture() {
     <div className="bg-[#f8f9fa] p-4 sm:p-5">
       <div className="grid items-stretch gap-3 sm:grid-cols-[1fr_auto_1fr]">
         <div className="rounded-xl bg-white p-4 ring-1 ring-[#e8eaed]">
-          <p className="text-base font-bold text-[#202124]">Visaly screen</p>
+          <p className="text-base font-bold text-[#202124]">Visaly app</p>
           <p className="mt-1 text-sm text-[#5f6368]">
-            Visaly shows you a code here.</p>
-          <p className="mt-3 rounded-lg bg-[#f1f3f4] px-3 py-3 text-center text-lg font-bold tracking-wide text-[#202124]">
+            The Visaly app shows you a code here on this screen.
+            The code is in the box below.</p>
+          <span className="mb-1 mt-3 block text-sm font-semibold text-[#202124]">
+            Your code — from the Visaly app</span>
+          <p className="rounded-lg bg-teal-50 px-3 py-3 text-center text-lg font-bold tracking-wide text-[#202124] ring-2 ring-teal-500">
             ••••-••••</p>
           <p className="mt-3">
             <Highlight><span className="rounded-full bg-white px-4 py-2 text-base font-medium text-[#1a73e8] ring-1 ring-[#dadce0]">
@@ -634,14 +651,14 @@ function PairPicture() {
           className="flex items-center justify-center text-3xl font-bold text-teal-700">
           →</div>
         <div className="rounded-xl bg-white p-4 ring-1 ring-[#e8eaed]">
-          <p className="text-base font-bold text-[#202124]">Chrome page</p>
+          <p className="text-base font-bold text-[#202124]">Extension page in Chrome</p>
           <p className="mt-1 text-sm text-[#5f6368]">
-            The new Visaly page in Chrome. The box is empty.</p>
+            Chrome opened this page for you. The box is empty.</p>
           <span className="mb-2 mt-3 block text-sm text-[#5f6368]">
-            Paste the code from Visaly here</span>
+            Paste the code from the Visaly app here</span>
           <Highlight className="w-full">
             <span className="block w-full rounded-lg bg-[#f1f3f4] px-3 py-3 text-base text-[#80868b]">
-              Paste the code in the box</span>
+              Paste the code in the box there</span>
           </Highlight>
           <p className="mt-4">
             <span className="rounded-full bg-[#1a73e8] px-4 py-2.5 text-base font-medium text-white">

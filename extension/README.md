@@ -164,7 +164,9 @@ corner), and the folder step says "Pick the folder named
 Visaly-extension. Click Select / Select Folder one time." with a
 small paste help line only; the path is re-copied from the
 "Copy for Ctrl+V" / "Copy for Cmd+V" button. The code step says
-the code is on the Visaly screen and the extension box is empty;
+the code is in the Visaly app, in the highlighted box labelled
+"Your code — from the Visaly app", and the extension page
+Chrome opened has an empty box;
 never say "pairing" to the person. The staged folder
 is revealed in Finder/Explorer only from the explicit "Show me the
 folder" button, never by itself. Profile names come from

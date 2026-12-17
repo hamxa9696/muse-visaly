@@ -146,8 +146,8 @@ class ExtensionTests(unittest.TestCase):
     def test_onboarding_says_grant_is_candidates_and_recommended(self):
         options = (EXT / "options.html").read_text("utf-8")
         popup = (EXT / "popup.html").read_text("utf-8")
-        for words in ("Paste the code from Visaly here",
-                      "The code is on the Visaly screen",
+        for words in ("Paste the code from the Visaly app here",
+                      "The code is in the Visaly app, on the ‘Add Visaly to Chrome’",
                       "Fill this tab", "Turn Allow off",
                       "Allow Visaly on employer sites"):
             self.assertIn(words, options)
@@ -212,8 +212,8 @@ class ExtensionBrowserTests(unittest.TestCase):
                 self.assertTrue(page.is_visible("#grant"))
                 page.goto(f"chrome-extension://{ext_id}/options.html")
                 body = page.inner_text("body")
-                self.assertIn("Paste the code from Visaly here", body)
-                self.assertIn("The code is on the Visaly screen", body)
+                self.assertIn("Paste the code from the Visaly app here", body)
+                self.assertIn("The code is in the Visaly app", body)
                 page.wait_for_function(
                     "document.getElementById('perm-state').textContent"
                     ".includes('Allow is not on yet')", timeout=10000)

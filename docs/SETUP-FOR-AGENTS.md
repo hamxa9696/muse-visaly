@@ -62,12 +62,17 @@ person can copy to you if anything stops.
    Select Folder one time (small help line only: Mac Cmd+Shift+G,
    Cmd+V, Return; Windows Ctrl+V in the bottom box, Enter — the
    path is already copied and re-copied by the "Copy for Ctrl+V"
-   button), then the code step in these exact words: "Visaly
-   shows you a code. Click 'Copy the code'. Go to the new Visaly
-   page in Chrome. Paste the code in the box. Click Save." The
-   code is shown on the Visaly screen, never in the extension;
-   the extension page has an empty box labelled "Paste the code
-   from Visaly here". Then "Allow Visaly on employer sites" and
+   button), then the code step, title "Copy the code from the Visaly
+   app. Paste it in the extension.", in these exact words:
+   "The Visaly
+   app shows you a code here on this screen. The code is in the
+   box below. Click 'Copy the code'. Go to the extension page.
+   Chrome opened it for you. Paste the code in the box there.
+   Click Save." The code is shown in the Visaly app, in the
+   highlighted box labelled "Your code — from the Visaly app",
+   never in the extension; the extension page Chrome opened has
+   an empty box labelled "Paste the code from the Visaly app
+   here". Then "Allow Visaly on employer sites" and
    Allow. Never say "pairing" to the person; say "code". Do every technical part yourself (build/stage,
    `ja forms extension-pairing`); never describe this as "just click
    Allow" — each click above is real and only the person can make it.

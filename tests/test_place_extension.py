@@ -82,8 +82,8 @@ class PlaceExtension(unittest.TestCase):
         self.assertIn("Load unpacked", words)
         # Super simple wording: no jargon, exact code direction.
         self.assertIn("✓ Your folder is ready.", words)
-        self.assertIn("Visaly shows you a code", words)
-        self.assertIn("Paste the code in the box. Click Save.", words)
+        self.assertIn("The Visaly app shows you a code here on this screen.", words)
+        self.assertIn("Paste the code in the box there. Click Save.", words)
         self.assertIn("Allow Visaly on employer sites", words)
         for banned in ("Path copied", "pairing", "home folder"):
             self.assertNotIn(banned, words)
@@ -269,9 +269,12 @@ class ChromeProfiles(unittest.TestCase):
         self.assertIn("1. Click “Get the folder ready”. Visaly makes a folder on", mac)
         self.assertIn("It is named Visaly-extension.", mac)
         self.assertIn("✓ Your folder is ready.", mac)
-        self.assertIn("Visaly shows you a code. Click “Copy the code”.", mac)
-        self.assertIn("Go to the new Visaly page in Chrome.", mac)
-        self.assertIn("Paste the code in the box. Click Save.", mac)
+        self.assertIn("6. Copy the code from the Visaly app. Paste it in", mac)
+        self.assertIn("The Visaly app shows you a code here on this screen.", mac)
+        self.assertIn("The code is in the box below.", mac)
+        self.assertIn("Click “Copy the code”.", mac)
+        self.assertIn("Go to the extension page. Chrome opened it for you.", mac)
+        self.assertIn("Paste the code in the box there. Click Save.", mac)
         win = "\n".join(place.steps(Path(r"C:\Users\t\Visaly-extension"),
                                     True, "windows", "Work"))
         # Windows key wording: Enter, never Return.
@@ -483,10 +486,15 @@ class GuidedPlace(unittest.TestCase):
                       "Click “Load unpacked”", "Top left. A window opens.",
                       "Can't see it? Press Ctrl+V in the bottom box, then Enter.",
                       "Can't see it? Press Cmd+Shift+G, then Cmd+V, then Return.",
-                      "Visaly shows you a code. Click “Copy the code”. Go to the new Visaly page in Chrome. Paste the code in the box. Click Save.",
-                      "Visaly screen", "Chrome page",
-                      "code on the Visaly screen → box on the Chrome page",
-                      "Paste the code from Visaly here",
+                      "Copy the code from the Visaly app. Paste it in the extension.",
+                      "The Visaly app shows you a code here on this screen.",
+                      "The code is in the box below.",
+                      "Go to the extension page. Chrome opened it for you.",
+                      "Paste the code in the box there. Click Save.",
+                      "Your code — from the Visaly app",
+                      "Visaly app", "Extension page in Chrome",
+                      "code in the Visaly app → box in the extension page",
+                      "Paste the code from the Visaly app here",
                       "Click “Allow Visaly on employer sites”",
                       "Then click Allow.",
                       "Pick your Chrome profile",

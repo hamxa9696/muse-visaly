@@ -68,9 +68,9 @@ globalThis.VisalyExtCore = (() => {
     const status = input && input.status;
     if (!paired) {
       return {state: "unpaired",
-              label: "Your code is not in yet. The code is on " +
-                     "the Visaly screen. Copy it there. Paste it " +
-                     "in the box here."};
+              label: "Your code is not in yet. The code is in the " +
+                     "Visaly app, on the ‘Add Visaly to Chrome’ " +
+                     "screen. Copy it there. Paste it here."};
     }
     if (status === 200) {
       return {state: "ok",
@@ -78,8 +78,9 @@ globalThis.VisalyExtCore = (() => {
     }
     if (status === 401 || status === 403) {
       return {state: "wrong-code",
-              label: "That code did not work. Copy the code on " +
-                     "the Visaly screen. Paste it in the box here."};
+              label: "That code did not work. Copy the code in the " +
+                     "Visaly app, on the ‘Add Visaly to Chrome’ " +
+                     "screen. Paste it here."};
     }
     return {state: "down",
             label: "Visaly is not answering. Is Visaly open on " +
