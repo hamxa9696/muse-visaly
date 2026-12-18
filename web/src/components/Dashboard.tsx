@@ -10,7 +10,7 @@ import { flag } from "./ui";
  *  read-out and its numbers in text. */
 
 const BAR = "#0d9488"; // teal-600: the one hue for amounts
-const BAR_SOFT = "#99f6e4"; // teal-200: the part that is not yet the whole
+const BAR_SOFT = "#14b8a6"; // teal-500: dimmed bars still read as data
 
 function Panel({ title, note, to, link, children, className = "" }: {
   title: string; note?: string; to?: string; link?: string; children: ReactNode; className?: string;
@@ -55,14 +55,14 @@ export function SentChart({ stats }: { stats: Stats }) {
           {ticks.map((t) => {
             const y = H - (t / top) * H;
             return <g key={t}><line x1={28} x2={W + 28} y1={y} y2={y} stroke="#e2ebe8" strokeDasharray={t ? "3 4" : undefined} />
-              <text x={22} y={y + 4} textAnchor="end" fontSize="10" fill="#8a9aa1">{t}</text></g>;
+              <text x={22} y={y + 4} textAnchor="end" fontSize="10" fill="#52646d">{t}</text></g>;
           })}
           {days.map((d, i) => {
             const h = d.sent ? Math.max(4, (d.sent / top) * H) : 0;
             const x = 28 + i * (bw + gap);
             const first = i === 0 || new Date(`${d.day}T12:00:00`).getDay() === 1;
             return (
-              <g key={d.day} tabIndex={0} role="img"
+              <g key={d.day} tabIndex={hover === i || (hover === null && i === 0) ? 0 : -1} role="img"
                 aria-label={`${dayName(d.day)}: ${d.sent} sent`}
                 onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
                 onFocus={() => setHover(i)} onBlur={() => setHover(null)}

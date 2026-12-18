@@ -10,7 +10,7 @@
 // comes from core.js so popup, options and the worker never disagree.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit53-1";
+const BUILD = "bit54-1";
 // Script-alive proof, set before anything else can fail: if this line
 // never replaces "starting…", Chrome is running an old/broken copy and
 // the app's Repair button is the next click.
@@ -91,8 +91,11 @@ const fillBanner = (banner, tone, title, detail, next) => {
   }
   return banner;
 };
-const showBanner = (id, tone, title, detail, next) =>
-  fillBanner($(id), tone, title, detail, next);
+const showBanner = (id, tone, title, detail, next, focus) => {
+  const banner = fillBanner($(id), tone, title, detail, next);
+  if (focus) { banner.tabIndex = -1; banner.focus({preventScroll: true}); }
+  return banner;
+};
 
 let lastStatus = null;
 let lastUx = null;
@@ -230,6 +233,15 @@ const refresh = async (autoAdvance) => {
       "check your saved code again, or paste a fresh code first.");
   }
 })();
+$("show-code").addEventListener("click", () => {
+  const token = $("token");
+  const showing = token.type === "text";
+  token.type = showing ? "password" : "text";
+  $("show-code").textContent = showing
+    ? "Show the code I pasted" : "Hide the code";
+  $("show-code").setAttribute("aria-pressed", String(!showing));
+  token.focus();
+});
 for (const id of ["token", "port"]) {
   $(id).addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !$("save").disabled) {
@@ -243,7 +255,7 @@ $("save").addEventListener("click", async () => {
   const port = Number($("port").value);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) {
     const bad = core.pairingResult("bad-port", {});
-    showBanner("result", bad.tone, bad.title, bad.detail, bad.next);
+    showBanner("result", bad.tone, bad.title, bad.detail, bad.next, true);
     return;
   }
   const checking = core.pairingResult("checking", {});
@@ -263,7 +275,7 @@ $("save").addEventListener("click", async () => {
   $("port").disabled = false;
   const result = reply && reply.title ? reply : core.pairingResult("error", {});
   const resultBanner = showBanner("result", result.tone, result.title,
-                            result.detail, result.next);
+                            result.detail, result.next, true);
   if (result.diagnostic) {
     // Safe to send to support: stage/status/number/builds, never the code.
     const line = document.createElement("p");

@@ -178,6 +178,19 @@ def start(folder, app_id, url, answers=None, portal=""):
             old = _row(connection.execute(
                 "SELECT * FROM fill_sessions WHERE app_id = ?", (app_id,)).fetchone())
             merged = {**(old["answers"] if old else {}), **_clean_answers(answers)}
+            held_until = _parse(old.get("claim_until")) if old else None
+            if old and old["state"] in ("filling", "verifying") \
+                    and old.get("claim_token") and held_until \
+                    and held_until >= _now():
+                # A live claim is another tab/run mid-fill: re-opening
+                # must not reset it to ready and steal its lease. Merge
+                # the fresh answers and leave state/claim exactly as-is.
+                connection.execute(
+                    "UPDATE fill_sessions SET answers_json = ?,"
+                    " updated_at = ?, expires_at = ? WHERE app_id = ?",
+                    (json.dumps(merged, ensure_ascii=False),
+                     _stamp(now), _stamp(expires), app_id))
+                return get(folder, app_id, connection=connection)
             connection.execute(
                 "INSERT INTO fill_sessions (app_id, state, url, host, portal, answers_json,"
                 " filled_json, parked_json, created_at, updated_at, expires_at)"
@@ -225,12 +238,38 @@ def _update(folder, app_id, **fields):
         return None
 
 
+_LEGAL = {
+    "ready": {"ready", "filling", "waiting-login", "waiting-user",
+              "done", "parked", "expired"},
+    "filling": {"filling", "waiting-login", "waiting-user", "verifying",
+                "done", "parked", "expired", "ready"},
+    "waiting-login": {"waiting-login", "waiting-user", "filling",
+                      "parked", "expired"},
+    "waiting-user": {"waiting-user", "waiting-login", "filling",
+                     "parked", "expired"},
+    "verifying": {"verifying", "filling", "waiting-login",
+                  "waiting-user", "done", "parked", "expired"},
+    "done": {"done", "filling", "ready", "expired"},
+    "parked": {"parked", "filling", "waiting-login", "waiting-user",
+               "ready", "expired"},
+    "expired": {"expired", "ready"},
+}
+
+
 def transition(folder, app_id, state, gate_kind=None, reason=None, step=None):
     """Move a session to a state. Waiting states renew the expiry (the week is
     counted from the last time the candidate was actually needed) and record
-    whether the candidate has been told, so they are told once, not nagged."""
+    whether the candidate has been told, so they are told once, not nagged.
+    An illegal jump (expired -> filling, waiting -> done, parked -> done)
+    is refused: the session is returned unchanged, so a stale caller can
+    never resurrect or complete a form it does not hold."""
     if state not in STATES:
         raise ValueError(f"Unknown fill-session state {state!r}")
+    current = get(folder, app_id)
+    if current is None:
+        return None
+    if state not in _LEGAL.get(current["state"], set()):
+        return current
     fields = {"state": state}
     if gate_kind is not None:
         fields["gate_kind"] = gate_kind or None
@@ -456,13 +495,29 @@ def reap(folder):
                 " claim_until = NULL, updated_at = ?"
                 " WHERE state IN ('ready', 'waiting-login', 'waiting-user')"
                 " AND expires_at < ?", (now, now)).rowcount
+            login_gates = ",".join(f"'{gate}'" for gate in sorted(LOGIN_GATES))
             freed = connection.execute(
-                "UPDATE fill_sessions SET state = CASE WHEN gate_kind IS NOT NULL"
-                " THEN 'waiting-login' ELSE 'waiting-user' END, claim_token = NULL,"
-                " claim_until = NULL, updated_at = ?"
-                " WHERE state = 'filling' AND claim_until IS NOT NULL AND claim_until < ?",
+                "UPDATE fill_sessions SET state = CASE WHEN gate_kind IN ("
+                + login_gates + ") THEN 'waiting-login' ELSE 'waiting-user' END,"
+                " claim_token = NULL, claim_until = NULL, updated_at = ?"
+                " WHERE state IN ('filling', 'verifying')"
+                " AND claim_until IS NOT NULL AND claim_until < ?",
                 (now, now)).rowcount
-            return expired + freed
+            # A fill that never claimed (launch refused, browser never
+            # picked it up, app died mid-verify) has no lease to lapse:
+            # stale by its last update, it parks instead of claiming
+            # "filling" for ever. A live lease is never touched.
+            stale_before = _stamp(_now() - timedelta(seconds=CLAIM_SECONDS))
+            stranded = connection.execute(
+                "UPDATE fill_sessions SET state = 'parked', claim_token = NULL,"
+                " claim_until = NULL, updated_at = ?,"
+                " reason = COALESCE(reason, 'The form was interrupted before"
+                " it finished. Open it again to carry on.')"
+                " WHERE state IN ('filling', 'verifying')"
+                " AND (claim_until IS NULL OR claim_until < ?)"
+                " AND updated_at < ?",
+                (now, now, stale_before)).rowcount
+            return expired + freed + stranded
     except Exception:  # noqa: BLE001
         return 0
 
@@ -572,10 +627,14 @@ def heartbeat(folder, app_id, owner=None):
     session = get(folder, app_id)
     token = _owner_token(owner)
     claimed_by_other = bool(
-        session["state"] == "filling" and session.get("claim_token")
-        and token and session["claim_token"] != token)
-    if session["state"] == "filling" and session.get("claim_token") \
-            and not claimed_by_other:
+        session["state"] in ("filling", "verifying")
+        and session.get("claim_token")
+        and session["claim_token"] != token)
+    # Only the owning tab extends its lease: an ownerless heartbeat
+    # (a panel poll, a stale page) must not keep a dead claim alive.
+    if session["state"] in ("filling", "verifying") \
+            and session.get("claim_token") and token \
+            and session["claim_token"] == token:
         _update(folder, app_id,
                 claim_until=_stamp(_now() + timedelta(seconds=CLAIM_SECONDS)))
     expires = _parse(session["expires_at"])

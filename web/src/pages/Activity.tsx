@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { ago, api, useApi, type Task } from "../api";
-import { Empty, PageHeader, Spinner } from "../components/ui";
+import { Empty, LoadError, PageHeader, Spinner } from "../components/ui";
 import { taskLabel } from "./Today";
 
 function summary(t: Task) {
@@ -27,12 +27,13 @@ export function plainError(error: string | null | undefined) {
 }
 
 export default function Activity() {
-  const { data, loading, reload } = useApi<Task[]>("/tasks", 2500);
+  const { data, loading, reload, error } = useApi<Task[]>("/tasks", 2500);
   return (
     <div>
       <PageHeader title="Activity" sub="Everything Visaly has done and is doing on your computer, newest first. Writing runs one task at a time." />
-      {loading && !data ? <div className="grid h-64 place-items-center"><Spinner /></div> :
-        !data?.length ? <Empty title="Nothing has run yet">Searches, ad reading and writing will show up here.</Empty> : (
+      {loading && !data ? <div className="grid h-64 place-items-center"><Spinner label="Loading activity" /></div> :
+        !data ? <LoadError title="Visaly could not load your activity" error={error} onRetry={reload} /> :
+        !data.length ? <Empty title="Nothing has run yet">Searches, ad reading and writing will show up here.</Empty> : (
           <div className="card divide-y divide-line overflow-hidden">
             {data.map((t) => (
               <div key={t.id} className="flex items-center gap-4 px-5 py-3.5">
@@ -46,7 +47,7 @@ export default function Activity() {
                   </div>
                 </div>
                 <span className="text-[11px] text-faint">{ago(t.finished_at || t.created_at)}</span>
-                {(t.status === "queued" || t.status === "running") && <button onClick={() => api(`/tasks/${t.id}/cancel`, {}).then(reload)} className="btn btn-quiet size-8 px-0" title="Cancel"><X className="size-4" /></button>}
+                {(t.status === "queued" || t.status === "running") && <button onClick={() => api(`/tasks/${t.id}/cancel`, {}).then(reload, reload)} className="btn btn-quiet size-8 px-0" title="Cancel" aria-label={`Cancel ${taskLabel(t)}`}><X className="size-4" /></button>}
               </div>
             ))}
           </div>

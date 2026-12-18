@@ -1087,9 +1087,11 @@ def filler_pending(request: Request, home: str = "window", build: str = ""):
 
 
 @app.get("/api/filler/pending/{app_id}")
-def filler_answers(request: Request, app_id: str, owner: str = ""):
-    """For the helper: the answers for a form it found."""
-    data = handoff.answers(app_id, request.headers.get("x-visaly"), owner=owner or None)
+def filler_answers(request: Request, app_id: str, owner: str = "", url: str = ""):
+    """For the helper: the answers for a form it found. The claiming
+    page's address is checked server-side against the form's own."""
+    data = handoff.answers(app_id, request.headers.get("x-visaly"),
+                           owner=owner or None, url=url or None)
     if data is None:
         fail("Nothing to fill in.", 404)
     return data

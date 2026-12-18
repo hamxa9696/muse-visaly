@@ -11,9 +11,10 @@ const EASE = [0.22, 1, 0.36, 1] as const;
 /** Numbers count up once, the first time the app opens; after that they simply show. */
 let counted = false;
 export function CountUp({ value, className = "" }: { value: number; className?: string }) {
-  if (counted) return <span className={`inline-block tabular-nums ${className}`}>{value.toLocaleString()}</span>;
+  const safe = Math.max(0, value) || 0;  // never "-0"
+  if (counted) return <span className={`inline-block tabular-nums ${className}`}>{safe.toLocaleString()}</span>;
   setTimeout(() => { counted = true; }, 1500);
-  return <NumberTicker value={value} className={className} />;
+  return <NumberTicker value={safe} className={className} />;
 }
 
 /** Children rise in one after another, once, when the page opens. */
@@ -46,7 +47,7 @@ export function Bars({ days }: { days: { day: string; sent: number }[] }) {
     <div className="flex h-24 items-end gap-1.5" role="img" aria-label={`Applications sent in the last ${days.length} days: ${days.reduce((n, d) => n + d.sent, 0)}`}>
       {days.map((d, i) => (
         <div key={d.day} className="group relative flex h-full flex-1 items-end" title={`${label(d.day)}: ${d.sent} sent`}>
-          <motion.div className={`w-full rounded-t-md ${d.sent ? "bg-gradient-to-t from-teal-500 to-emerald-300" : "bg-teal-900/[.07]"}`}
+          <motion.div className={`w-full rounded-t-md ${d.sent ? "bg-gradient-to-t from-teal-700 to-emerald-500" : "bg-teal-900/[.14]"}`}
             initial={still ? false : { height: 3 }} animate={{ height: d.sent ? `${Math.max(12, (d.sent / top) * 100)}%` : 3 }}
             transition={{ duration: 0.7, delay: 0.25 + i * 0.03, ease: EASE }} />
         </div>
@@ -91,7 +92,7 @@ export function JobSteps({ applying, badge }: { applying?: boolean; badge?: numb
             {isActive && <motion.span layoutId="job-step" className="absolute inset-0 rounded-xl bg-white shadow-soft"
               transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
             <span className={`relative flex items-center gap-2 ${isActive ? "text-ink" : "text-muted"}`}>
-              <span className={`grid size-5 place-items-center rounded-full text-[11px] ${isActive ? "bg-teal-600 text-white" : "bg-teal-900/10"}`}>{s.n}</span>
+              <span className={`grid size-5 place-items-center rounded-full text-[11px] ${isActive ? "bg-teal-700 text-white" : "bg-teal-900/10"}`}>{s.n}</span>
               {s.label}
               {s.n === 2 && applying && <span className="live-dot" />}
               {s.n === 2 && !!badge && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-amber-400 px-1.5 text-[11px] font-bold text-deep">{badge}</span>}

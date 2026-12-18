@@ -42,9 +42,24 @@ class HostError(RuntimeError):
 
 
 _SECRET_SHAPES = (
+    # a whole private-key block, however it is wrapped
+    re.compile(r"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*"),
+    # Authorization / Cookie headers (Basic, Bearer, session cookies)
+    re.compile(r"(?i)\b(authorization|proxy-authorization)\s*:\s*\S+(?:\s+\S+)?"),
+    re.compile(r"(?i)\b(set-cookie|cookie)\s*:\s*[^\r\n]+"),
     re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\bBasic\s+[A-Za-z0-9+/=]{8,}"),
+    # URL userinfo: https://user:password@host
+    re.compile(r"(?i)(?P<scheme>[a-z][a-z0-9+.-]*://)[^/@\s:]+:[^/@\s]+@"),
+    # named secrets, JSON ("password": "..."), quoted or bare, any separator
+    re.compile(r"(?i)[\"']?\b(api[_-]?key|x-api-key|access[_-]?token|refresh[_-]?token|"
+               r"id[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd|"
+               r"passphrase|secret|token|credential)s?\b[\"']?\s*[:=]\s*"
+               r"(?:\"[^\"]*\"|'[^']*'|\S+)"),
     re.compile(r"\b(?:sk-ant|sk-proj|sk|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9._-]{8,}"),
-    re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*\S+"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b"),  # JWT
 )
 
 
@@ -60,7 +75,8 @@ def redact(text):
         if value and len(value) >= 8:
             out = out.replace(value, "[redacted]")
     for shape in _SECRET_SHAPES:
-        out = shape.sub("[redacted]", out)
+        out = shape.sub(lambda m: (m.group("scheme") + "[redacted]@")
+                        if "scheme" in m.re.groupindex else "[redacted]", out)
     return out
 
 
@@ -964,6 +980,18 @@ def ready():
     return {"ready": True}
 
 
+def _log_safely(log, *args):
+    """The AI-call log is evidence, never the answer: a logging
+    failure (locked database, full disk) must not discard a good
+    answer, block a fallback, or turn success into failure."""
+    if not log:
+        return
+    try:
+        log(*args)
+    except Exception:  # noqa: BLE001, S110
+        pass
+
+
 def _reached(kind, ref, host, tier, prompt, config, log, invoker):
     """One answer from a writer: the chosen one, once more after a short pause when it failed
     (a timeout, a crash, a dropped connection), then the other writer when it is ready. A
@@ -989,15 +1017,13 @@ def _reached(kind, ref, host, tier, prompt, config, log, invoker):
         except HostLimit as error:
             last = error
             note_limit(who)
-            if log:
-                log(kind, ref, who, tier, estimate(prompt), 0, "limit")
+            _log_safely(log, kind, ref, who, tier, estimate(prompt), 0, "limit")
             continue
         except HostError as error:
             last = error
             _note_failure(who)
-            if log:
-                log(kind, ref, who, tier, estimate(prompt), 0,
-                    "timeout" if isinstance(error, HostTimeout) else "error")
+            _log_safely(log, kind, ref, who, tier, estimate(prompt), 0,
+                        "timeout" if isinstance(error, HostTimeout) else "error")
             continue
         if who in HOSTS:
             note_limit(who, False)
@@ -1026,10 +1052,10 @@ def ask(kind, payload, validate, *, host, ref=None, log=None, invoker=invoke, co
             value = validate(parse_json(raw))
         except (ValueError, TypeError, KeyError) as error:
             errors = str(error)[:600]
-            if log:
-                log(kind, ref, host, tier, estimate(prompt), estimate(answer), "invalid")
+            _log_safely(log, kind, ref, host, tier, estimate(prompt),
+                        estimate(answer), "invalid")
             continue
-        if log:
-            log(kind, ref, host, tier, estimate(prompt), estimate(answer), "ok")
+        _log_safely(log, kind, ref, host, tier, estimate(prompt),
+                    estimate(answer), "ok")
         return value, tier
     raise TaskFailed(f"TASK_FAILED:{kind}: {errors}")

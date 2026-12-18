@@ -10,9 +10,12 @@ from ja import db, release
 
 def make_db(folder, version, rows=()):
     folder.mkdir(parents=True, exist_ok=True)
-    if version == db.SCHEMA_VERSION - 1:
-        # A real database wound back one version, so the last
-        # migration can genuinely re-run over candidate data.
+    if version in (db.SCHEMA_VERSION - 1, db.SCHEMA_VERSION):
+        # A real database (wound back one version when asked), so the
+        # last migration can genuinely re-run over candidate data and
+        # a current database really has its tables: a file claiming
+        # the current version without them is partial, not healthy
+        # (pinned in test_round2_a).
         with db.transaction(folder, create=True):
             pass
         connection = sqlite3.connect(folder / "profile.db")

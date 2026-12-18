@@ -50,7 +50,11 @@ FIELDS = [
      "label": "Type my name or initials where a form asks me to confirm my answers are true",
      "hint": "Visaly fills only answers from your own documents, and never presses Submit."},
     {"key": "accept_privacy_notices", "label": "Accept employers' privacy notices and AI-use policies",
-     "type": "yesno"},
+     "type": "yesno",
+     "hint": "Only the notice itself: never terms, declarations, background checks or talent pools"},
+    {"key": "talent_pool_ok", "type": "yesno",
+     "label": "Employers may keep my details for future roles (talent pool)",
+     "hint": "Its own opt-in, separate from privacy notices; left off, Visaly never agrees to it"},
     {"key": "current_salary", "label": "What you earn now", "type": "text",
      "hint": "With its currency and period, for example: 1,000 USD a month"},
     # equal-opportunity questions: given only as the candidate words them here; a form

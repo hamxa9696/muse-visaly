@@ -18,6 +18,7 @@ the bundled lessons) or forget them; opting back in re-imports.
 
 import hashlib
 import json
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from . import policy, structure
 DATABASE_VERSION = 1
 PACK_FILE = Path(__file__).with_name("form_database.json")
 _EXTRA_KEYS = {"database_version", "checksum", "sources"}
+_LOCK = threading.RLock()  # ensure vs opt-out: one at a time
 
 
 def _checksum(entries):
@@ -119,30 +121,40 @@ def ensure_current(folder):
     Returns a plain report; never raises into start-up paths."""
     if not folder:
         return {"skipped": "no candidate folder"}
-    state = _state(folder)
-    if state.get("opted_out"):
-        return {"skipped": "opted out", "version": state.get("version")}
-    try:
-        pack = load_bundled()
-    except (ValueError, OSError) as error:
-        return {"skipped": str(error)}
-    if int(state.get("version") or 0) >= pack["database_version"]:
-        return {"skipped": "already current", "version": state.get("version")}
-    result = structure.import_bundled(folder, pack)
-    _save_state(folder, version=pack["database_version"],
-                imported_at=datetime.now(UTC).isoformat(timespec="seconds"))
-    return {**result, "version": pack["database_version"]}
+    with _LOCK:
+        state = _state(folder)
+        if state.get("opted_out"):
+            return {"skipped": "opted out", "version": state.get("version")}
+        try:
+            pack = load_bundled()
+        except (ValueError, OSError) as error:
+            return {"skipped": str(error)}
+        if int(state.get("version") or 0) >= pack["database_version"]:
+            return {"skipped": "already current", "version": state.get("version")}
+        result = structure.import_bundled(folder, pack)
+        if _state(folder).get("opted_out"):
+            # Opted out (another process) while importing: the
+            # opt-out wins — delete what was just imported and do
+            # not stamp a version over their choice.
+            structure.forget_bundled(folder)
+            return {"skipped": "opted out", "version": state.get("version")}
+        _save_state(folder, version=pack["database_version"],
+                    imported_at=datetime.now(UTC).isoformat(timespec="seconds"))
+        return {**result, "version": pack["database_version"]}
 
 
 def set_opt_out(folder, out):
     """Opt out deletes the bundled lessons and stops future imports;
     opting back in re-imports the shipped version."""
-    if out:
-        gone = structure.forget_bundled(folder)
-        _save_state(folder, opted_out=True)
-        return {"opted_out": True, **gone}
-    _save_state(folder, opted_out=False, version=0)
-    return {"opted_out": False, **ensure_current(folder)}
+    with _LOCK:
+        if out:
+            # Record the choice first, then delete: an ensure racing
+            # us re-checks after importing and removes its import.
+            _save_state(folder, opted_out=True)
+            gone = structure.forget_bundled(folder)
+            return {"opted_out": True, **gone}
+        _save_state(folder, opted_out=False, version=0)
+        return {"opted_out": False, **ensure_current(folder)}
 
 
 # ------------------------------------------------------------- seed generation

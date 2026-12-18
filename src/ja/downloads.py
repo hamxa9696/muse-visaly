@@ -23,6 +23,7 @@ The browser worker's last mile, with the same truth rules as filling:
 
 import hashlib
 import os
+import secrets
 import re
 from pathlib import Path
 from urllib.parse import unquote
@@ -181,17 +182,34 @@ def save(folder, data, suggested="", *, kind="document", company="",
     documents = Path(folder) / "documents"
     documents.mkdir(mode=0o700, parents=True, exist_ok=True)
     digest = hashlib.sha256(data).hexdigest()
-    target = documents / name
-    if target.exists():
-        if hashlib.sha256(target.read_bytes()).hexdigest() == digest:
-            return {"file": str(target), "name": name, "kind": kind,
-                    "bytes": len(data), "sha256": digest, "already": True}
-        target = documents / f"{Path(name).stem} ({digest[:8]}){ext}"
-    tmp = documents / f".{target.name}.part"
+    # Never overwrite a different file — not even the digest-named
+    # one (a planted/colliding file there used to be replaced), and
+    # not one that appears between the check and the write: the
+    # final link is exclusive, and a taken name moves to the next.
+    candidates = [documents / name,
+                  documents / f"{Path(name).stem} ({digest[:8]}){ext}"]
+    candidates += [documents / f"{Path(name).stem} ({digest[:8]}-{n}){ext}"
+                   for n in range(2, 100)]
+    tmp = documents / f".{name}.{os.getpid()}.{secrets.token_hex(6)}.part"
     try:
-        tmp.write_bytes(data)
-        os.chmod(tmp, 0o600)
-        tmp.replace(target)
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        tmp.write_bytes(data)  # unique name, owner-only mode kept
+        target = None
+        for candidate in candidates:
+            try:
+                os.link(tmp, candidate)
+                target = candidate
+                break
+            except FileExistsError:
+                if hashlib.sha256(candidate.read_bytes()).hexdigest() == digest:
+                    tmp.unlink(missing_ok=True)
+                    return {"file": str(candidate), "name": candidate.name,
+                            "kind": kind, "bytes": len(data),
+                            "sha256": digest, "already": True}
+                continue
+        if target is None:
+            raise OSError("every name for this copy is taken")
     except OSError as error:
         # Disk full / permission: park in plain words, leave no partial
         # file behind that a later run could mistake for the copy.
@@ -203,6 +221,7 @@ def save(folder, data, suggested="", *, kind="document", company="",
             "there was not enough space on your computer to keep this "
             "copy, so Visaly did not save it; free some disk space and "
             "download it yourself from the site if you need it") from error
+    tmp.unlink(missing_ok=True)
     return {"file": str(target), "name": target.name, "kind": kind,
             "bytes": len(data), "sha256": digest, "already": False}
 

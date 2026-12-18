@@ -2,7 +2,7 @@ import { CheckCircle2, ClipboardCheck, RefreshCw } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { api, useApi } from "../api";
 import { plainError } from "../pages/Activity";
-import { Spinner, useToast } from "./ui";
+import { LoadError, Spinner, useToast } from "./ui";
 
 type Problem = { where: "cv" | "letter"; issue: string; example: string; fix: string };
 type Review = {
@@ -29,12 +29,15 @@ function Score({ label, n }: { label: string; n: number }) {
 /** A critical review of the latest CVs and letters by the best model, and the writing rules it
  *  gave: in use on every later CV and letter until the candidate switches one off. */
 export default function WritingReview() {
-  const { data, setData, reload } = useApi<View>("/review", 5000);
+  const { data, setData, reload, error, loading } = useApi<View>("/review", 5000);
   const toast = useToast();
   const running = data?.task?.status === "queued" || data?.task?.status === "running";
   const was = useRef(false);
   useEffect(() => { if (was.current && !running) reload(); was.current = running; }, [running]); // eslint-disable-line
-  if (!data) return null;
+  if (!data) return error && !loading ? (
+    <section className="mt-8">
+      <LoadError title="Visaly could not load your CV and letter review" error={error} onRetry={reload} />
+    </section>) : null;
   const last = data.reviews[data.reviews.length - 1];
   const start = async () => {
     try { await api("/review", {}); reload(); toast("Reviewing your latest CVs and letters: one call to the best model, a few minutes."); }
@@ -54,10 +57,14 @@ export default function WritingReview() {
             Its rules are used on every CV and letter from then on. It runs by itself every {data.every_days} days once {data.new_sent} more applications were sent.
           </p>
         </div>
-        <button className="btn btn-primary" disabled={running || data.sent_total < 2} onClick={start}>
+        <button className="btn btn-primary" disabled={running || data.sent_total < 2}
+          aria-describedby={data.sent_total < 2 && !running ? "review-why" : undefined} onClick={start}>
           {running ? <><Spinner className="size-4 text-white" />Reviewing…</> : <><RefreshCw className="size-4" />{last ? "Review again now" : "Review my CVs and letters"}</>}
         </button>
       </div>
+      {data.sent_total < 2 && !running && (
+        <p id="review-why" className="mb-3 text-sm text-muted">
+          The first review needs two sent applications; {data.sent_total} sent so far.</p>)}
       {running && data.task?.progress && <p className="mb-3 text-sm text-teal-800">{data.task.progress}</p>}
       {data.task?.status === "failed" && !running && <p className="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{plainError(data.task.error)}</p>}
 

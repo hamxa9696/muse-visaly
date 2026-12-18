@@ -16,7 +16,8 @@
   }
   const state = {
     app: null, filledApp: null, url: location.href, running: null, receipts: [],
-    before: '', told: '', sent: false, retries: 0, timer: null, watchTimer: null,
+    before: '', told: '', toldLabels: {}, noteTimer: null, noteSending: false,
+    sent: false, retries: 0, timer: null, watchTimer: null,
     watchTicks: 0, started: Date.now(), stopped: false,
   };
   globalThis.visalyAgent = state;
@@ -26,29 +27,97 @@
     } catch (error) { resolve(null); }
   });
   const call = (path, body) => ask({op: 'call', path: path, body: body});
-  // whether this tab shows the posting Visaly opened (the site may add or drop a last part)
+  // Whether this tab shows the posting Visaly opened. Strict (round-2 C1):
+  // exact origin, and the job path/query must agree — a parent path, a
+  // child path for another job, or a different job number in the query is
+  // another posting, never this one. The one allowed child is the
+  // posting's own apply step.
+  const ID_PARAMS = ['gh_jid', 'job', 'jobid', 'job_id', 'requisition',
+    'requisitionid', 'req', 'reqid', 'posting', 'vacancy', 'position',
+    'opening', 'id'];
+  const queryOk = (tab, posting) => {
+    const a = new URLSearchParams(tab.search), b = new URLSearchParams(posting.search);
+    for (const [name, value] of b) {
+      if (/^utm_/i.test(name)) { continue; }
+      if (a.get(name) !== value) { return false; }  // posting's job identity must hold
+    }
+    for (const name of ID_PARAMS) {  // a job number only on this tab is another job
+      if (a.has(name) && !b.has(name)) { return false; }
+    }
+    return true;
+  };
+  const loopback = (h) => ['localhost', '127.0.0.1', '::1', '[::1]']
+    .includes(String(h || '').toLowerCase());
   const same = (tab, posting) => {
     try {
       const a = new URL(tab), b = new URL(posting);
-      const p = a.pathname.replace(/\/+$/, ''), q = b.pathname.replace(/\/+$/, '');
-      return a.origin === b.origin && (p === q || p.startsWith(q + '/') ||
-        (q.startsWith(p + '/') && p.split('/').length > 2));
+      const originOk = a.origin === b.origin ||
+        (loopback(a.hostname) && loopback(b.hostname) && a.port === b.port &&
+         a.protocol === b.protocol);
+      if (!originOk || !queryOk(a, b)) { return false; }
+      const p = a.pathname.replace(/\/+$/, '') || '/',
+        q = b.pathname.replace(/\/+$/, '') || '/';
+      if (p === q) { return true; }
+      if (!p.startsWith(q + '/')) { return false; }
+      const child = p.slice(q.length + 1);
+      if (/^(apply|application|apply-now|apply_online|bewerben|postuler)$/i
+          .test(child)) { return true; }
+      // the site adds the job's own slug to its address (/go/moved ->
+      // /go/moved/the-job): one extra segment, no job number of its own
+      return q !== '/' && !child.includes('/') && !/\d{5,}/.test(child);
     } catch (error) { return false; }
   };
-  const site = (h) => String(h || '').replace(/^www\./, '').split('.').slice(-2).join('.');
+  // Public suffixes and shared-tenant suffixes, mirrored from forms.py
+  // PUBLIC_SUFFIXES: one label more is the site, so evil.github.io is not
+  // victim.github.io and one ATS tenant is not another.
+  const SUFFIXES = new Set(('co.uk org.uk ac.uk gov.uk me.uk net.uk ltd.uk plc.uk sch.uk ' +
+    'co.jp or.jp ne.jp ac.jp go.jp com.au net.au org.au edu.au gov.au co.nz org.nz ac.nz ' +
+    'com.br com.cn com.tw com.hk com.sg com.my co.in com.mx co.za co.kr com.ar com.co ' +
+    'com.pe com.pk com.bd com.np co.id com.ph com.vn com.tr com.pl co.il com.eg com.ng ' +
+    'com.ke com.gh github.io gitlab.io herokuapp.com netlify.app vercel.app pages.dev ' +
+    'workers.dev s3.amazonaws.com azurewebsites.net cloudfront.net firebaseapp.com web.app ' +
+    'appspot.com blogspot.com wordpress.com tumblr.com sites.google.com r2.dev fly.dev ' +
+    'railway.app render.com onrender.com glitch.me replit.app repl.co streamlit.app hf.space ' +
+    'greenhouse.io lever.co ashbyhq.com workable.com smartrecruiters.com recruitee.com ' +
+    'teamtailor.com bamboohr.com jobvite.com breezy.hr pinpointhq.com myworkdayjobs.com ' +
+    'icims.com personio.de personio.com successfactors.com successfactors.eu taleo.net ' +
+    'oraclecloud.com join.com rippling.com gusto.com factorialhr.com softgarden.io ' +
+    'onlyfy.jobs').split(' '));
+  const site = (h) => {
+    const host = String(h || '').toLowerCase().replace(/\.$/, '');
+    if (loopback(host)) { return 'localhost'; }
+    const labels = host.split('.').filter(Boolean);
+    if (labels.length <= 1 || labels.every((x) => /^\d+$/.test(x))) { return host; }
+    for (let width = Math.min(labels.length - 1, 3); width >= 1; width -= 1) {
+      if (SUFFIXES.has(labels.slice(-width).join('.'))) {
+        return labels.slice(-(width + 1)).join('.');
+      }
+    }
+    if (labels.length >= 3 && labels[labels.length - 1].length === 2 &&
+        ['co', 'com', 'ac', 'org', 'net', 'gov', 'gv', 'or', 'ne']
+          .includes(labels[labels.length - 2])) {
+      return labels.slice(-3).join('.');
+    }
+    return labels.slice(-2).join('.');
+  };
   const sameSite = (url) => {
     try { return site(new URL(url).hostname) === site(location.hostname); }
     catch (error) { return false; }
   };
   // A posting may move on as it loads (databricks.com/…/job?gh_jid=8910840002 becomes
   // www.databricks.com/…/strategic-enterprise-account-executive-8910840002): the same job is
-  // known by its number in the new address (another page of the site is left alone).
+  // known by its number in the new address's path or query. A number in the
+  // fragment (#…) proves nothing — any page can carry one — and is ignored.
   const moved = (f) => {
     try {
       const was = new URL(f.url);
-      if (site(was.hostname) !== site(location.hostname)) { return false; }
+      if (site(was.hostname) !== site(location.hostname) &&
+          !/(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|recruitee\.com|teamtailor\.com|personio\.(de|com)|bamboohr\.com|jobvite\.com|breezy\.hr|pinpointhq\.com|myworkdayjobs\.com|icims\.com|workday\.com|successfactors\.(com|eu)|taleo\.net)$/i
+            .test(location.hostname)) { return false; }
       const ids = (was.pathname + was.search).match(/\d{5,}/g) || [];
-      return ids.some((id) => location.href.indexOf(id) >= 0);
+      const here = location.pathname + location.search;  // never the fragment
+      return ids.some((id) =>
+        new RegExp('(^|[^0-9])' + id + '([^0-9]|$)').test(here));
     } catch (error) { return false; }
   };
   const asks = () => [].slice.call(document.querySelectorAll(
@@ -60,46 +129,99 @@
   // The candidate's own answers in the fields Visaly left empty. Told to Visaly as they
   // change (kept with the application at once), so a Submit, reload or crash that moves
   // to another page loses nothing.
-  const note = () => {
-    const app = state.app || state.filledApp;
-    if (!app) { return; }
-    const typed = {}, kinds = {};
-    const plain = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-    [].slice.call(document.querySelectorAll('[data-visaly-left]')).forEach((el) => {
-      const label = el.getAttribute('data-visaly-left');
-      let value = '';
-      if (el.tagName === 'SELECT') {
-        value = el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '';
-      } else if (el.type === 'radio' || el.type === 'checkbox') {  // the choice made in a group
-        if (!el.checked) { return; }
-        value = plain((el.labels && el.labels[0] && el.labels[0].innerText) ||
-                      el.getAttribute('aria-label') || el.value);
-        if (el.type === 'checkbox' && typed[label]) { value = typed[label] + '; ' + value; }  // all ticked
-      } else if (el.hasAttribute('data-visaly-was')) {  // a list that opens shows its choice
-        const holder = el.tagName === 'INPUT' && el.closest('[class*=control], [class*=container]');
-        const chosen = holder && holder.parentElement &&
-          holder.parentElement.querySelector('[class*=single-value], [class*=singleValue]');
-        const now = chosen ? plain(chosen.innerText)
-          : plain(el.innerText || el.getAttribute('aria-label') || el.value);
-        value = now !== plain(el.getAttribute('data-visaly-was')) ? now : '';
-      } else {
-        value = String(el.value || '');
-      }
-      if (label && value.trim()) {
-        typed[label] = value.trim().slice(0, 8000);
-        let options = [];
-        try { options = JSON.parse(el.getAttribute('data-visaly-options') || '[]'); } catch (e) { options = []; }
-        kinds[label] = {kind: el.getAttribute('data-visaly-kind') || el.type || el.tagName.toLowerCase(), options};
-      }
-    });
-    const now = JSON.stringify(typed);
-    if (now !== state.told && now !== '{}') {
-      state.told = now;
-      call('/typed', {app: app, typed: typed, kinds: kinds});
+  //
+  // Poison-proof (round-2 C2): the left fields are known only from fill.js's
+  // isolated WeakMap registry (globalThis.__visalyLeftInfo), never from
+  // data-visaly-* attributes a page can forge or plant on hidden inputs.
+  // Only a field the candidate actually touched (a trusted input/change/
+  // click) is read, hidden boxes are refused, and a value the page itself
+  // pre-filled (the recorded initial value) is never reported as theirs.
+  const touched = new WeakSet();
+  const plain = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+  const visibleBox = (el) => {
+    if (el.type === 'hidden') { return false; }
+    const face = el.getBoundingClientRect().width > 0 ? el
+      : (el.labels && el.labels[0]) || el.closest('label');
+    if (!face || face.getBoundingClientRect().width === 0) { return false; }
+    const style = getComputedStyle(face);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  };
+  const valueOf = (el, info, typed) => {
+    if (el.tagName === 'SELECT') {
+      return el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '';
     }
+    if (el.type === 'radio' || el.type === 'checkbox') {
+      if (!el.checked) { return ''; }
+      let value = plain((el.labels && el.labels[0] && el.labels[0].innerText) ||
+                        el.getAttribute('aria-label') || el.value);
+      if (el.type === 'checkbox' && typed[info.label]) {
+        value = typed[info.label] + '; ' + value;
+      }
+      return value;
+    }
+    if (info.was !== undefined && info.was !== null) {
+      const holder = el.tagName === 'INPUT' && el.closest('[class*=control], [class*=container]');
+      const chosen = holder && holder.parentElement &&
+        holder.parentElement.querySelector('[class*=single-value], [class*=singleValue]');
+      const now = chosen ? plain(chosen.innerText)
+        : plain(el.innerText || el.getAttribute('aria-label') || el.value);
+      return now !== plain(info.was) ? now : '';
+    }
+    return String(el.value || '');
+  };
+  const note = async () => {
+    const app = state.app || state.filledApp;
+    if (!app || state.noteSending) { return; }
+    const registry = globalThis.__visalyLeftInfo;
+    const list = globalThis.__visalyLeftEls || [];
+    if (!registry || !list.length) { return; }
+    const typed = {}, kinds = {};
+    const alive = [];
+    list.forEach((ref) => {
+      const el = ref && ref.deref ? ref.deref() : ref;
+      if (!el || !el.isConnected) { return; }
+      alive.push(ref);
+      const info = registry.get(el);
+      if (!info || !info.label || !touched.has(el) || !visibleBox(el)) { return; }
+      const value = valueOf(el, info, typed).trim();
+      // the page's own pre-filled value is not the candidate's answer;
+      // once told, clearing (or restoring) it propagates as an empty value
+      if (value && value === plain(info.initial) && !state.toldLabels[info.label]) {
+        return;
+      }
+      if (!value && !state.toldLabels[info.label] &&
+          !plain(info.initial)) { return; }
+      typed[info.label] = value.slice(0, 8000);
+      kinds[info.label] = {kind: info.kind || el.type || el.tagName.toLowerCase(),
+                           options: info.options || []};
+    });
+    globalThis.__visalyLeftEls = alive;
+    const now = JSON.stringify(typed);
+    if (now === state.told || now === '{}') { return; }
+    state.noteSending = true;
+    try {
+      const reply = await call('/typed', {app: app, typed: typed, kinds: kinds});
+      if (reply && reply.status === 200) {
+        // told only once Visaly confirms (B24): a lost reply is retried
+        // by the watch tick, never assumed delivered
+        state.told = now;
+        state.toldLabels = {};
+        Object.keys(typed).forEach((label) => {
+          if (typed[label]) { state.toldLabels[label] = true; }
+        });
+      }
+    } finally { state.noteSending = false; }
+  };
+  const noteSoon = () => {  // keystrokes debounce; change/submit flush at once
+    if (state.noteTimer) { clearTimeout(state.noteTimer); }
+    state.noteTimer = setTimeout(() => { state.noteTimer = null; note(); }, 400);
   };
   const stopWatch = () => {
-    if (state.watchTimer) { clearInterval(state.watchTimer); state.watchTimer = null; }
+    if (state.watchTimer) {
+      clearInterval(state.watchTimer); clearTimeout(state.watchTimer);
+      state.watchTimer = null;
+    }
+    if (state.noteTimer) { clearTimeout(state.noteTimer); state.noteTimer = null; }
     if (state.timer) { clearTimeout(state.timer); state.timer = null; }
   };
   // After the candidate has pressed Submit themselves, the employer's page says the
@@ -117,6 +239,9 @@
       note();
       run('route');
       return;
+    }
+    if (document.visibilityState === 'hidden') {
+      return;  // nobody is typing in a hidden tab: no DOM scans (M14)
     }
     // receipt words are checked every tick at first, then less often
     if (state.watchTicks > 300 && state.watchTicks % 5) { note(); return; }
@@ -145,8 +270,13 @@
     if (before !== undefined) { state.before = before; }
     if (!state.listeners) {
       state.listeners = true;
-      document.addEventListener('input', note, true);  // as it is typed
-      document.addEventListener('change', note, true);
+      const mark = (event) => {
+        if (event.isTrusted && event.target) { touched.add(event.target); }
+      };
+      document.addEventListener('input', (event) => { mark(event); noteSoon(); }, true);
+      document.addEventListener('change', (event) => { mark(event); note(); }, true);
+      document.addEventListener('click', mark, true);
+      document.addEventListener('keydown', mark, true);  // keyboard-chosen lists
       document.addEventListener('submit', note, true);
       window.addEventListener('popstate', () => run('popstate'));
       window.addEventListener('hashchange', () => run('hash'));
@@ -161,7 +291,19 @@
       });
     }
     if (!state.watchTimer && !state.sent) {
-      state.watchTimer = setInterval(tick, 2000);
+      // receipt watch with backoff (M14): 2s at first, then 5s/15s/60s —
+      // a day-long tab must not scan the page every two seconds
+      const again = () => {
+        const delay = state.watchTicks < 30 ? 2000
+          : state.watchTicks < 120 ? 5000
+          : state.watchTicks < 600 ? 15000 : 60000;
+        state.watchTimer = setTimeout(async () => {
+          state.watchTimer = null;
+          await tick();
+          if (!state.sent && !state.stopped) { again(); }
+        }, delay);
+      };
+      again();
     }
   };
   const retry = (why) => {
@@ -225,14 +367,25 @@
       watch(state.filledApp); tick(); return;
     }
     const later = open.json.later || [];
-    const here = later.filter((f) => f.hosts.some((h) => site(h) === site(location.hostname)));
+    // A later page is claimed only by the tab that owns the application
+    // (exact remembered host), or by a page that is verifiably the same
+    // job (same/moved against the form's own address). Any page on the
+    // employer's site with a form on it is not enough (round-2 C1).
     const next = later.find((f) => f.app === mine &&
-        f.hosts.some((h) => site(h) === site(location.hostname))) ||
-      (here.length === 1 ? here[0] : null);
+        f.hosts.some((h) => h === location.hostname)) ||
+      later.find((f) => f.url && (same(location.href, f.url) || moved(f)) &&
+        f.hosts.some((h) => h === location.hostname)) || null;
     const atsHost = /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|recruitee\.com|teamtailor\.com|personio\.(de|com)|bamboohr\.com|jobvite\.com|breezy\.hr|pinpointhq\.com|myworkdayjobs\.com|icims\.com|workday\.com|successfactors\.(com|eu)|taleo\.net)$/i
       .test(location.hostname);
+    if (next && thanked() && showingNow.length <= 1) {
+      // the employer's thank-you page after the candidate submitted: this
+      // tab filled the form, however the page was reached
+      state.filledApp = next.app;
+      watch(next.app, state.before); tick(); return;
+    }
     const form = forms.find((f) => same(location.href, f.url)) ||
-      forms.find((f) => f.app === mine && (sameSite(f.url) || atsHost)) ||
+      forms.find((f) => f.app === mine && (sameSite(f.url) || atsHost ||
+        (atsHost && moved(f)))) ||
       forms.find(moved) ||
       (next && asks() && !thanked() ? {app: next.app, url: '', later: true} : null);
     if (!form) {
@@ -244,8 +397,9 @@
     }
     state.app = form.app;
     await ask({op: 'claim', app: form.app});
-    const answer = await call('/pending/' + form.app +
-      (tab === null || tab === undefined ? '' : '?owner=' + encodeURIComponent(tab)));
+    const answer = await call('/pending/' + form.app + '?url=' +
+      encodeURIComponent(location.href) +
+      (tab === null || tab === undefined ? '' : '&owner=' + encodeURIComponent(tab)));
     if (!answer || answer.status !== 200 || !answer.json) {
       // another tab holds this form, or it is gone: look again shortly in
       // case that tab crashed and its lease lapses; never fill over it

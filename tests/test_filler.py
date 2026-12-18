@@ -1449,7 +1449,7 @@ class HelperInABrowserTests(unittest.TestCase):
         kept = {}
         for _ in range(16):  # kept within seconds, before the form is sent (never lost)
             kept = screening.load_bank(Path(self.root)).get(screening.input_key("Phone"), {})
-            if kept.get("value"):
+            if kept.get("value") == "0311 7654321":  # not an earlier test's number
                 break
             time.sleep(0.5)
         self.assertEqual("0311 7654321", kept.get("value"))
@@ -1478,6 +1478,7 @@ class HelperInABrowserTests(unittest.TestCase):
         page = self.page("/choose/c0ffee")
         page.fill("[name=phone]", "0333 1112222")
         page.check("input[name=when][value=e]")
+        page.click("[name=where]")  # the candidate opens the list themselves
         page.select_option("[name=where]", "v")
         time.sleep(2.5)  # noted as they change, before the form leaves the page
         page.click("button")
@@ -1504,6 +1505,8 @@ class HelperInABrowserTests(unittest.TestCase):
         self.fill("before", "/form/before")
         changed = Path(self.root) / "changed.js"
         changed.write_text(handoff.SCRIPT.read_text("utf-8").replace(
+            "Answer what is left for you, check everything, then press Submit yourself.",
+            "CHANGED ON DISK.").replace(
             "Check everything, then press Submit yourself.", "CHANGED ON DISK."), "utf-8")
         with mock.patch.object(handoff, "SCRIPT", changed):
             self.fill("after", "/form/after")
@@ -1648,7 +1651,7 @@ class HelperInABrowserTests(unittest.TestCase):
         self.fill("beef01", "/form/beef01")
         page = self.page("/form/beef01")
         # what the desk shows after this opening: filled, the phone left for the candidate
-        view["needs_you"][0]["tab"] = {"state": "ready", "filled": 3, "missing": ["Phone"]}
+        view["needs_you"][0]["tab"] = {"state": "ready", "filled": 3, "attached": ["CV"], "missing": ["Phone"]}
         with mock.patch("ja.web.desk.view", return_value=view), \
                 mock.patch.object(self.server, "desk", True):
             page.click("#visaly-show-panel")  # a person's click: only then may a panel open
@@ -1669,7 +1672,7 @@ class HelperInABrowserTests(unittest.TestCase):
             panel.wait_for_function("document.querySelector('#here .who')?.textContent === 'Acme'",
                                     timeout=10000)
             here = panel.inner_text("#here")
-            self.assertIn("Filled 3 answers, CV attached.", here)
+            self.assertIn("Visaly filled in 3 answers, CV attached.", here)
             self.assertIn("Phone", here)
             self.assertIn("press Submit on the page yourself", here)
             waiting = panel.inner_text("#waiting")

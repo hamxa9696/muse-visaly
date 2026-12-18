@@ -88,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        restoreZoom()
 
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
@@ -196,16 +197,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
         }
     }
 
+    // Zoom follows the standard browser steps and is remembered
+    // between launches, like the window frame already is.
+    private static let zoomSteps: [CGFloat] = [
+        0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
+    ]
+    private static let zoomKey = "VisalyPageZoom"
+
+    private func setZoom(_ zoom: CGFloat) {
+        webView.pageZoom = zoom
+        UserDefaults.standard.set(Double(zoom), forKey: Self.zoomKey)
+    }
+
+    private func restoreZoom() {
+        let saved = UserDefaults.standard.double(forKey: Self.zoomKey)
+        if saved > 0 {
+            webView.pageZoom = Self.zoomSteps.min(
+                by: { abs($0 - CGFloat(saved)) < abs($1 - CGFloat(saved)) }
+            ) ?? 1.0
+        }
+    }
+
     @objc private func actualSize(_ sender: Any?) {
-        webView.pageZoom = 1.0
+        setZoom(1.0)
     }
 
     @objc private func zoomIn(_ sender: Any?) {
-        webView.pageZoom = min(webView.pageZoom + 0.1, 3.0)
+        let next = Self.zoomSteps.first { $0 > webView.pageZoom + 0.001 }
+        setZoom(next ?? Self.zoomSteps.last!)
     }
 
     @objc private func zoomOut(_ sender: Any?) {
-        webView.pageZoom = max(webView.pageZoom - 0.1, 0.5)
+        let next = Self.zoomSteps.last { $0 < webView.pageZoom - 0.001 }
+        setZoom(next ?? Self.zoomSteps.first!)
     }
 
     // MARK: - Server start, then load

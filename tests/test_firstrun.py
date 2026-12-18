@@ -131,7 +131,11 @@ class FirstRunTests(unittest.TestCase):
 
     def test_slug(self):
         self.assertEqual("jose-nunez", firstrun.slug("José Núñez"))
-        self.assertEqual("candidate", firstrun.slug("李雷"))
+        # No Latin letters: a stable hash suffix, so two different
+        # such candidates never share one "candidate" folder.
+        self.assertRegex(firstrun.slug("李雷"), r"^candidate-[0-9a-f]{8}$")
+        self.assertEqual(firstrun.slug("李雷"), firstrun.slug("李雷"))
+        self.assertNotEqual(firstrun.slug("李雷"), firstrun.slug("韩梅梅"))
 
 
 class EmailOnWindowsTests(unittest.TestCase):

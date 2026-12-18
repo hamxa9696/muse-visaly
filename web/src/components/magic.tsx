@@ -76,6 +76,22 @@ export function Globe({ className, markers, start = 4.4 }: { className?: string;
   const rs = useSpring(r, { mass: 1, damping: 30, stiffness: 100 });
   const key = JSON.stringify(markers);
   const [flat, setFlat] = useState(() => !canDrawWebGL());
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [onScreen, setOnScreen] = useState(false);
+  // The globe only draws while it can be seen: off-screen or in a
+  // hidden tab the WebGL loop is torn down, not left spinning.
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") { setOnScreen(true); return; }
+    const io = new IntersectionObserver(
+      ([entry]) => setOnScreen(entry.isIntersecting && !document.hidden),
+      { rootMargin: "80px" });
+    io.observe(el);
+    const onVisible = () => setOnScreen(!document.hidden && el.getBoundingClientRect().bottom > 0
+      && el.getBoundingClientRect().top < window.innerHeight);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { io.disconnect(); document.removeEventListener("visibilitychange", onVisible); };
+  }, [flat, still]);
 
   const updatePointerInteraction = (value: number | null) => {
     pointerInteracting.current = value;
@@ -87,20 +103,23 @@ export function Globe({ className, markers, start = 4.4 }: { className?: string;
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || flat) return;
+    if (!canvas || flat || still || !onScreen) return;
     const onResize = () => { widthRef.current = canvas.offsetWidth; };
     window.addEventListener("resize", onResize);
     onResize();
+    // Cap the pixel ratio: at 2x on a 460px globe the GPU shades four
+    // times the pixels for a soft dotted sphere nobody can tell apart.
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const config: COBEOptions = {
-      width: widthRef.current * 2, height: widthRef.current * 2, devicePixelRatio: 2,
+      width: widthRef.current * dpr, height: widthRef.current * dpr, devicePixelRatio: dpr,
       phi: start, theta: 0.42, dark: 1, diffuse: 1.6, mapSamples: 16000, mapBrightness: 5.5,
       baseColor: [0.16, 0.42, 0.44], markerColor: [0.99, 0.83, 0.3], glowColor: [0.3, 0.75, 0.68],
       markers,
       onRender: (state) => {
         if (!pointerInteracting.current && !still) phiRef.current += 0.0035;
         state.phi = phiRef.current + rs.get();
-        state.width = widthRef.current * 2;
-        state.height = widthRef.current * 2;
+        state.width = widthRef.current * dpr;
+        state.height = widthRef.current * dpr;
       },
     };
     let globe: { destroy: () => void } | null = null;
@@ -117,16 +136,18 @@ export function Globe({ className, markers, start = 4.4 }: { className?: string;
       clearTimeout(shown); globe?.destroy();
       canvas.removeEventListener("webglcontextlost", lost); window.removeEventListener("resize", onResize);
     };
-  }, [rs, key, still, flat]); // eslint-disable-line
+  }, [rs, key, still, flat, onScreen]); // eslint-disable-line
 
-  if (flat) return (
-    <div className={cn("absolute inset-0 mx-auto aspect-square w-full max-w-[600px]", className)} aria-hidden>
+  // Reduced motion gets the still picture, not a WebGL loop standing
+  // still at full price.
+  if (flat || still) return (
+    <div ref={wrapRef} className={cn("absolute inset-0 mx-auto aspect-square w-full max-w-[600px]", className)} aria-hidden>
       <StillGlobe markers={markers} phi={start} />
     </div>
   );
 
   return (
-    <div className={cn("absolute inset-0 mx-auto aspect-square w-full max-w-[600px]", className)} aria-hidden>
+    <div ref={wrapRef} className={cn("absolute inset-0 mx-auto aspect-square w-full max-w-[600px]", className)} aria-hidden>
       <canvas ref={canvasRef} className="size-full opacity-0 transition-opacity duration-700 [contain:layout_paint_size]"
         onPointerDown={(e) => { pointerInteracting.current = e.clientX; updatePointerInteraction(e.clientX); }}
         onPointerUp={() => updatePointerInteraction(null)} onPointerOut={() => updatePointerInteraction(null)}
@@ -183,7 +204,10 @@ export function NumberTicker({ value, delay = 0, className }: { value: number; d
     return () => clearTimeout(timer);
   }, [motionValue, isInView, delay, value]);
   useEffect(() => springValue.on("change", (latest) => {
-    if (ref.current) ref.current.textContent = Intl.NumberFormat().format(Math.round(latest));
+    // A spring overshooting below zero must never print "-0".
+    const shown = Math.max(0, Math.round(latest)) || 0;
+    if (ref.current) ref.current.textContent = Intl.NumberFormat().format(shown);
   }), [springValue]);
-  return <span ref={ref} className={cn("inline-block tabular-nums", className)}>{still ? value.toLocaleString() : 0}</span>;
+  return <span ref={ref} role="img" aria-label={value.toLocaleString()}
+    className={cn("inline-block tabular-nums", className)}>{still ? value.toLocaleString() : 0}</span>;
 }

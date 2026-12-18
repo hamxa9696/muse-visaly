@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from . import naming, stage
 from .discovery import safe_url
 from .inputs import digest
+from .values import TRANSLITERATE
 
 VENDORS = {
     "greenhouse": {
@@ -63,7 +64,10 @@ def portal_vendor(url):
 
 
 def input_key(label):
-    folded = "".join(char for char in normalize("NFKD", label.casefold()) if not combining(char))
+    # Ł/Ø/Æ/Œ/Đ/Þ/Ð do not decompose under NFKD; transliterate first so
+    # "Łódź" and "Lodz" are the same key, not "odz" vs "lodz".
+    text = str(label or "").casefold().translate(TRANSLITERATE)
+    folded = "".join(char for char in normalize("NFKD", text) if not combining(char))
     return " ".join(LABEL_JUNK.sub(" ", folded).split())
 
 

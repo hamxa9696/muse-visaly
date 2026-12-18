@@ -35,7 +35,9 @@ def _db_facts(path):
         f"file:{quote(Path(path).resolve().as_posix())}?mode=ro", uri=True)
     try:
         return (connection.execute("PRAGMA integrity_check").fetchone()[0],
-                connection.execute("PRAGMA user_version").fetchone()[0])
+                connection.execute("PRAGMA user_version").fetchone()[0],
+                {row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'")})
     finally:
         connection.close()
 
@@ -65,7 +67,7 @@ def health(folder=None):
             checks.append((True, "No candidate data yet (first run)"))
         else:
             try:
-                integrity, version = _db_facts(path)
+                integrity, version, tables = _db_facts(path)
             except sqlite3.Error as error:
                 checks.append((False, f"Your data file cannot be read "
                                       f"({error}). Restore a backup with: "
@@ -76,6 +78,11 @@ def health(folder=None):
                            if integrity == "ok" else
                            "Your data file is damaged. Restore a backup "
                            "with: ja release restore <backup file>"))
+            problem = db.schema_problem(version, tables) \
+                if version <= db.SCHEMA_VERSION else None
+            if problem:
+                checks.append((False, problem))
+                return checks
             if version > db.SCHEMA_VERSION:
                 checks.append((False,
                                "Your data was made by a newer Visaly "
@@ -141,7 +148,7 @@ def _keep_current(folder, current):
     if not current.is_file():
         return None
     try:
-        integrity, current_version = _db_facts(current)
+        integrity, current_version, _tables = _db_facts(current)
         if integrity != "ok":
             raise ValueError("current database is damaged")
         connection = sqlite3.connect(current)
@@ -210,7 +217,7 @@ def restore(folder, backup):
                              "recorded checksum, so it may be damaged. "
                              "Nothing was restored.")
     try:
-        integrity, version = _db_facts(backup)
+        integrity, version, tables = _db_facts(backup)
     except sqlite3.Error as error:
         raise ValueError(f"That backup cannot be read ({error}); "
                          "nothing was restored.") from error

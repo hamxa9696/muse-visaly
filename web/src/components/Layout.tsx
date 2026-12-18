@@ -8,7 +8,7 @@ import { useApi, type Task } from "../api";
 import { useQueue } from "../queue";
 import { isLive, useRun } from "../run";
 import Assistant from "./Assistant";
-import { Spinner, modKey } from "./ui";
+import { Spinner, modKey, useToast } from "./ui";
 import { taskLabel } from "../pages/Today";
 import { api } from "../api";
 import type { SetupStatus } from "../pages/Setup";
@@ -16,6 +16,8 @@ import type { SetupStatus } from "../pages/Setup";
 /** Set-up was skipped: searching works, applying waits for the candidate's details. */
 function SetupBanner() {
   const { data } = useApi<SetupStatus>("/setup", 30000);
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
   if (data && !data.skipped && data.done && data.knowledge && data.knowledge !== "confirmed") return (
     <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm ring-1 ring-inset ring-amber-200/70">
       <p className="min-w-[220px] flex-1 text-ink/80">
@@ -25,13 +27,18 @@ function SetupBanner() {
     </div>
   );
   if (!data?.skipped) return null;
-  const finish = async () => { await api("/setup/resume", {}); window.location.reload(); };
+  const finish = async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await api("/setup/resume", {}); window.location.reload(); }
+    catch (e) { toast((e as Error).message, "error"); setBusy(false); }
+  };
   return (
     <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm ring-1 ring-inset ring-amber-200/70">
       <p className="min-w-[220px] flex-1 text-ink/80">
         <b className="font-semibold">You can search and look at jobs.</b> To prepare and send applications, Visaly still needs {(data.missing ?? []).join("; ") || "a few set-up steps"}.
       </p>
-      <button onClick={finish} className="btn btn-primary h-9">Finish set-up</button>
+      <button onClick={finish} disabled={busy} className="btn btn-primary h-9">{busy ? "Opening set-up…" : "Finish set-up"}</button>
     </div>
   );
 }
@@ -69,13 +76,13 @@ function Item({ to, label, icon: Icon, badge, live }: { to: string; label: strin
   return (
     <NavLink to={to} end={to === "/"} className={({ isActive }) =>
       `group relative flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] font-medium transition ${
-        isActive ? "bg-white/10 text-white" : "text-teal-100/70 hover:bg-white/5 hover:text-white"}`}>
+        isActive ? "bg-white/10 text-white" : "text-teal-100/85 hover:bg-white/5 hover:text-white"}`}>
       {({ isActive }) => (<>
         {isActive && <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-gradient-to-b from-emerald-300 to-sky-400" />}
         <Icon className="size-[18px]" strokeWidth={isActive ? 2.2 : 1.8} />
         <span>{label}</span>
-        {badge ? <span className="ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-amber-400 px-1.5 text-[11px] font-bold text-deep">{badge}</span>
-          : live ? <span className="live-dot ml-auto" /> : null}
+        {badge ? <span role="img" aria-label={`${badge} need you`} className="ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-amber-400 px-1.5 text-[11px] font-bold text-deep">{badge}</span>
+          : live ? <span role="img" aria-label="Sending now" className="live-dot ml-auto" /> : null}
       </>)}
     </NavLink>
   );
@@ -87,6 +94,17 @@ export default function Layout() {
   const [menu, setMenu] = useState(false);  // the panel opened over the page on a narrow window
   const location = useLocation();
   useEffect(() => setMenu(false), [location.pathname]);
+  // The tab/window title names the page, for history, tabs and readers.
+  useEffect(() => {
+    const titles: Record<string, string> = {
+      "/": "Today", "/jobs": "Jobs", "/applications": "Sent",
+      "/replies": "Replies", "/activity": "Activity", "/strategy": "Strategy",
+      "/documents": "Documents", "/profile": "Profile", "/settings": "Settings",
+    };
+    const name = titles[location.pathname]
+      ?? (location.pathname.startsWith("/applications/") ? "Application" : "Visaly");
+    document.title = name === "Visaly" ? "Visaly" : `${name} · Visaly`;
+  }, [location.pathname]);
   const { data: tasks } = useApi<Task[]>("/tasks", 3000);
   const running = (tasks ?? []).filter((t) => t.status === "running" || t.status === "queued");
   const { data: queue } = useQueue(4000);
@@ -119,7 +137,7 @@ export default function Layout() {
           <Mark />
           <div>
             <div className="text-[17px] font-bold tracking-tight">Visaly</div>
-            <div className="-mt-0.5 text-[11px] text-teal-100/60">Work abroad, applied well</div>
+            <div className="-mt-0.5 text-[11px] text-teal-100/75">Work abroad, applied well</div>
           </div>
         </div>
         <nav className="relative flex flex-col gap-0.5">{NAV.map((n) => <Item key={n.to} {...n} {...(n.to === "/jobs" ? { badge: needs, live: sending } : n.to === "/replies" ? { badge: replies } : {})} />)}</nav>
@@ -128,7 +146,7 @@ export default function Layout() {
           className="relative mt-5 flex items-center gap-3 rounded-xl border border-white/10 bg-white/[.06] px-3 py-2.5 text-left text-[13px] text-teal-50 transition hover:bg-white/10">
           <MessageCircle className="size-[18px]" />
           <span className="flex-1">Ask Visaly</span>
-          <kbd className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] text-teal-100/70">{modKey()}K</kbd>
+          <kbd className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] text-teal-100/85">{modKey()}K</kbd>
         </button>
 
         <div className="relative mt-auto flex flex-col gap-0.5">
@@ -136,7 +154,7 @@ export default function Layout() {
             <NavLink to="/activity" className="mb-2 flex items-center gap-2.5 rounded-xl bg-white/[.07] px-3 py-2.5 text-xs text-teal-50">
               <Spinner className="size-3.5" />
               <span className="truncate">{running[0].progress || `${taskLabel(running[0])}: waiting its turn`}</span>
-              {running.length > 1 && <span className="ml-auto text-teal-100/60">+{running.length - 1}</span>}
+              {running.length > 1 && <span className="ml-auto text-teal-100/75">+{running.length - 1}</span>}
             </NavLink>
           )}
           {LOWER.map((n) => <Item key={n.to} {...n} />)}

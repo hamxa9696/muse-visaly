@@ -53,7 +53,9 @@ type PictureKey = typeof PICTURES[number][0];
  * browser launch Visaly makes anywhere is recorded with time, caller
  * and arguments for the help-report button. */
 export default function ExtensionInstall({ onChange }: { onChange?: () => void } = {}) {
-  const { data, error, loading, reload } = useApi<Status>("/setup/extension", 3000);
+  const [finished, setFinished] = useState(false);
+  const { data, error, loading, reload } = useApi<Status>(
+    "/setup/extension", finished ? 0 : 3000);  // done: stop polling
   const toast = useToast();
   const [busy, setBusy] = useState("");
   const [helpText, setHelpText] = useState<string | null>(null);
@@ -77,6 +79,8 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
     "declined", "revoked"].includes(perm ?? "");
   const developerOn = data?.developer_mode === true || installed;
   const folderReady = Boolean(data?.folder_ready) || installed;
+  const allDone = installed && paired && permDecided && !data?.repair_needed;
+  useEffect(() => { if (allDone) setFinished(true); }, [allDone]);
 
   // Default picture chosen ONCE when data first arrives. After that,
   // only the person's own tab clicks change it — proof arriving while
@@ -102,7 +106,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
     </section>
   );
 
-  if (installed && paired && permDecided && !data.repair_needed) return (
+  if (allDone) return (
     <section aria-label="Add Visaly to Chrome" className="card mb-4 p-6">
       <h2 className="flex items-center gap-2 text-2xl font-bold">
         <Check className="size-6 text-emerald-600" aria-hidden />Done</h2>
@@ -116,6 +120,9 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         <p className="mt-1 text-base text-muted" role="status">
           ✓ Visaly app build {data.server_build} is answering
           on this computer.</p>)}
+      <button className="btn btn-ghost mt-3" disabled={loading}
+        onClick={() => { setFinished(false); reload(); }}>
+        {loading ? "Checking…" : "Check again"}</button>
     </section>
   );
 
@@ -455,8 +462,8 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
             <div className="flex items-start gap-3">
               <span aria-hidden="true"
                 className={`flex size-9 shrink-0 items-center justify-center rounded-full text-base font-bold ${row.state === "done"
-                  ? "bg-emerald-500 text-white"
-                  : row.state === "next" ? "bg-teal-600 text-white"
+                  ? "bg-emerald-700 text-white"
+                  : row.state === "next" ? "bg-teal-700 text-white"
                   : "bg-canvas text-muted ring-1 ring-line"}`}>
                 {row.state === "done" ? <Check className="size-5" /> : i + 1}</span>
               <div className="min-w-0 flex-1">
@@ -485,7 +492,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
             <button key={key} type="button" aria-pressed={shown === key}
               onClick={() => setPicture(key)}
               className={`h-11 rounded-full px-4 text-base font-semibold ring-1 transition ${shown === key
-                ? "bg-teal-600 text-white ring-teal-600"
+                ? "bg-teal-700 text-white ring-teal-600"
                 : "bg-white text-ink ring-line hover:ring-teal-400"}`}>
               {label}</button>))}
         </div>

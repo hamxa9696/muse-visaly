@@ -27,6 +27,59 @@ import yaml
 from ..inputs import NUMBER
 from . import jd
 
+MAX_KB_BYTES = 5_000_000
+MAX_KB_NODES = 200_000
+
+
+def parse_capped(text):
+    """yaml.safe_load with a size and anchor-expansion cap.
+
+    A kb.yaml is the candidate's own file, but a hand-edited or
+    model-written one can carry YAML anchors that expand a small file
+    into gigabytes ("billion laughs"). The expanded node count is
+    measured on the node graph (aliases share nodes, so memoised
+    counting stays cheap) before anything is constructed."""
+    if isinstance(text, bytes):
+        if len(text) > MAX_KB_BYTES:
+            raise ValueError("The knowledge base file is too large; rebuild it.")
+        text = text.decode("utf-8")
+    if len(text.encode("utf-8")) > MAX_KB_BYTES:
+        raise ValueError("The knowledge base file is too large; rebuild it.")
+    node = yaml.compose(text)
+    if node is None:
+        return None
+    memo = {}
+
+    def expanded(item, depth=0):
+        if depth > 100:
+            raise ValueError("The knowledge base is nested too deeply; rebuild it.")
+        key = id(item)
+        if key in memo:
+            return memo[key]
+        memo[key] = MAX_KB_NODES + 1  # a cycle counts as over the cap
+        if isinstance(item, yaml.MappingNode):
+            total = 1 + sum(expanded(k, depth + 1) + expanded(v, depth + 1)
+                            for k, v in item.value)
+        elif isinstance(item, yaml.SequenceNode):
+            total = 1 + sum(expanded(child, depth + 1) for child in item.value)
+        else:
+            total = 1 + len(str(item.value)) // 100
+        memo[key] = min(total, MAX_KB_NODES + 1)
+        return memo[key]
+
+    if expanded(node) > MAX_KB_NODES:
+        raise ValueError("The knowledge base expands too far; rebuild it.")
+    return yaml.safe_load(text)
+
+
+def load_capped(path):
+    """parse_capped for a file, size-checked before it is read whole."""
+    path = Path(path)
+    if path.stat().st_size > MAX_KB_BYTES:
+        raise ValueError("The knowledge base file is too large; rebuild it.")
+    return parse_capped(path.read_bytes())
+
+
 FAMILIES = {"bd", "project"}
 CONFIDENCE = {"high", "medium", "low"}
 EXTRA_TYPES = {"award", "volunteer", "duty", "initiative", "education", "language"}
@@ -322,7 +375,7 @@ def content_digest(kb):
 def confirm(path):
     """The candidate confirmed the review page: mark every item and record what was confirmed."""
     path = Path(path)
-    base = yaml.safe_load(path.read_text("utf-8"))
+    base = load_capped(path)
     if not isinstance(base, dict):
         raise ValueError("The knowledge base is unreadable; rebuild it first.")
     for key in ("facts", *NARRATIVE):
@@ -342,8 +395,8 @@ def keep_confirmation(new, path):
     if not path.is_file():
         return new
     try:
-        old = yaml.safe_load(path.read_text("utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+        old = load_capped(path) or {}
+    except (OSError, ValueError, yaml.YAMLError):
         return new
     stamp = old.get("confirmed") if isinstance(old, dict) else None
     if isinstance(stamp, dict) and stamp.get("digest") == content_digest(new):

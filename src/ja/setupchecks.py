@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import desktop, setupguide
 
-_CACHE = {"at": 0.0, "value": None, "key": None}
+_CACHE = {"at": 0.0, "value": None, "key": None, "started": 0.0}
 # A hello older than this is history, not proof the extension is
 # still there on the current build; Chrome says hello on start and
 # on every permission change, so a week is generous.
@@ -131,10 +131,12 @@ def pairing_proof(status, seen, now=None):
         return False
     expected = (status or {}).get("expected_build")
     seen_build = seen.get("build") or (status or {}).get("seen_build")
-    if expected and seen_build and str(seen_build) != str(expected):
+    # A hello with no build is not proof of the current build, and a
+    # different build is history: both fail, never pass by omission.
+    if expected and str(seen_build or "") != str(expected):
         return False
-    if (status or {}).get("build_mismatch") and seen_build and expected \
-            and str(seen_build) != str(expected):
+    if (status or {}).get("build_mismatch") and expected \
+            and str(seen_build or "") != str(expected):
         return False
     try:
         when = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
@@ -203,7 +205,11 @@ def collect(folder=None, profile=None, runner=None, force=False):
         "profile": profile or {},
     }
     with _LOCK:
-        _CACHE.update(at=time.monotonic(), value=value, key=cache_key)
+        # An older, slower collect finishing late must not overwrite
+        # a newer collect's proof with its stale reading.
+        if now >= _CACHE.get("started", 0.0):
+            _CACHE.update(at=time.monotonic(), value=value,
+                          key=cache_key, started=now)
     return value
 
 

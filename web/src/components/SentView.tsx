@@ -1,7 +1,7 @@
 import { Check, Pencil, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 import { api, useApi } from "../api";
-import { Spinner, useToast } from "./ui";
+import { LoadError, Spinner, useToast } from "./ui";
 
 type Block = { type: string; text: string };
 type Verdict = { verdict?: "good" | "bad" | null; note?: string; rating?: number; correction?: string; at?: string };
@@ -21,9 +21,11 @@ const TABS = [
 ];
 
 export default function SentView({ appId, review }: { appId: string; review: React.ReactNode }) {
-  const { data, reload } = useApi<Sent>(`/applications/${appId}/sent`);
+  const { data, reload, error, loading } = useApi<Sent>(`/applications/${appId}/sent`);
   const [tab, setTab] = useState("how");
-  if (!data) return <div className="card grid h-48 place-items-center"><Spinner /></div>;
+  if (!data) return error && !loading
+    ? <LoadError title="Visaly could not load what was sent" error={error} onRetry={reload} />
+    : <div className="card grid h-48 place-items-center"><Spinner label="Loading what was sent" /></div>;
   const tabs = [...TABS, { key: "review", label: "Letter, line by line" }];
   const count: Record<string, number> = { answers: data.answers.length };
   return (

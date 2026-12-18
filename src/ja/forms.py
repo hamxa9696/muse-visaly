@@ -856,15 +856,59 @@ def builtin():
     return json.loads((skill_root() / "standards/portals.json").read_text("utf-8"))["portals"]
 
 
+# Public suffixes and shared-tenant suffixes: one label more is the site.
+# Without these, every *.github.io / *.co.uk / ATS tenant looks like one
+# employer, and a pending form could be claimed on a stranger's page.
+# Mirrored in web/agent.js (site()) and web/fill.js; keep the lists in step.
+PUBLIC_SUFFIXES = {
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk", "ltd.uk",
+    "plc.uk", "sch.uk", "co.jp", "or.jp", "ne.jp", "ac.jp", "go.jp",
+    "com.au", "net.au", "org.au", "edu.au", "gov.au", "co.nz", "org.nz",
+    "ac.nz", "com.br", "com.cn", "com.tw", "com.hk", "com.sg", "com.my",
+    "co.in", "com.mx", "co.za", "co.kr", "com.ar", "com.co", "com.pe",
+    "com.pk", "com.bd", "com.np", "co.id", "com.ph", "com.vn", "com.tr",
+    "com.pl", "co.il", "com.eg", "com.ng", "com.ke", "com.gh",
+    # shared hosting / tenant suffixes (each tenant is a different site)
+    "github.io", "gitlab.io", "herokuapp.com", "netlify.app", "vercel.app",
+    "pages.dev", "workers.dev", "s3.amazonaws.com", "azurewebsites.net",
+    "cloudfront.net", "firebaseapp.com", "web.app", "appspot.com",
+    "blogspot.com", "wordpress.com", "tumblr.com", "sites.google.com",
+    "r2.dev", "fly.dev", "railway.app", "render.com", "onrender.com",
+    "glitch.me", "replit.app", "repl.co", "streamlit.app", "hf.space",
+    # ATS tenant suffixes: each employer's board is a different site
+    "greenhouse.io", "lever.co", "ashbyhq.com", "workable.com",
+    "smartrecruiters.com", "recruitee.com", "teamtailor.com",
+    "bamboohr.com", "jobvite.com", "breezy.hr", "pinpointhq.com",
+    "myworkdayjobs.com", "icims.com", "personio.de", "personio.com",
+    "successfactors.com", "successfactors.eu", "taleo.net",
+    "oraclecloud.com", "join.com", "rippling.com", "gusto.com",
+    "factorialhr.com", "softgarden.io", "onlyfy.jobs",
+}
+
+
 def site_of(host):
-    labels = host.split(".")
+    """The registrable site of a host, public-suffix aware."""
+    host = str(host or "").strip().lower().rstrip(".")
+    labels = [part for part in host.split(".") if part]
+    if not labels:
+        return ""
+    if len(labels) == 1 or all(part.isdigit() for part in labels):
+        return host  # localhost / an address: itself only
+    for width in range(min(len(labels) - 1, 3), 0, -1):
+        if ".".join(labels[-width:]) in PUBLIC_SUFFIXES:
+            return ".".join(labels[-(width + 1):])
     if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in TWO_LEVEL:
         return ".".join(labels[-3:])
     return ".".join(labels[-2:])
 
 
 def portal_for(url):
-    host = urlsplit(safe_url(url)).hostname
+    # classification only, no fetch: a non-public host (a test server, a
+    # local posting) is "generic", never a crash in remember_start
+    try:
+        host = urlsplit(safe_url(url)).hostname
+    except ValueError:
+        host = urlsplit(str(url or "")).hostname or ""
     for name, recipe in builtin().items():
         if any(host == s or host.endswith("." + s) for s in recipe["host_suffixes"]):
             return name, host, recipe
@@ -1481,7 +1525,7 @@ def _agree(answer, option):
     return (not a or not o or a == o) and _negated(answer) == _negated(option)
 
 
-def option_match(options, answer):
+def option_match(options, answer, label=""):
     """The choice that answers `answer`, as the form writes it, or None. In order: the same
     words; a synonym (Yes/"Yes, I do", UK/United Kingdom, the ways of preferring not to
     say); a choice that begins with the answer (never a bare Yes/No into a
@@ -1511,16 +1555,30 @@ def option_match(options, answer):
         hits = list(dict.fromkeys(hits))
         return hits[0] if len(hits) == 1 else None
 
-    # H10: a bare Yes/No never picks a long consent/sponsorship/
-    # authorisation sentence that merely starts with it
-    consequential = re.compile(
-        r"\b(agree|consent|confirm|declare|certify|acknowledge|accept|"
-        r"terms|sponsor\w*|visa|authori\w*|eligible|right to work|"
-        r"convict|criminal)\b")
+    # H10: a bare Yes/No never picks a long consent sentence that merely
+    # starts with it. A factual sentence about the very topic the question
+    # asks ("Do you require visa sponsorship?" -> "Yes, I will require
+    # sponsorship") is that question's own yes, not a bundled consent:
+    # consent verbs always block, a topic word blocks only when the
+    # question itself does not name that topic.
+    consenting = re.compile(
+        r"\b(agree|consent|confirm|declare|certify|acknowledge|accept|terms)\b")
+    topics = re.compile(
+        r"\b(sponsor\w*|visa|authori\w*|eligible|right to work|"
+        r"convict\w*|criminal)\b")
+    asked = input_key(str(label or ""))
+
+    def blocked(k):
+        if want not in ("yes", "no", "y", "n") or len(k.split()) <= 3:
+            return False
+        if consenting.search(k):
+            return True
+        found = topics.findall(k)
+        return bool(found) and not any(
+            topic[:6] in asked for topic in found)
+
     starts = [option for option, k in choices for v in variants
-              if k.startswith(v + " ") and _agree(want, k)
-              and not (want in ("yes", "no", "y", "n")
-                       and len(k.split()) > 3 and consequential.search(k))]
+              if k.startswith(v + " ") and _agree(want, k) and not blocked(k)]
     if starts:
         return unique(starts)
     within = [option for option, k in choices
@@ -1617,7 +1675,7 @@ def plan_step(fields, answers, documents, page_text, encountered=None):
                 items.append(item)
                 continue
             if kind in ("radio", "listbox", "select") and field["options"]:
-                value = option_match(field["options"], value)  # the form's own words
+                value = option_match(field["options"], value, field.get("label") or "")  # the form's own words
             if not value or kind == "checkbox" and value.casefold() not in CHECKED:
                 pass
             else:

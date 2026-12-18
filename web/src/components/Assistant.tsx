@@ -19,8 +19,19 @@ export default function Assistant({ open, onClose }: { open: boolean; onClose: (
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const navigate = useNavigate();
+  const opener = useRef<HTMLElement | null>(null);
 
-  useEffect(() => { if (open) { api<Msg[]>("/chat").then(setMessages).catch(() => {}); setTimeout(() => input.current?.focus(), 80); } }, [open]);
+  useEffect(() => {
+    if (open) {
+      opener.current = document.activeElement as HTMLElement | null;
+      api<Msg[]>("/chat").then(setMessages).catch(() => {});
+      const t = setTimeout(() => input.current?.focus(), 80);
+      return () => clearTimeout(t);
+    }
+    // Closing hands focus back to whatever opened the assistant.
+    opener.current?.focus?.();
+    opener.current = null;
+  }, [open]);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
 
   async function send(message: string) {
@@ -38,8 +49,12 @@ export default function Assistant({ open, onClose }: { open: boolean; onClose: (
 
   return (
     <>
-      <div onClick={onClose} className={`fixed inset-0 z-40 bg-deep/20 backdrop-blur-[2px] transition-opacity ${open ? "opacity-100" : "pointer-events-none opacity-0"}`} />
-      <section aria-hidden={!open} className={`fixed inset-y-0 right-0 z-50 flex w-full max-w-[420px] flex-col bg-white shadow-2xl transition-transform duration-300 ease-[cubic-bezier(.2,.8,.2,1)] ${open ? "translate-x-0" : "translate-x-full"}`}>
+      <div aria-hidden onClick={onClose} className={`fixed inset-0 z-40 bg-deep/20 backdrop-blur-[2px] transition-opacity ${open ? "opacity-100" : "pointer-events-none opacity-0"}`} />
+      {/* Closed means closed: inert keeps every control inside out of
+          the tab order and the accessibility tree while it slides away. */}
+      <section role="dialog" aria-modal={open || undefined} aria-label="Visaly assistant"
+        aria-hidden={!open} inert={!open}
+        className={`fixed inset-y-0 right-0 z-50 flex w-full max-w-[420px] flex-col bg-white shadow-2xl transition-transform duration-300 ease-[cubic-bezier(.2,.8,.2,1)] ${open ? "translate-x-0" : "translate-x-full [visibility:hidden] [transition:transform_.3s_cubic-bezier(.2,.8,.2,1),visibility_0s_.3s]"}`}>
         <header className="relative overflow-hidden border-b border-line px-5 py-4">
           <div className="aurora opacity-60" />
           <div className="relative flex items-center gap-3">
@@ -52,7 +67,7 @@ export default function Assistant({ open, onClose }: { open: boolean; onClose: (
           </div>
         </header>
 
-        <div className="scroll-thin flex-1 space-y-3 overflow-y-auto px-5 py-5">
+        <div className="scroll-thin flex-1 space-y-3 overflow-y-auto px-5 py-5" aria-live="polite" aria-label="Conversation">
           {messages.length === 0 && (
             <div className="pt-6">
               <p className="text-sm text-muted">Ask in plain words. I can search for jobs, tell you what needs you and how your applications are going.</p>
@@ -75,7 +90,7 @@ export default function Assistant({ open, onClose }: { open: boolean; onClose: (
           <div className="flex items-end gap-2 rounded-2xl border border-line bg-canvas p-1.5 focus-within:border-teal focus-within:ring-4 focus-within:ring-teal/15">
             <textarea ref={input} rows={1} value={text} onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }}
-              placeholder="Ask Visaly…" className="max-h-32 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-faint" />
+              aria-label="Ask Visaly" placeholder="Ask Visaly…" className="max-h-32 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-faint" />
             <button disabled={!text.trim() || busy} className="btn btn-primary size-9 rounded-xl px-0" aria-label="Send"><ArrowUp className="size-4" /></button>
           </div>
         </form>

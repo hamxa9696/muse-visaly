@@ -1,7 +1,7 @@
 import { Check, ChevronDown, Search, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, useApi } from "../api";
-import { Spinner, useToast } from "./ui";
+import { LoadError, Spinner, useToast } from "./ui";
 
 type Field = { key: string; label: string; type: "number" | "text" | "yesno"; hint?: string; value: any; filled?: boolean };
 type Saved = { question: string; value: string; source?: string; asked?: string; evidence?: string | null };
@@ -37,11 +37,13 @@ function YesNo({ value, onChange, label }: { value: unknown; onChange: (v: boole
 
 /** Answers to the questions forms keep asking. Saved once, used on every application. */
 export default function FormAnswers() {
-  const { data, setData, reload } = useApi<Data>("/form-answers");
-  const { data: fill, reload: reloadFill } = useApi<FillState>("/fill", 4000);
+  const { data, setData, reload, error, loading } = useApi<Data>("/form-answers");
+  const [watchingFill, setWatchingFill] = useState(true);
+  const { data: fill, reload: reloadFill } = useApi<FillState>("/fill", watchingFill ? 4000 : 0);
   const filling = Object.values(fill?.jobs ?? {}).some((j) => j.state === "queued" || j.state === "running");
   const wasFilling = useRef(false);
   useEffect(() => { if (wasFilling.current && !filling) reload(); wasFilling.current = filling; }, [filling]); // eslint-disable-line
+  useEffect(() => { if (fill && !filling) setWatchingFill(false); }, [fill, filling]);
   const [draft, setDraft] = useState<Record<string, any>>({});
   const [onlyEmpty, setOnlyEmpty] = useState(false);
   const toast = useToast();
@@ -53,7 +55,9 @@ export default function FormAnswers() {
     return all.map((g) => ({ ...g, fields: g.keys.map((k) => data.fields.find((f) => f.key === k)).filter(Boolean) as Field[] }))
       .filter((g) => g.fields.length);
   }, [data]);
-  if (!data) return null;
+  if (!data) return error
+    ? <div className="mt-4"><LoadError title="Visaly could not load your standing answers" error={error} onRetry={reload} /></div>
+    : loading ? <div className="card mt-4 grid h-40 place-items-center"><Spinner label="Loading your standing answers" /></div> : null;
 
   const missing = data.fields.filter((f) => empty(f.value)).length;
   const done = data.fields.length - missing;
@@ -71,7 +75,7 @@ export default function FormAnswers() {
             <h2 className="text-[17px] font-semibold">Your standing answers</h2>
             <p className="mt-0.5 text-sm text-muted">Application forms keep asking these. Answer once and Visaly uses them on every form. Empty ones are filled from your CV, your goals and market pay for your roles; check them.</p>
             <button disabled={filling} className="btn btn-ghost mt-3 h-9" onClick={async () => {
-              try { await api("/fill/details", {}); await api("/fill/salary", {}); await api("/fill/common", {}).catch(() => undefined); reloadFill(); toast("Visaly is reading your documents and market pay"); }
+              try { await api("/fill/details", {}); await api("/fill/salary", {}); await api("/fill/common", {}).catch(() => undefined); setWatchingFill(true); reloadFill(); toast("Visaly is reading your documents and market pay"); }
               catch (e) { toast((e as Error).message, "error"); }
             }}>{filling ? <><Spinner className="size-3.5" />Filling from your documents…</> : <><Sparkles className="size-4" />Fill from my documents and market pay</>}</button>
             {Object.values(fill?.jobs ?? {}).filter((j) => j.state === "failed" && j.error).slice(0, 1).map((j) => <p key="e" className="mt-1.5 text-xs text-rose-700">{j.error}</p>)}
@@ -79,7 +83,7 @@ export default function FormAnswers() {
           <div className="min-w-[200px]">
             <div className="flex items-baseline justify-between text-xs"><span className="font-semibold text-ink">{done} of {data.fields.length} answered</span>
               {missing > 0 && <button onClick={() => setOnlyEmpty((x) => !x)} className="font-semibold text-teal-700 hover:underline">{onlyEmpty ? "Show all" : `Show the ${missing} empty`}</button>}</div>
-            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-canvas"><div className="h-full rounded-full bg-teal-500 transition-all" style={{ width: `${(100 * done) / Math.max(1, data.fields.length)}%` }} /></div>
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-canvas"><div className="h-full rounded-full bg-teal-700 transition-all" style={{ width: `${(100 * done) / Math.max(1, data.fields.length)}%` }} /></div>
           </div>
         </div>
 
@@ -96,8 +100,8 @@ export default function FormAnswers() {
                     <div key={f.key} className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
                       <div className="min-w-[220px] flex-1">
                         <div className="flex items-center gap-2 text-sm font-medium">{f.label}
-                          {empty(f.value) && <span className="chip bg-amber-50 text-amber-700">Empty</span>}
-                          {!empty(f.value) && f.filled && <span className="chip bg-sky-50 text-sky-700" title="Filled from your CV, goals or market pay. Change it if it is wrong.">From your CV and goals</span>}</div>
+                          {empty(f.value) && <span className="chip bg-amber-50 text-amber-800">Empty</span>}
+                          {!empty(f.value) && f.filled && <span className="chip bg-sky-50 text-sky-800" title="Filled from your CV, goals or market pay. Change it if it is wrong.">From your CV and goals</span>}</div>
                         {f.hint && <div className="mt-0.5 text-xs text-faint">{f.hint}</div>}
                       </div>
                       {f.type === "yesno"

@@ -4,7 +4,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ago, api, useApi, type Job } from "../api";
-import { Empty, PageHeader, RouteBadge, Spinner, StatusBadge, flag, useToast } from "../components/ui";
+import { Empty, LoadError, PageHeader, RouteBadge, Spinner, StatusBadge, flag, useToast } from "../components/ui";
 import { useYourTurn } from "./Run";
 import Desk from "../components/Desk";
 import Submitted, { useSent } from "../components/Submitted";
@@ -46,7 +46,7 @@ export default function Jobs() {
     const p = new URLSearchParams({ q, tier: String(tier), remote: String(remote), family: String(family && collar !== "blue"), blue: String(family), collar, view, country, category, limit: String(limit) });
     return `/jobs?${p}`;
   }, [q, tier, remote, family, view, country, category, collar, limit]);
-  const { data, loading, reload } = useApi<JobList>(path, 15000);
+  const { data, loading, reload, error } = useApi<JobList>(path, 15000);
 
   function set(key: string, value: string | null) {
     const next = new URLSearchParams(params);
@@ -106,8 +106,14 @@ export default function Jobs() {
 
       {data?.groups?.length ? <CountryTabs groups={data.groups} active={country} onPick={(c) => set("country", c)} /> : null}
 
-      {loading && !data ? <div className="grid h-64 place-items-center"><Spinner /></div> :
-        !data?.jobs.length ? <Empty title="No jobs match" action={<button onClick={() => setFinder(true)} className="btn btn-primary"><Sparkles className="size-4" />Search the internet</button>}>Try fewer filters, or search more job sources.</Empty> : (
+      {error && data && (
+        <p role="alert" className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
+          Visaly could not refresh just now, so this list may be out of date.{" "}
+          <button type="button" className="font-semibold underline" onClick={reload}>Try again</button>
+        </p>)}
+      {loading && !data ? <div className="grid h-64 place-items-center"><Spinner label="Loading jobs" /></div> :
+        !data ? <LoadError title="Visaly could not load your jobs" error={error} onRetry={reload} /> :
+        !data.jobs.length ? <Empty title="No jobs match" action={<button onClick={() => setFinder(true)} className="btn btn-primary"><Sparkles className="size-4" />Search the internet</button>}>Try fewer filters, or search more job sources.</Empty> : (
           <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <div className="space-y-3">
               {data.jobs.map((j, i) => (
@@ -211,7 +217,7 @@ function CountryTabs({ groups, active, onPick }: { groups: Group[]; active: stri
             onClick={() => onPick(tab.key || null)}
             className={`flex shrink-0 items-center gap-2 px-3 pb-3 pt-1 text-[14px] font-medium transition ${active === tab.key ? "text-ink" : "text-muted hover:text-ink"}`}>
             {tab.flagged ? <span className="text-[19px] leading-none" title={tab.label}>{flag(tab.flagged, true)}</span> : tab.label}
-            <span className={`rounded-full px-1.5 py-px text-[11.5px] font-semibold tabular-nums ${active === tab.key ? "bg-teal-600 text-white" : "bg-black/[.05] text-muted"}`}>{tab.total}</span>
+            <span className={`rounded-full px-1.5 py-px text-[11.5px] font-semibold tabular-nums ${active === tab.key ? "bg-teal-700 text-white" : "bg-black/[.05] text-muted"}`}>{tab.total}</span>
           </button>
         ))}
         <span className="tab-ink absolute bottom-[-1px] left-0 h-[2px] rounded-full bg-gradient-to-r from-emerald-400 to-sky-500" style={{ transform: `translateX(${ink.left}px)`, width: ink.width }} />
@@ -229,15 +235,17 @@ function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; c
 }
 
 function Finder({ initial, onDone }: { initial: string; onDone: () => void }) {
-  const { data: sources } = useApi<Source[]>("/sources");
+  const { data: sources, error: sourcesError, reload: reloadSources } = useApi<Source[]>("/sources");
   const [query, setQuery] = useState(initial);
   const [picked, setPicked] = useState<string[]>(["arbeitnow", "jobtech", "adzuna"]);
   const [url, setUrl] = useState("");
   const toast = useToast();
   async function run(e: React.FormEvent) {
     e.preventDefault();
-    await api("/search", { query, sources: picked.filter((p) => sources?.find((s) => s.id === p)?.ready) });
-    toast("Searching. Results appear here as they arrive."); onDone();
+    try {
+      await api("/search", { query, sources: picked.filter((p) => sources?.find((s) => s.id === p)?.ready) });
+      toast("Searching. Results appear here as they arrive."); onDone();
+    } catch (err) { toast((err as Error).message, "error"); }
   }
   async function careers(e: React.FormEvent) {
     e.preventDefault();
@@ -253,6 +261,11 @@ function Finder({ initial, onDone }: { initial: string; onDone: () => void }) {
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. project manager" className="input" />
             <button className="btn btn-primary h-10"><Search className="size-4" />Search</button>
           </div>
+          {sourcesError && !sources && (
+            <p role="alert" className="mt-3 text-sm text-rose-700">
+              Visaly could not load the job sources. {sourcesError}{" "}
+              <button type="button" className="font-semibold underline" onClick={reloadSources}>Try again</button>
+            </p>)}
           <div className="mt-3 flex flex-wrap gap-2">
             {sources?.map((s) => (
               <label key={s.id} className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${!s.ready ? "opacity-50" : picked.includes(s.id) ? "border-teal/40 bg-teal-50/70" : "border-line bg-white"}`}>
@@ -278,16 +291,18 @@ function Finder({ initial, onDone }: { initial: string; onDone: () => void }) {
 }
 
 function JobDetail({ id, onChange, onClose }: { id: string; onChange: () => void; onClose: () => void }) {
-  const { data, loading, reload } = useApi<Detail>(`/jobs/${id}`);
+  const { data, loading, reload, error } = useApi<Detail>(`/jobs/${id}`);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  if (loading && !data) return <div className="card grid h-64 place-items-center"><Spinner /></div>;
-  if (!data) return null;
+  if (loading && !data) return <div className="card grid h-64 place-items-center"><Spinner label="Loading this job" /></div>;
+  if (!data) return <LoadError title="Visaly could not load this job" error={error} onRetry={reload} />;
   const s = data.sponsorship_detail || {};
 
   async function mark(state: string | null) {
-    await api(`/jobs/${id}/mark`, { state }); reload(); onChange();
-    toast(state === "saved" ? "Saved to your shortlist" : state === "hidden" ? "Hidden" : "Removed");
+    try {
+      await api(`/jobs/${id}/mark`, { state }); reload(); onChange();
+      toast(state === "saved" ? "Saved to your shortlist" : state === "hidden" ? "Hidden" : "Removed");
+    } catch (e) { toast((e as Error).message, "error"); }
   }
   async function prepare() {
     setBusy(true);

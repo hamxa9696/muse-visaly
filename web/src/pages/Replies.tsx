@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ago, api, useApi } from "../api";
 import { CountUp, Rise, Stagger } from "../components/motion";
-import { Empty, PageHeader, Spinner, flag, useToast } from "../components/ui";
+import { Empty, LoadError, PageHeader, Spinner, flag, useToast } from "../components/ui";
 
 type Step = { status: string; at: string; note: string | null };
 type Reply = { application_id: string; title: string; company: string; status: string; updated_at: string | null; country: string | null; timeline: Step[] };
@@ -166,13 +166,18 @@ function PasteReply({ reload }: { reload: () => void }) {
 }
 
 export default function Replies() {
-  const { data, loading, reload } = useApi<Data>("/replies", 15000);
-  if (loading && !data) return <div className="grid h-64 place-items-center"><Spinner /></div>;
-  if (!data) return null;
+  const { data, loading, reload, error } = useApi<Data>("/replies", 15000);
+  if (loading && !data) return <div className="grid h-64 place-items-center"><Spinner label="Loading replies" /></div>;
+  if (!data) return <LoadError title="Visaly could not load your replies" error={error} onRetry={reload} />;
   const answered = KINDS.reduce((n, k) => n + data.groups[k.key].length, 0);
   return (
     <div className="max-w-4xl">
       <PageHeader title="Replies" sub="What employers answered, read from your inbox: interview calls, tests, offers and rejections, each with its steps." />
+      {error && (
+        <p role="alert" className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
+          Visaly could not refresh just now, so this may be out of date.{" "}
+          <button type="button" className="font-semibold underline" onClick={reload}>Try again</button>
+        </p>)}
       <Stagger className="mb-7 grid grid-cols-2 gap-3 sm:grid-cols-5">
         {KINDS.map((k) => (
           <Rise key={k.key} className="card p-4">

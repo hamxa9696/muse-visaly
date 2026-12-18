@@ -115,6 +115,10 @@ class QuestionTypes(unittest.TestCase):
                                   "throughout the interview process", "textarea"),
                          questions.NO_ADJUSTMENTS)
         self.assertEqual(self.ask("Were you referred by a current employee?", "radio", ["Yes", "No"]), "No")
+        # talent-pool retention is its own opt-in: the privacy-notice
+        # setting alone never agrees to it (round-2 C3)
+        self.assertIsNone(self.ask("May we keep your details for future opportunities?", "checkbox"))
+        self.facts.standing["talent_pool_ok"] = True
         self.assertEqual(self.ask("May we keep your details for future opportunities?", "checkbox"), "yes")
 
     def test_every_catalogue_example_is_recognised(self):

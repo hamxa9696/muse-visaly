@@ -4,8 +4,8 @@
 <body class="options">
 <header class="brand">
   <img src="icons/icon128.png" alt="">
-  <span class="wordmark"><b>Visaly</b><span class="sub">Work abroad, applied well</span></span>
-  <span id="build" role="status">Build bit53-1 · starting…</span>
+  <span class="wordmark"><h1>Visaly</h1><span class="sub">Work abroad, applied well</span></span>
+  <span id="build" role="status">Build bit54-1 · starting…</span>
 </header>
 <p class="lede">Visaly talks only to Visaly on this computer. It fills forms for
 you. It never presses Submit. You check every answer. You press
@@ -24,10 +24,15 @@ Submit yourself.</p>
 screen. Copy it there. Paste it here.</p>
 <label>Paste the code from the Visaly app here <input id="token" type="password" autocomplete="off"
   placeholder="Paste the code here" aria-describedby="saved-hint"></label>
+<button id="show-code" type="button" class="quiet" aria-pressed="false">Show the code I pasted</button>
 <p class="tip" id="saved-hint" hidden>A code is already saved. Leave the box
 empty and click “Check and save code” to check it again, or paste a new code
 to replace it. A code that does not work never replaces your saved code.</p>
-<label>Number (leave it as it is) <input id="port" type="number" min="1024" max="65535" value="8765"></label>
+<details id="advanced-port">
+<summary>Advanced: the number Visaly answers on</summary>
+<p class="tip">Leave this as it is unless the Visaly app shows a different number.</p>
+<label>Number <input id="port" type="number" min="1024" max="65535" value="8765"></label>
+</details>
 <button id="save" type="button">Check and save code</button>
 <div id="result" class="banner" role="status" aria-live="polite" hidden></div>
 </section>

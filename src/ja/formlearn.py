@@ -48,26 +48,36 @@ SENSITIVE = re.compile(
     r"legal|criminal|convict|offen[cs]e|background check|salary|compensation|\bpay\b|wage|"
     r"remuneration|gehalt|salaire|"
     # H8: secrets, consent/declaration, assessment, payment/bank, DOB
-    r"password|passcode|\bpin\b|\botp\b|verification code|security code|"
-    r"consent|declaration|declare|i agree|agree to|certify|acknowledge|"
+    r"password|passphrase|passwort|mot de passe|passcode|\bpin\b|\botp\b|\bmfa\b|"
+    r"verification code|security code|recovery code|backup code|sms code|email code|"
+    r"security (answer|question)|consent|declaration|declare|i agree|agree to|certify|acknowledge|"
     r"assessment|\btest\b|coding|work sample|case study|"
     r"payment|card number|cvv|bank|sort code|iban|date of birth|\bdob\b",
     re.IGNORECASE)
 # Boxes the operator never touches: passwords, codes, robot checks, files.
 NEVER_OPERATE = re.compile(
-    r"password|passcode|pass code|\bpin\b|\botp\b|one.time|verification code|security code|"
+    r"password|passphrase|passwort|mot de passe|passcode|pass code|\bpin\b|\botp\b|\bmfa\b|"
+    r"one.time|verification code|security code|recovery code|backup code|sms code|email code|"
+    r"security (answer|question)|"
     r"captcha|robot|human|\bbot\b|sign.?in|log.?in|upload|attach|\bfile\b|resume|\bcv\b",
     re.IGNORECASE)
 # Controls never pressed on the AI's word: those that send or move the form on, sign in or
 # leave the form (forms.AVOID), and robot checks.
+# Aligned with fill.js OP_PRESS_NEVER: a learned/imported recipe can never
+# press what moves the form on (Next/Review/Continue/Finish), sends it, or
+# agrees to anything. Keep the two lists in step.
 NEVER_PRESS = re.compile(
     r"submit|\bsend\b|\bnext\b|continue|proceed|weiter|suivant|volgende|siguiente|review|finish|"
+    r"complete|check (your )?(answers|application)|save and continue|"
     r"\bapply\b|bewerben|postuler|absenden|senden|envoyer|enviar|captcha|robot|human|"
     # H8: a node whose own label is a secret, a consent or a confirmation
     # is never operated on the AI's word, whatever its role
-    r"password|passcode|\bpin\b|\botp\b|verification code|security code|"
-    r"consent|\bagree\b|confirm|declare|declaration|certify|acknowledge|"
-    r"accept (the )?(terms|offer|conditions)|\bsign\b|signature|payment|\bpay\b|bank|"
+    r"password|passphrase|passwort|mot de passe|passcode|\bpin\b|\botp\b|\bmfa\b|"
+    r"verification code|security code|recovery code|backup code|sms code|email code|"
+    r"security (answer|question)|"
+    r"consent|\bagree\b|confirm|declare|declaration|certify|acknowledge|accept|"
+    r"terms|talent pool|background check|"
+    r"\bsign\b|signature|payment|\bpay\b|bank|"
     r"assessment|\btest\b",
     re.IGNORECASE)
 VERBS = {"click": "index", "type": "text", "select_option": "option", "toggle": "index",
@@ -159,6 +169,7 @@ def clean_nodes(raw):
             "i": i, "tag": tag, "role": _ascii(node.get("role"), r"[^a-z]", 20),
             "type": _ascii(node.get("type"), r"[^a-z]", 20), "aria": aria,
             "text": _plain(node.get("text"), 60),
+            "title": _plain(node.get("title"), 60),
             "cls": [_plain(c, 30) for c in (node.get("cls") or [])[:3] if str(c).strip()]
             if isinstance(node.get("cls"), list) else [],
             "parent": parent, "hidden": bool(node.get("hidden")),
@@ -201,8 +212,14 @@ def _within(nodes, i, root):
     return False
 
 
+def _said(node):
+    return " ".join([node.get("text", ""), node.get("title", ""),
+                     node["aria"].get("aria-label", ""),
+                     node["aria"].get("aria-labelledby", "")])
+
+
 def _pressable(node):
-    said = " ".join([node["text"], node["aria"].get("aria-label", "")])
+    said = _said(node)
     if NEVER_PRESS.search(said) or node["tag"] == "a":
         return False
     if node["type"] in ("submit", "image", "reset", "password", "file"):
@@ -234,7 +251,7 @@ def validate_plan(result, nodes, *, answer=None, private=False):
         if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(nodes):
             raise ValueError(f"Step {n}: index {index!r} is not a node of the snapshot.")
         node = nodes[index]
-        said = " ".join([node["text"], node["aria"].get("aria-label", "")])
+        said = _said(node)
         if verb in ("type", "select_option") and re.search(
                 r"password|passcode|\bpin\b|\botp\b|verification code|"
                 r"security code|consent|\bi agree\b|declare|declaration|"
@@ -274,6 +291,14 @@ def validate_plan(result, nodes, *, answer=None, private=False):
                 if NEVER_PRESS.search(option):
                     raise ValueError(f"Step {n}: {option!r} is a control Visaly never presses.")
             out["option"] = option
+        if verb in ("click", "toggle") and (
+                node["role"] in ("switch", "checkbox")
+                or node["type"] == "checkbox") and re.search(
+                r"consent|agree|declare|declaration|certify|acknowledge|terms|"
+                r"talent pool|background|privacy|marketing|newsletter|job alert",
+                said, re.IGNORECASE):
+            raise ValueError(f"Step {n}: node {index} ({said[:40]!r}) is a consent "
+                             "toggle Visaly never flips.")
         if verb in ("click", "toggle"):
             if not _pressable(node):
                 raise ValueError(f"Step {n}: node {index} ({node['text'] or node['tag']!r}) is a "
@@ -323,6 +348,40 @@ def usable_recipes(folder):
     out = structure.kit_drivers(folder)
     for kit, entry in recipes(folder).items():
         if isinstance(entry, dict) and entry.get("steps") and not entry.get("quarantined"):
+            steps = entry["steps"]
+            # The fixed step language, whatever the descriptors say:
+            # a stored recipe outside it never reaches the browser.
+            if not isinstance(steps, list) or len(steps) > MAX_STEPS or any(
+                    not isinstance(s, dict) or s.get("do") not in VERBS
+                    or not isinstance(s.get("index"), int)
+                    or isinstance(s.get("index"), bool) or s["index"] < 0
+                    or (s["do"] == "type" and s.get("text") != "ANSWER")
+                    for s in steps):
+                continue
+            if entry.get("nodes"):
+                # Revalidate against the stored descriptors: a recipe
+                # learned or imported before a rule tightened (or edited
+                # on disk) must not press Next/Review or flip a consent
+                # toggle now. Only a step the descriptors can actually
+                # judge counts, though: descriptors that are not a
+                # usable snapshot (older or partial records), or a step
+                # pointing past them (its indices belong to the live
+                # page, whose kit matched), prove nothing either way —
+                # dropping the recipe for that alone lost verified
+                # recipes, and fill.js revalidates every press against
+                # the live page (opPress) before it happens.
+                try:
+                    cleaned = clean_nodes(entry["nodes"])
+                except (ValueError, TypeError, KeyError):
+                    cleaned = None
+                if cleaned is not None:
+                    judgeable = [s for s in steps
+                                 if s["index"] < len(cleaned)]
+                    if any(s["do"] in ACTING for s in judgeable):
+                        try:
+                            validate_plan({"steps": judgeable}, cleaned)
+                        except (ValueError, TypeError, KeyError):
+                            continue
             out[kit] = {"steps": entry["steps"], "version": entry.get("version", 1)}
             if entry.get("identity"):
                 out[kit]["identity"] = entry["identity"]
@@ -398,9 +457,21 @@ def heal_recipe(folder, old_kit, new_kit, steps, *, identity=None, nodes=None,
         old = kept.get(old_kit) if isinstance(kept.get(old_kit), dict) else None
         if old is None:
             return None
+        # The healed steps index the NEW page's snapshot, so only the
+        # new descriptors may ride with them. Inheriting the old
+        # page's nodes (the previous behaviour when the helper sent
+        # none) made revalidation judge the new indices against the
+        # wrong controls and dropped verified heals; the old nodes
+        # stay in history, where rollback needs them.
+        try:
+            cleaned = clean_nodes(nodes) if nodes else None
+        except (ValueError, TypeError, KeyError):
+            cleaned = None
         entry = _versioned({**old, "kit": old_kit}, steps, provenance="healed",
                            identity=identity or old.get("identity"),
-                           nodes=nodes or old.get("nodes"), kit=new_kit)
+                           nodes=cleaned, kit=new_kit)
+        if cleaned is None:
+            entry.pop("nodes", None)
         entry.update({"ok": old.get("ok", 0) + 1, "failed": old.get("failed", 0),
                       "last_verified": now()[:10], "host": _plain(host, 120) or old.get("host", ""),
                       "kind": _plain(kind, 20) or old.get("kind", ""),

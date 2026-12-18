@@ -180,8 +180,8 @@ function makeWorld(shared) {
         u.continue.show && u.continue.enabled &&
         /could not check/i.test(u.title) &&
         /check allow again/i.test(u.next) &&
-        core.checkDiagnostic("permission", {build: "bit53-1"}) ===
-          "VIS-CHECK-PERMISSION-TIMEOUT-Ebit53-1", u);
+        core.checkDiagnostic("permission", {build: "bit54-1"}) ===
+          "VIS-CHECK-PERMISSION-TIMEOUT-Ebit54-1", u);
   check("ux_every_disabled_says_why",
         [{}, {asked: true, declined: true}, {https: true, tabs: true},
          {https: true}, {tabs: true}, {asked: true, everGranted: true}]
@@ -248,7 +248,7 @@ function makeWorld(shared) {
   check("install_opens_onboarding", world.openedOptions === 1);
   let status = (await world.message({op: "status"})).reply;
   check("status_unpaired_not_asked", status.server === "unpaired" &&
-        status.permission.state === "not-asked" && status.build === "bit53-1",
+        status.permission.state === "not-asked" && status.build === "bit54-1",
         status);
 
   // --- declined, then granted (partial -> full), open tabs injected ---
@@ -387,7 +387,7 @@ function makeWorld(shared) {
     return w;
   };
   const identity = (build) => ({app: "Visaly", pairing_protocol: 2,
-    extension_build: build || "bit53-1", pairing_ready: true});
+    extension_build: build || "bit54-1", pairing_ready: true});
   const visalyAt = (ports, goodCode) => (url, opts) => {
     const port = Number(url.match(/127\.0\.0\.1:(\d+)/)[1]);
     if (!ports.includes(port)) return new Error("connection refused");
@@ -538,7 +538,7 @@ function makeWorld(shared) {
     {op: "pair", code: "wrong-code-xyz", port: 8765})).reply;
   check("pair_identity_404_wrong_code", paired.state === "wrong-code" &&
         pw.shared.local.token === "old-good-code" &&
-        paired.diagnostic === "VIS-PAIR-HELLO-404-P8765-Ebit53-1-A-",
+        paired.diagnostic === "VIS-PAIR-HELLO-404-P8765-Ebit54-1-A-",
         paired);
 
   // Older app build + hello accepts -> saved with update warning.
@@ -590,8 +590,8 @@ function makeWorld(shared) {
         /not answering/i.test(core.pairingResult("not-found").title) &&
         /visaly\.app in applications/i.test(
           core.pairingResult("not-found").next) &&
-        core.olderSide("bit48-1", "bit53-1") === "app" &&
-        core.olderSide("bit99-1", "bit53-1") === "extension");
+        core.olderSide("bit48-1", "bit54-1") === "app" &&
+        core.olderSide("bit99-1", "bit54-1") === "extension");
 
   // server error: identity ok, hello 500 twice (one retry), taxonomy +
   // status + diagnostic, saved code untouched
@@ -611,7 +611,7 @@ function makeWorld(shared) {
   check("pair_server_error_taxonomy", paired.state === "server-error" &&
         paired.status === 500 && helloHits === 2 &&
         pw.shared.local.token === "old-good-code" &&
-        paired.diagnostic === "VIS-PAIR-HELLO-500-P8765-Ebit53-1-Abit53-1" &&
+        paired.diagnostic === "VIS-PAIR-HELLO-500-P8765-Ebit54-1-Abit54-1" &&
         !paired.diagnostic.includes("fresh-code"), paired);
 
   // timeout: identity ok, hello never answers (fetch rejects), retried
@@ -667,7 +667,7 @@ function makeWorld(shared) {
   check("status_permission_hang_times_out_unknown",
         status.permission.state === "unknown" &&
         status.permission.diagnostic ===
-          "VIS-CHECK-PERMISSION-TIMEOUT-Ebit53-1" &&
+          "VIS-CHECK-PERMISSION-TIMEOUT-Ebit54-1" &&
         hang.core.permissionUx(status.permission,
           {paired: true, reachable: true}).continue.enabled,
         status.permission);
@@ -691,6 +691,111 @@ function makeWorld(shared) {
   status = (await hang.message({op: "status"})).reply;
   check("status_callback_only_permissions_granted",
         status.permission.state === "granted", status.permission);
+
+
+  // --- Round-2 slice B ---
+  // Pairing accepted but storage refuses: never reported saved.
+  pw = pairWorld({port: 8765, token: "old-good-code"},
+                 visalyAt([8765], "fresh-code"));
+  const realSet = pw.chrome.storage.local.set;
+  pw.chrome.storage.local.set = async (patch) => {
+    if (patch.token) throw new Error("storage refused");
+    return realSet(patch);
+  };
+  paired = (await pw.message(
+    {op: "pair", code: "fresh-code", port: 8765})).reply;
+  check("pair_storage_failure_not_saved", paired.ok === false &&
+        paired.state === "error" && paired.stage === "storage" &&
+        pw.shared.local.token === "old-good-code", paired);
+
+  // Concurrent tab claims: neither is lost.
+  let claimWorld = makeWorld(
+    {local: {port: 8765, token: "code"}, session: {}}).load();
+  const slowGet = claimWorld.chrome.storage.session.get;
+  claimWorld.chrome.storage.session.get = async (keys) => {
+    await new Promise((resolve) => setImmediate(resolve));
+    return slowGet(keys);
+  };
+  const claimA = claimWorld.messageAsync(
+    {op: "claim", app: "APP-aaaaaa"}, {id: "ext-id", tab: {id: 1}});
+  const claimB = claimWorld.messageAsync(
+    {op: "claim", app: "APP-bbbbbb"}, {id: "ext-id", tab: {id: 2}});
+  await flush();
+  check("concurrent_tab_claims_kept",
+        claimWorld.shared.session.claims[1] === "APP-aaaaaa" &&
+        claimWorld.shared.session.claims[2] === "APP-bbbbbb",
+        claimWorld.shared.session.claims);
+  await Promise.all([claimA, claimB]);
+
+  // Stalled response body: the pairing bound covers the body.
+  pw = pairWorld({}, (url, opts) => {
+    if (!url.includes(":8765/")) return new Error("connection refused");
+    return {status: 200,
+            text: () => new Promise((_resolve, reject) => {
+              opts.signal.addEventListener("abort",
+                () => reject(new Error("aborted")));
+            }),
+            json: async () => ({})};
+  });
+  pending = pw.messageAsync({op: "pair", code: "fresh-code", port: 8765});
+  await flush(); await pw.fireTimers(2500); await flush();
+  paired = (await pending).reply;
+  check("pair_stalled_body_times_out", paired.state === "not-found", paired);
+
+  // Permission revocation says hello at once (setup proof refreshes).
+  let revokeWorld = makeWorld(
+    {local: {port: 8765, token: "code", permAsked: true,
+             permEverGranted: true}, session: {}}).load();
+  revokeWorld.permissions = {https: false, tabs: false};
+  revokeWorld.fetchCalls.length = 0;
+  await revokeWorld.listeners.permRemoved(
+    {origins: [revokeWorld.core.HTTPS], permissions: []});
+  await flush();
+  check("permission_revoked_hello",
+        revokeWorld.fetchCalls.some((c) =>
+          c.url.includes("/api/filler/hello") &&
+          JSON.parse(c.body).permission.state === "revoked"),
+        revokeWorld.fetchCalls);
+
+  // --- round-2 slice C: form-safety invariants in agent.js / fill.js ---
+  const agentSrc = fs.readFileSync(path.join(EXT, "agent.js"), "utf8");
+  const fillSrc = fs.readFileSync(path.join(EXT, "fill.js"), "utf8");
+  check("c1_public_suffix_site",
+        agentSrc.includes("github.io") && agentSrc.includes("co.uk") &&
+        agentSrc.includes("SUFFIXES"));
+  check("c1_no_fragment_job_id",
+        agentSrc.includes("location.pathname + location.search") &&
+        !agentSrc.includes("location.href.indexOf(id)"));
+  check("c1_no_single_later_claim", !agentSrc.includes("here.length === 1"));
+  check("c1_claim_url_sent", agentSrc.includes("'?url='"));
+  check("c1_no_followed_bypass",
+        fillSrc.includes("allowed_hosts") && fillSrc.includes("ATS_HOST"));
+  check("c2_isolated_left_registry",
+        agentSrc.includes("__visalyLeftInfo") &&
+        !agentSrc.includes("querySelectorAll('[data-visaly-left]')") &&
+        fillSrc.includes("registerLeft"));
+  check("c2_trusted_only", agentSrc.includes("event.isTrusted"));
+  check("c3_declaration_tick_refused",
+        fillSrc.includes("kind === 'declaration'") &&
+        fillSrc.includes("visalyTicked"));
+  check("c4_opener_final_page",
+        fillSrc.includes("finalPage") && fillSrc.includes("pressedLabels"));
+  check("c5_cookie_strong_banner",
+        fillSrc.includes("strongBanner") && fillSrc.includes("BANNER_VETO"));
+  check("c6_never_touch_variants",
+        fillSrc.includes("passphrase") && fillSrc.includes("mot de passe") &&
+        fillSrc.includes("recovery code"));
+  check("c7_recipe_press_never",
+        fillSrc.includes("next|review|continue") &&
+        fillSrc.includes("OP_PRESS_NEVER"));
+  check("c9_trace_no_answer_values",
+        !fillSrc.includes("String(reply.answers[l])"));
+  check("c14_told_after_200",
+        agentSrc.includes("reply.status === 200") &&
+        agentSrc.includes("toldLabels"));
+  check("c15_agent_perf",
+        agentSrc.includes("visibilityState === 'hidden'") &&
+        agentSrc.includes("noteSoon") && agentSrc.includes("60000"));
 
   console.log(JSON.stringify(results, null, 1));
   if (Object.values(results).some((v) => v !== "pass")) process.exit(1);

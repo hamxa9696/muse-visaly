@@ -1,16 +1,18 @@
 import { BadgeCheck, Languages, MapPin } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
-import { Empty, PageHeader, Spinner } from "../components/ui";
+import { Empty, LoadError, PageHeader, Spinner } from "../components/ui";
 import FormAnswers from "../components/FormAnswers";
 
 const LEVEL: Record<string, string> = { C2: "Native", C1: "Fluent", B2: "Professional", B1: "Intermediate", A2: "Basic", A1: "Beginner" };
 const LANG: Record<string, string> = { en: "English", fr: "French", ja: "Japanese", ur: "Urdu", de: "German", nl: "Dutch", sv: "Swedish", es: "Spanish", ar: "Arabic" };
 
 export default function Profile() {
-  const { data } = useApi<any>("/profile");
-  if (!data) return <div className="grid h-64 place-items-center"><Spinner /></div>;
-  if (!data.confirmed) return <Empty title="No confirmed profile yet">Your profile is built from your CV and confirmed by you before anything is written.</Empty>;
+  const { data, error, reload } = useApi<any>("/profile");
+  if (!data) return error
+    ? <LoadError title="Visaly could not load your profile" error={error} onRetry={reload} />
+    : <div className="grid h-64 place-items-center"><Spinner label="Loading your profile" /></div>;
+  if (!data.confirmed) return <Empty title="No confirmed profile yet" action={<Link to="/documents" className="btn btn-primary">Go to Documents</Link>}>Your profile is built from your CV and confirmed by you before anything is written.</Empty>;
   const positionings = Array.isArray(data.positionings) ? data.positionings : [];
   return (
     <div className="max-w-4xl">

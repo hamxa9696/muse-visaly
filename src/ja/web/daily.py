@@ -16,19 +16,44 @@ from . import sources, state
 EVERY = timedelta(hours=24)
 
 
+def _stamp(value):
+    """A stored policy stamp as an aware datetime, or None when corrupt:
+    a hand-mangled stamp reads as "never run", never a crash. Naive
+    stamps are read as UTC (that is how they are written)."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _section(data, *keys):
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
 def settings(folder=None):
     """{'on': bool, 'last': ISO time or None, 'next': ISO time or None}; on by default."""
-    data = policy.load(folder or state.folder()).get("dashboard", {}).get("daily_search", {})
-    last = data.get("last")
-    on = data.get("on", True)
-    upcoming = (datetime.fromisoformat(last) + EVERY).isoformat(timespec="seconds") if last else None
+    data = _section(policy.load(folder or state.folder()),
+                    "dashboard", "daily_search")
+    moment = _stamp(data.get("last"))
+    last = moment.isoformat(timespec="seconds") if moment else None
+    on = data.get("on", True) is not False
+    upcoming = (moment + EVERY).isoformat(timespec="seconds") if moment else None
     return {"on": on, "last": last, "next": upcoming if on else None}
 
 
 def save(**changes):
     folder = state.folder()
     data = policy.load(folder)
-    data.setdefault("dashboard", {}).setdefault("daily_search", {}).update(changes)
+    if not isinstance(data.get("dashboard"), dict):
+        data["dashboard"] = {}
+    if not isinstance(data["dashboard"].get("daily_search"), dict):
+        data["dashboard"]["daily_search"] = {}
+    data["dashboard"]["daily_search"].update(changes)
     policy.save(folder, data)
     return settings(folder)
 
@@ -36,19 +61,29 @@ def save(**changes):
 def wait_until(now=None):
     """When the next search may start (24 hours after the last one started), or None when it
     may start now. Pressing Find jobs follows the same rule as the schedule."""
-    last = settings()["last"]
-    if not last:
+    moment = _stamp(settings()["last"])
+    if not moment:
         return None
-    upcoming = datetime.fromisoformat(last) + EVERY
-    return upcoming.isoformat(timespec="seconds") if (now or datetime.now(UTC)) < upcoming else None
+    now = now if isinstance(now, datetime) else datetime.now(UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    if moment > now + timedelta(hours=1):
+        return None  # a future stamp is corrupt, not a 24h+ lockout
+    upcoming = moment + EVERY
+    return upcoming.isoformat(timespec="seconds") if now < upcoming else None
 
 
 def due(now=None):
     current = settings()
     if not current["on"]:
         return False
-    now = now or datetime.now(UTC)
-    return not current["last"] or now - datetime.fromisoformat(current["last"]) >= EVERY
+    now = now if isinstance(now, datetime) else datetime.now(UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    moment = _stamp(current["last"])
+    if not moment or moment > now + timedelta(hours=1):
+        return True
+    return now - moment >= EVERY
 
 
 def main():

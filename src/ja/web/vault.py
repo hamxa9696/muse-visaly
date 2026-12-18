@@ -84,8 +84,10 @@ def _kb():
     if not path.is_file() or path.is_symlink():
         return {}
     try:
-        kb = yaml.safe_load(path.read_text("utf-8"))
-    except (OSError, yaml.YAMLError):
+        from ..writer import kb as kbmod  # noqa: PLC0415
+
+        kb = kbmod.load_capped(path)  # 5 MB + anchor-expansion cap
+    except (OSError, ValueError, yaml.YAMLError):
         return {}
     if not isinstance(kb, dict):
         return {}

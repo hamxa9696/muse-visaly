@@ -16,16 +16,25 @@ body.options { max-width: 600px; margin: 0 auto; padding: 22px 18px 40px; }
 /* logo + wordmark on the app's navy, like the panel header */
 header.brand { display: flex; align-items: center; gap: 11px;
   padding: 14px 16px; color: #fff; border-radius: 18px;
-  background: linear-gradient(135deg, #06283a, #0b3b4a 60%, #0d9488);
+  background: linear-gradient(135deg, #06283a, #0b3b4a 60%, #0f766e);
   box-shadow: 0 1px 2px rgb(6 40 58 / .04), 0 12px 32px -12px rgb(6 40 58 / .35); }
 header.brand img { width: 40px; height: 40px; border-radius: 11px; flex: none; }
 body.popup header.brand img { width: 34px; height: 34px; border-radius: 9px; }
-header.brand .wordmark b { display: block; font-size: 19px; line-height: 1.1;
+header.brand .wordmark h1 { display: block; margin: 0; font-size: 19px; line-height: 1.1;
   letter-spacing: -0.01em; color: #fff; }
-header.brand .sub { display: block; font-size: 11.5px; color: #99f6e4; }
+header.brand .sub { display: block; font-size: 11.5px; color: #ccfbf1; }
 #build { margin-left: auto; font-size: 13px; font-weight: 700; color: #06283a;
   background: #99f6e4; border-radius: 999px; padding: 5px 11px;
-  white-space: nowrap; }
+  /* never clipped by the popup edge: the pill wraps instead */
+  min-width: 0; white-space: normal; overflow-wrap: anywhere;
+  text-align: center; line-height: 1.25; }
+body.popup header.brand { flex-wrap: wrap; }
+body.popup #build { margin-left: 45px; font-size: 12px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; }
+details > summary { min-height: 44px; display: flex; align-items: center;
+  cursor: pointer; font-weight: 600; color: #06283a; }
+.banner:focus-visible { outline: 2px solid rgb(13 148 136 / .7); outline-offset: 2px; }
 .lede { color: #334155; margin: 16px 4px 0; }
 
 .card { background: #fff; border: 1px solid rgb(6 40 58 / .07);

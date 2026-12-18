@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ago, useApi } from "../api";
-import { Empty, Spinner, StatusBadge, flag } from "./ui";
+import { Empty, LoadError, Spinner, StatusBadge, flag } from "./ui";
 
 export type SentApp = {
   application_id: string; title: string; company: string; status: string; updated_at: string | null;
@@ -9,14 +9,16 @@ export type SentApp = {
 };
 
 export const useSent = (every = 8000) => {
-  const { data, loading } = useApi<{ applications: SentApp[] }>("/applications", every);
-  return { sent: (data?.applications ?? []).filter((a) => a.section === "sent"), loading: loading && !data };
+  const { data, loading, error, reload } = useApi<{ applications: SentApp[] }>("/applications", every);
+  return { sent: (data?.applications ?? []).filter((a) => a.section === "sent"),
+    loading: loading && !data, error: data ? null : error, reload };
 };
 
 /** Every application that reached an employer, newest first. */
 export default function Submitted() {
-  const { sent, loading } = useSent();
-  if (loading) return <div className="grid h-64 place-items-center"><Spinner /></div>;
+  const { sent, loading, error, reload } = useSent();
+  if (loading) return <div className="grid h-64 place-items-center"><Spinner label="Loading submitted applications" /></div>;
+  if (error) return <LoadError title="Visaly could not load your submitted applications" error={error} onRetry={reload} />;
   if (!sent.length) return <Empty title="Nothing submitted yet">Applications show here the moment the employer's page confirms them, whether Visaly sent them or you pressed Submit yourself.</Empty>;
   const rows = [...sent].sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
   return (

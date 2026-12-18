@@ -50,7 +50,9 @@ def fetch(url, accept="application/json"):
 
 # --- robots.txt ----------------------------------------------------------------------------
 
-_robots = {}
+_robots = {}  # host -> (rules or None, fetched_at, ttl)
+ROBOTS_TTL = 3600  # a read robots.txt is re-read hourly
+ROBOTS_RETRY_TTL = 60  # a transient failure denies briefly, never for ever
 
 
 def robots_rules(text, agent="visaly"):
@@ -95,14 +97,27 @@ def allowed(url, get=None):
     host = parts.hostname
     if not host or parts.scheme != "https":
         return False
-    if host not in _robots:
+    cached = _robots.get(host)
+    # Legacy plain entries (tests seeding the cache) count as fresh.
+    if cached is not None and not isinstance(cached, tuple):
+        cached = (cached, time.time(), ROBOTS_TTL)
+        _robots[host] = cached
+    if cached is None or time.time() - cached[1] >= cached[2]:
         try:
-            _robots[host] = robots_rules((get or fetch)(f"https://{host}/robots.txt", "text/plain"))
+            rules = robots_rules((get or fetch)(f"https://{host}/robots.txt", "text/plain"))
+            _robots[host] = (rules, time.time(), ROBOTS_TTL)
         except HTTPError as error:
-            _robots[host] = [] if 400 <= error.code < 500 else None
+            if error.code == 429 or error.code == 408:
+                # Rate-limited/timed out: that is "come back later",
+                # never permission to crawl, and never cached for ever.
+                _robots[host] = (None, time.time(), ROBOTS_RETRY_TTL)
+            elif 400 <= error.code < 500:
+                _robots[host] = ([], time.time(), ROBOTS_TTL)
+            else:
+                _robots[host] = (None, time.time(), ROBOTS_RETRY_TTL)
         except (URLError, ValueError, TimeoutError, OSError):
-            _robots[host] = None
-    rules = _robots[host]
+            _robots[host] = (None, time.time(), ROBOTS_RETRY_TTL)
+    rules = _robots[host][0]
     if rules is None:
         return False
     return robots_match(rules, parts.path + (f"?{parts.query}" if parts.query else ""))

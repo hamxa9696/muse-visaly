@@ -18,7 +18,10 @@ timestamps only, in the candidate's own folder.
 
 import json
 import os
+import secrets
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -184,16 +187,55 @@ def _load(folder):
         return {}
 
 
+_LOCK = threading.Lock()
+
+
+@contextmanager
+def _locked(folder):
+    """One pacing read-modify-write at a time, across threads and
+    processes: concurrent claims used to read the same state, both
+    claim the host, and the second save lost the first."""
+    with _LOCK:
+        handle = None
+        try:
+            path = Path(folder) / ".worker-pacing.lock"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handle = open(path, "a+")  # noqa: SIM115
+            deadline = time.time() + 10
+            while True:
+                try:
+                    if os.name == "nt":
+                        import msvcrt  # noqa: PLC0415
+
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl  # noqa: PLC0415
+
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.time() >= deadline:
+                        break  # proceed: pacing must not deadlock a fill
+                    time.sleep(0.02)
+            yield
+        finally:
+            if handle is not None:
+                handle.close()
+
+
 def _save(folder, data):
     path = _state_path(folder)
     path.parent.mkdir(parents=True, exist_ok=True)
-    previous = os.umask(0o077)
+    temporary = path.with_name(
+        f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp")
     try:
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", "utf-8")
+        fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(data, indent=1, sort_keys=True) + "\n")
         temporary.replace(path)
     finally:
-        os.umask(previous)
+        temporary.unlink(missing_ok=True)
 
 
 def due_in(folder, url, now=None):
@@ -219,32 +261,38 @@ def due_in(folder, url, now=None):
 
 
 def claim(folder, url, now=None):
-    """Take the host's one slot. Returns wait seconds (0 = claimed)."""
-    wait = due_in(folder, url, now)
-    if wait or not folder:
-        return wait
+    """Take the host's one slot. Returns wait seconds (0 = claimed).
+    The due check and the claim are one locked step, so exactly one
+    concurrent caller wins the host."""
+    if not folder:
+        return 0
     host = host_of(url)
     if not host:
         return 0
     now = time.time() if now is None else now
-    data = _load(folder)
-    entry = data.setdefault(host, {})
-    entry["last_started"] = now
-    entry["in_flight"] = now
-    entry["starts"] = int(entry.get("starts") or 0) + 1
-    _save(folder, data)
-    return 0
+    with _locked(folder):
+        wait = due_in(folder, url, now)
+        if wait:
+            return wait
+        data = _load(folder)
+        entry = data.setdefault(host, {})
+        entry["last_started"] = now
+        entry["in_flight"] = now
+        entry["starts"] = int(entry.get("starts") or 0) + 1
+        _save(folder, data)
+        return 0
 
 
 def release(folder, url, now=None):
     if not folder:
         return
     host = host_of(url)
-    data = _load(folder)
-    if host in data:
-        data[host].pop("in_flight", None)
-        data[host]["last_finished"] = time.time() if now is None else now
-        _save(folder, data)
+    with _locked(folder):
+        data = _load(folder)
+        if host in data:
+            data[host].pop("in_flight", None)
+            data[host]["last_finished"] = time.time() if now is None else now
+            _save(folder, data)
 
 
 def note_warning(folder, url, *, blocked=False, kind="", headers=None,
@@ -257,17 +305,18 @@ def note_warning(folder, url, *, blocked=False, kind="", headers=None,
     if not host:
         return None
     now = time.time() if now is None else now
-    data = _load(folder)
-    entry = data.setdefault(host, {})
-    entry["warnings"] = int(entry.get("warnings") or 0) + 1
-    base = 15 * 60 if blocked else 5 * 60
-    delay = min(24 * 3600, base * 2 ** (entry["warnings"] - 1))
-    entry["blocked_until"] = now + delay
-    if blocked:
-        entry["walker_blocked"] = True
-        entry["walker_blocked_until"] = now + WALKER_BLOCK_KEEP
-    entry.pop("in_flight", None)
-    _save(folder, data)
+    with _locked(folder):
+        data = _load(folder)
+        entry = data.setdefault(host, {})
+        entry["warnings"] = int(entry.get("warnings") or 0) + 1
+        base = 15 * 60 if blocked else 5 * 60
+        delay = min(24 * 3600, base * 2 ** (entry["warnings"] - 1))
+        entry["blocked_until"] = now + delay
+        if blocked:
+            entry["walker_blocked"] = True
+            entry["walker_blocked_until"] = now + WALKER_BLOCK_KEEP
+        entry.pop("in_flight", None)
+        _save(folder, data)
     if blocked:
         try:
             from . import structure

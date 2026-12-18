@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, Suspense, lazy, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Link, Navigate, RouterProvider } from "react-router-dom";
 import "./index.css";
@@ -11,16 +11,31 @@ if (/Windows/i.test(navigator.userAgent)) document.documentElement.classList.add
 import Gate from "./components/Gate";
 import Layout from "./components/Layout";
 import { ToastProvider } from "./components/ui";
-import Activity from "./pages/Activity";
-import ApplicationDetail from "./pages/ApplicationDetail";
-import Applications from "./pages/Applications";
-import Documents from "./pages/Documents";
-import Jobs from "./pages/Jobs";
-import Profile from "./pages/Profile";
-import Replies from "./pages/Replies";
-import Settings from "./pages/Settings";
-import Strategy from "./pages/Strategy";
 import Today from "./pages/Today";
+import { Spinner } from "./components/ui";
+
+// Pages load on first visit, not all in the first bundle: Today (the
+// landing page) is eager, the rest split into their own chunks. Each
+// lazy component is created once, here, so renders never remount it.
+const lazyPage = (load: () => Promise<{ default: ComponentType }>) => {
+  const Page = lazy(load);
+  return function LazyPage() {
+    return (
+      <Suspense fallback={<div className="grid h-64 place-items-center"><Spinner label="Loading this page" /></div>}>
+        <Page />
+      </Suspense>
+    );
+  };
+};
+const Jobs = lazyPage(() => import("./pages/Jobs"));
+const Applications = lazyPage(() => import("./pages/Applications"));
+const ApplicationDetail = lazyPage(() => import("./pages/ApplicationDetail"));
+const Replies = lazyPage(() => import("./pages/Replies"));
+const Activity = lazyPage(() => import("./pages/Activity"));
+const Documents = lazyPage(() => import("./pages/Documents"));
+const Profile = lazyPage(() => import("./pages/Profile"));
+const Strategy = lazyPage(() => import("./pages/Strategy"));
+const Settings = lazyPage(() => import("./pages/Settings"));
 
 /** A page that does not exist, or a part of the app that failed: a way back, never a stack trace. */
 function Lost({ broke }: { broke?: boolean }) {

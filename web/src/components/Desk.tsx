@@ -2,7 +2,7 @@ import {
   Check, CheckCheck, CircleSlash, Clock, Copy, ExternalLink, FolderOpen, FileText, HelpCircle, KeyRound, ListChecks, Loader2, Mail,
   MousePointerClick, Pause, Play, RotateCw, SearchCheck, ShieldAlert,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ago, api, useApi } from "../api";
 import { Empty, LoadError, Spinner, flag, folderApp, onWindows, statusLabel, useToast } from "./ui";
@@ -61,6 +61,15 @@ const ICON: Record<Code, typeof Check> = {
   email: Mail, confirm: SearchCheck, sent: Check, sent_you: CheckCheck, skipped: CircleSlash,
 };
 
+/** A <details> whose starting state is set once, on mount: polling
+ *  re-renders must never snap it open or shut under the person. */
+function OnceDetails({ startOpen, className, children }:
+  { startOpen: boolean; className?: string; children: React.ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => { if (ref.current) ref.current.open = startOpen; }, []); // eslint-disable-line
+  return <details ref={ref} className={className}>{children}</details>;
+}
+
 /** The status code of a row: one colour and one short label, the same everywhere. */
 function CodeChip({ code, view }: { code: Code; view: DeskView }) {
   const { label, tone } = view.codes[code];
@@ -98,7 +107,7 @@ function Steps({ view, row }: { view: DeskView; row: NowRow }) {
       {view.steps.map((s, i) => (
         <li key={s.id} className="flex items-center gap-1.5" aria-current={i === at ? "step" : undefined}>
           {i > 0 && <span className={`h-px w-5 ${i <= at ? "bg-teal-500/70" : "bg-teal-900/15"}`} />}
-          <span className={`grid size-5 place-items-center rounded-full text-[10.5px] font-semibold ${i < at ? "bg-emerald-500 text-white" : i === at ? "bg-deep text-white" : "bg-teal-900/[.07] text-muted"}`}>
+          <span className={`grid size-5 place-items-center rounded-full text-[10.5px] font-semibold ${i < at ? "bg-emerald-700 text-white" : i === at ? "bg-deep text-white" : "bg-teal-900/[.07] text-muted"}`}>
             {i < at ? <Check className="size-3" strokeWidth={3} /> : i + 1}
           </span>
           <span className={i === at ? "font-semibold text-ink" : i < at ? "text-ink/70" : "text-muted"}>{s.label}</span>
@@ -145,7 +154,7 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
   };
   return (
     <section aria-label="Pre-submit check" className="mt-4 border-t border-line pt-3">
-      <div key={trust.fingerprint} aria-live="polite">
+      <div key={trust.fingerprint}>
         <p className={`text-[13.5px] font-semibold ${trust.ready ? "text-emerald-800" : "text-amber-900"}`}>
           {trust.headline}
         </p>
@@ -171,7 +180,7 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
         </ul>
       )}
       {trust.groups.map((g) => (
-        <details key={g.key} className="group mt-2" open={!g.collapsed && g.key === "check-first"}>
+        <OnceDetails key={g.key} className="group mt-2" startOpen={!g.collapsed && g.key === "check-first"}>
           <summary className="cursor-pointer list-none text-[12.5px] font-semibold text-ink/80 focus-visible:outline-2 focus-visible:outline-teal-700">
             {g.label} ({g.count})<span className="ml-2 font-normal text-teal-700 group-open:hidden">Show</span>
           </summary>
@@ -206,7 +215,7 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
                   className="btn btn-ghost h-8 shrink-0 px-2.5 text-xs" aria-label={`Edit the answer to ${item.label}`}>Edit</button>
               </li>))}
           </ul>
-        </details>
+        </OnceDetails>
       ))}
       <button onClick={saveExport} className="mt-3 h-9 rounded-xl px-2.5 text-[13px] font-medium text-teal-700 hover:underline">
         Keep a copy of this check (.md)
@@ -266,11 +275,11 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
       <p className="mt-1 max-w-[70ch] text-[13.5px] leading-relaxed text-ink/75">{row.todo}</p>
       {row.status && (
         <div className="mt-3 border-t border-line pt-3">
-          <p className="text-[13px] leading-relaxed text-ink/80" aria-live="polite">
+          <p className="text-[13px] leading-relaxed text-ink/80">
             <span className="font-semibold">{row.status.headline}.</span> {row.status.detail}
           </p>
           {row.status.parked.length > 0 && (
-            <details className="group mt-2" open={row.status.parked_count <= 5}>
+            <OnceDetails className="group mt-2" startOpen={row.status.parked_count <= 5}>
               <summary className="cursor-pointer list-none text-[12.5px] font-semibold text-amber-800">
                 Left for you ({row.status.parked_count})
                 <span className="ml-2 font-normal text-teal-700 group-open:hidden">Show grouped reasons</span>
@@ -283,7 +292,7 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
                   </li>
                 ))}
               </ul>
-            </details>
+            </OnceDetails>
           )}
         </div>
       )}
@@ -353,8 +362,13 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
         </details>
       )}
       <TrustCheck row={row} reload={reload} />
+      {first === "answer" && !answered && (
+        <p id={`save-why-${row.app_id}`} className="mt-3 text-[13px] font-medium text-amber-800">
+          Write an answer above, then Save answers lights up.</p>)}
       <div className="mt-4 flex flex-wrap items-center gap-2.5">
-        {first && <button onClick={() => act(first)} disabled={!!busy || (first === "open" && filling) || (first === "answer" && !answered)} className="btn btn-primary h-10 px-4">
+        {first && <button onClick={() => act(first)} disabled={!!busy || (first === "open" && filling) || (first === "answer" && !answered)}
+          aria-describedby={first === "answer" && !answered ? `save-why-${row.app_id}` : undefined}
+          className="btn btn-primary h-10 px-4">
           {busy === first || (first === "open" && filling) ? <Loader2 className="size-4 animate-spin" /> : first === "retry" ? <RotateCw className="size-4" /> : first === "sent" ? <Check className="size-4" /> : <ExternalLink className="size-4" />}{label[first]}
         </button>}
         {rest.map((a) => (
@@ -412,7 +426,9 @@ export default function Desk() {
     : <div className="grid h-64 place-items-center"><Spinner className="size-5" label="Loading your applications" /></div>;
   const { now, needs_you: needs, sent, skipped, run, counts } = view;
   if (!run && !now.length && !needs.length && !sent.length) {
-    return <Empty title="Nothing is being applied to yet">Pick a batch under Find jobs and press Apply. Each application then shows here, step by step.</Empty>;
+    return <Empty title="Nothing is being applied to yet"
+      action={<Link to="/jobs" className="btn btn-primary">Find jobs and pick a batch</Link>}>
+      Pick a batch under Find jobs and press Apply. Each application then shows here, step by step.</Empty>;
   }
   const control = async (path: string) => { try { await api(path, {}); reload(); } catch (e) { toast((e as Error).message, "error"); reload(); } };
   const takeBack = async (row: SentRow) => {
@@ -469,7 +485,7 @@ export default function Desk() {
                 {current.since && <span className="text-xs text-faint">started {ago(current.since)}</span>}
               </div>
               <div className="mt-4"><Steps view={view} row={current} /></div>
-              <p className="mt-3.5 flex items-center gap-2 text-[13.5px] text-ink/80" aria-live="polite">
+              <p className="mt-3.5 flex items-center gap-2 text-[13.5px] text-ink/80">
                 <span className="relative flex size-2"><span className="absolute inset-0 animate-ping rounded-full bg-teal-400 motion-reduce:hidden" /><span className="relative size-2 rounded-full bg-teal-500" /></span>
                 {current.progress || "Starting…"}
               </p>

@@ -619,22 +619,42 @@ def export_pack(folder, now=None):
 
 
 def export_preview(folder, now=None):
+    """Exactly what would leave, named before it leaves: every host, every
+    date, and the honest limits of a hash. A wording hash can be guessed
+    back by trying likely question wordings (a dictionary attack), and a
+    host list shows where the candidate has applied; the candidate sees
+    both, in full, before choosing to export."""
     pack = export_pack(folder, now=now)
     counts = {}
     for entry in pack["entries"]:
         counts[entry["kind"]] = counts.get(entry["kind"], 0) + 1
+    hosts = sorted({entry["host"] for entry in pack["entries"] if entry.get("host")})
+    dates = sorted({entry["last_verified"] for entry in pack["entries"]
+                    if entry.get("last_verified")})
+    lines = [
+        (f"{len(pack['entries'])} structure "
+         f"{'lesson' if len(pack['entries']) == 1 else 'lessons'} would leave "
+         f"your computer: {counts.get('question_kind', 0)} question wordings "
+         f"(as hashes, not words), {counts.get('kit_driver', 0)} control kits, "
+         f"{counts.get('host_trait', 0)} site habits."),
+        ("No answers, names, email addresses, documents or job details "
+         "are in the pack. You save the file and share it yourself; "
+         "Visaly uploads nothing."),
+    ]
+    if hosts:
+        lines.append("These exact sites would be named in the pack, which "
+                     "shows where you have applied: " + ", ".join(hosts) + ".")
+    if dates:
+        lines.append("These exact last-verified dates would be in the pack: "
+                     + ", ".join(dates) + ".")
+    if counts.get("question_kind"):
+        lines.append("Warning: a question wording stored as a hash is not "
+                     "secret. Anyone with the pack can guess likely wordings "
+                     "and check them against the hashes to learn which "
+                     "questions you were asked.")
     return {"entries": len(pack["entries"]), "by_kind": counts,
-            "created": pack["created"],
-            "lines": [
-                (f"{len(pack['entries'])} structure "
-                f"{'lesson' if len(pack['entries']) == 1 else 'lessons'} would leave "
-                f"your computer: {counts.get('question_kind', 0)} question wordings "
-                f"(as hashes, not words), {counts.get('kit_driver', 0)} control kits, "
-                 f"{counts.get('host_trait', 0)} site habits."),
-                ("No answers, names, email addresses, documents or job details "
-                "are in the pack. You save the file and share it yourself; "
-                 "Visaly uploads nothing."),
-            ]}
+            "created": pack["created"], "hosts": hosts, "dates": dates,
+            "lines": lines}
 
 
 def forget_bundled(folder):
@@ -668,14 +688,16 @@ def import_pack(folder, data, now=None, provenance="imported"):
             raise ValueError("That pack file is too large to be a structure pack.")
         try:
             data = json.loads(bytes(data).decode("utf-8"))
-        except (ValueError, UnicodeDecodeError) as error:
+        except (ValueError, UnicodeDecodeError, RecursionError) as error:
             raise ValueError("That file is not a structure pack.") from error
     extra = {"database_version", "checksum", "sources"} if provenance == "bundled" else set()
     if not isinstance(data, dict) \
             or set(data) - {"format", "version", "created", "entries"} - extra \
             or data.get("format") != PACK_FORMAT:
         raise ValueError("That file is not a structure pack.")
-    if data.get("version") != PACK_VERSION:
+    version = data.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) \
+            or version != PACK_VERSION:
         raise ValueError("That pack was made by a different version of Visaly "
                          "and cannot be read safely.")
     given = data.get("entries")
@@ -685,7 +707,10 @@ def import_pack(folder, data, now=None, provenance="imported"):
     imported = merged = rejected = 0
     with transaction(folder) as connection:
         for raw in given:
-            entry = _clean_entry(raw)
+            try:
+                entry = _clean_entry(raw)
+            except RecursionError:
+                entry = None
             if entry is None:
                 rejected += 1
                 continue

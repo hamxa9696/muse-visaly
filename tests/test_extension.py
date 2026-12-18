@@ -257,7 +257,7 @@ class ExtensionTests(unittest.TestCase):
         for page in ("options.html", "popup.html"):
             html = (EXT / page).read_text("utf-8")
             self.assertIn('<img src="icons/icon128.png"', html)
-            self.assertIn("<b>Visaly</b>", html)
+            self.assertIn("<h1>Visaly</h1>", html)  # wordmark is the page heading
             self.assertIn('class="banner', html)
         # Icons are web/public/icon-512.png resized by build.py, never a
         # redrawn mark: regenerating from the source reproduces them.

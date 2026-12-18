@@ -224,6 +224,10 @@ def batches(size=None, per_company=None, any_role=None, place=None):
 def start_batch(ids, size=None, per_company=None, any_role=None, place=None):
     """Run exactly these jobs (one batch), in priority order within each country."""
     folder = state.folder()
+    # Consent first: the batch count and the queued read/write tasks
+    # used to be spent before start() refused for missing consent.
+    if not policy.auto_submit_enabled(folder):
+        raise PermissionError(policy.CONSENT_TEXT)
     missing = tasks.ready_to_apply()
     if missing:  # said once, before anything is queued, instead of every job failing on it
         raise ValueError("Before Visaly can apply, it still needs " + "; ".join(missing) + ".")
@@ -235,12 +239,12 @@ def start_batch(ids, size=None, per_company=None, any_role=None, place=None):
         raise ValueError("That batch has changed. Reload the page and start it again.")
     jobs_in = [j for j in chosen["jobs"] if not wanted or j["id"] in wanted]
     order = [c["country"] for c in chosen["countries"]]
-    fresh.save(folder, batch_size=plan["size"], per_company=plan["per_company"],
-               any_role=plan["any_role"], batches_done=plan["done"] + 1)
     from . import extract  # noqa: PLC0415
 
     with _lock:
         going = (load() or {}).get("status") == "running"
+    if going:
+        raise ValueError("A run is already going.")
     together = not going and policy.auto_submit_enabled(folder) and extract.cloud_host()
     if together:
         # queued first, in this order: one call reads every ad; each job is prepared from its
@@ -257,6 +261,9 @@ def start_batch(ids, size=None, per_company=None, any_role=None, place=None):
         tasks.add("write_ahead", f"batch-{chosen['number']}", {"ids": ids})
     out = start(per_country=min(30, len(jobs_in)), countries=order, program=len(jobs_in),
                 per_company=10, any_role=plan["any_role"], only=jobs_in, batch=chosen["number"])
+    # The batch is counted only once it actually started.
+    fresh.save(folder, batch_size=plan["size"], per_company=plan["per_company"],
+               any_role=plan["any_role"], batches_done=plan["done"] + 1)
     if together:
         with _lock:
             data = load()

@@ -45,7 +45,7 @@ export function StepTrack({ step, dark = false }: { step: Step; dark?: boolean }
           <li key={label} className="flex items-center gap-2" aria-current={now ? "step" : undefined}>
             {i > 0 && <span className={`h-px w-6 ${done || now ? (dark ? "bg-teal-200/70" : "bg-teal-500/60") : dark ? "bg-white/20" : "bg-teal-900/15"}`} />}
             <span className={`grid size-[22px] place-items-center rounded-full text-[11px] font-semibold transition-colors ${
-              done ? "bg-emerald-500 text-white" : now ? (dark ? "bg-white text-deep" : "bg-deep text-white") : dark ? "bg-white/10 text-white/60" : "bg-teal-900/[.07] text-muted"}`}>
+              done ? "bg-emerald-700 text-white" : now ? (dark ? "bg-white text-deep" : "bg-deep text-white") : dark ? "bg-white/10 text-white/60" : "bg-teal-900/[.07] text-muted"}`}>
               {done ? <Check className="size-3" strokeWidth={3} /> : i + 1}
             </span>
             <span className={now ? "font-semibold" : done ? "" : dark ? "text-white/55" : "text-muted"}>{label}</span>
@@ -62,12 +62,12 @@ export function FlowCard({ onFound }: { onFound?: () => void }) {
   const flow = useFlow();
   const { step, find, stats, run, yours } = flow;
   const was = useRef(false);
+  const posting = useRef(false);  // every hook before any early return
   useEffect(() => { if (was.current && step !== "finding") onFound?.(); was.current = step === "finding"; }, [step]); // eslint-disable-line
   if (!find || !stats) return flow.error
     ? <div className="mb-6"><LoadError error={flow.error} onRetry={flow.reload} /></div>
     : <div className="card mb-6 h-[196px] animate-pulse motion-reduce:animate-none" role="status" aria-label="Loading" />;
 
-  const posting = useRef(false);
   const post = async (body: object, note: string) => {
     if (posting.current) return;
     posting.current = true;

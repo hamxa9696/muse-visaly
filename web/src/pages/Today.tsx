@@ -46,7 +46,7 @@ export default function Today() {
 
   if (loading && !data) return <div className="grid h-64 place-items-center"><Spinner label="Loading today" /></div>;
   if (error && !data) return <LoadError error={error} onRetry={reload} />;
-  if (!data?.ready) return <Empty title="Let's set you up">Visaly needs your profile first. Finish set-up, or ask Claude Code or Codex to "set me up", to add your CV and details.</Empty>;
+  if (!data?.ready) return <Empty title="Let's set you up" action={<Link to="/documents" className="btn btn-primary">Add your documents</Link>}>Visaly needs your profile first. Finish set-up, or ask Claude Code or Codex to "set me up", to add your CV and details.</Empty>;
   if (!stats || !find) return flow.error
     ? <LoadError error={flow.error} onRetry={flow.reload} />
     : <div className="grid h-64 place-items-center"><Spinner label="Loading your numbers" /></div>;

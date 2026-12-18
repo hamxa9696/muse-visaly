@@ -205,7 +205,16 @@ globalThis.visalyFill = async (data) => {
     if (globalThis.visalySurvival) { globalThis.visalySurvival.stop('replaced'); }
   } else if (globalThis.visalyFilled) { return {again: true}; }
   var host = location.hostname;
-  if (!data.followed && data.site && host !== data.site && host.slice(-data.site.length - 1) !== '.' + data.site) {
+  var ATS_HOST = /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|recruitee\.com|teamtailor\.com|personio\.(de|com)|bamboohr\.com|jobvite\.com|breezy\.hr|pinpointhq\.com|myworkdayjobs\.com|icims\.com|workday\.com|successfactors\.(com|eu)|taleo\.net|oraclecloud\.com|join\.com|rippling\.com|gusto\.com|factorialhr\.com|softgarden\.io|onlyfy\.jobs)$/i;
+  var loopback = function (h) {
+    return ['localhost', '127.0.0.1', '::1', '[::1]'].indexOf(String(h || '').toLowerCase()) >= 0;
+  };
+  var siteOk = !data.site || host === data.site ||
+    (loopback(host) && loopback(data.site)) ||
+    host.slice(-data.site.length - 1) === '.' + data.site ||
+    (data.allowed_hosts || []).indexOf(host) >= 0 ||
+    (data.followed && ATS_HOST.test(host));
+  if (!siteOk) {
     note(['Nothing was filled in.', 'These answers are for ' + (data.company || 'another employer') +
       ', not for this page.'], 'warn');
     return {ok: false, why: 'This page is not the employer\'s form.'};
@@ -1147,20 +1156,26 @@ globalThis.visalyFill = async (data) => {
     for (var x = el, i = 0; x && i < 12; i += 1) {
       var root = x.getRootNode && x.getRootNode();
       var own = x.shadowRoot ? String(x.shadowRoot.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50) : '';
-      lines.push([x.tagName, String(x.className && x.className.baseVal === undefined ? x.className : '').slice(0, 30),
-        x.getAttribute && (x.getAttribute('label') || x.getAttribute('aria-labelledby') || x.getAttribute('aria-label') || ''),
-        String(x.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 50), own ? 'shadow:' + own : ''].join('~'));
+      lines.push([x.tagName, String(x.className && x.className.baseVal === undefined ? x.className : '')
+        .replace(/[^a-zA-Z0-9 _-]/g, '').slice(0, 30),
+        x.getAttribute && x.getAttribute('role') || '', own ? 'shadow' : ''].join('~'));
       x = x.parentElement || (root instanceof ShadowRoot ? root.host : null);
     }
     var attrs = function (x) {
-      return x && x.attributes ? [].slice.call(x.attributes).filter(function (a) { return a.name !== 'style'; })
-        .map(function (a) { return a.name + '=' + String(a.value).slice(0, 40); }).join(',') : '';
+      var safe = ['type', 'role', 'name', 'id', 'class', 'autocomplete',
+        'aria-required', 'required', 'disabled', 'readonly', 'maxlength'];
+      return x && x.attributes ? [].slice.call(x.attributes)
+        .filter(function (a) { return safe.indexOf(a.name) >= 0; })
+        .map(function (a) {
+          return a.name + '=' + String(a.value).replace(/[^a-zA-Z0-9 _-]/g, '')
+            .slice(0, 40);
+        }).join(',') : '';
     };
     var root0 = el.getRootNode && el.getRootNode();
     trace('shape-box', attrs(el).slice(0, 400));
     trace('shape-host', (root0 instanceof ShadowRoot ? root0.host.tagName + ' ' + attrs(root0.host) +
       ' | own: ' + String(root0.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120) : 'none').slice(0, 600));
-    trace('shape-above', textAbove(el) || '(nothing shown above)');
+    trace('shape-above', textAbove(el) ? 'words above' : '(nothing shown above)');
     trace('shape', lines.join(' > ').slice(0, 1500));
   };
   var shapesTraced = 0;
@@ -1371,8 +1386,41 @@ globalThis.visalyFill = async (data) => {
   var NEVER = /submit|\bsend\b|absenden|senden|verzenden|envoyer|enviar|invia/i;
   var sends = function (el) {
     return NEVER.test(words(el)) || NEVER.test(String(el.getAttribute('aria-label') || '')) ||
+      NEVER.test(String(el.getAttribute('title') || '')) ||
       (el.type === 'submit' && el.form &&
       !!el.form.querySelector('input:not([type=hidden]):not([type=submit]), textarea, select'));
+  };
+  var SUBMIT_LIKE = /\b(submit|send|complete|finish|confirm and (submit|send|apply)|review and (submit|send)|submit (your |the )?application|send (your |the )?application|complete (your |the )?application|finish (your |the )?application|apply now|absenden|senden|bewerbung absenden|envoyer|enviar|invia|verzenden)\b/i;
+  var submitLike = function (el) {
+    var said = [words(el), el.getAttribute('aria-label') || '',
+      el.getAttribute('title') || '', el.value || ''].join(' ');
+    return sends(el) || SUBMIT_LIKE.test(said) ||
+      ((el.type === 'submit' || el.type === 'image') && !!el.form);
+  };
+  var TALENT_POOL = /talent (pool|community|network)|future (opportunities|roles|vacancies|positions|openings)|keep (my|your|me) (details|data|information|application|cv|resume|profile)|retain (my|your) (details|data|information|application|cv|resume|profile)|job alerts?|marketing (emails?|messages?|communications?)|newsletter/i;
+  var PRIVACY_NOTICE = /(privacy|data protection|datenschutz|confidentialit\w*|ai|artificial intelligence)([- ]use)? (notice|policy|statement)|(processing|collection|use) of (my|your) (personal )?data/i;
+  var DECL_EXTRA = /terms( and conditions| of (use|service|employment))?|conditions of|background (check|screening|investigation)|drug (test|screening)|reference (check|checks)|truth|true and (complete|accurate)|accurate and complete|declaration|declare|certify|authori[sz]ation to|share (my|your) (data|details|information)|third part/i;
+  var DECL_SAY = /\bi (confirm|declare|agree|consent|certify|acknowledge|understand|authori[sz]e|accept)\b|\bby (submitting|applying|ticking|checking)\b|\b(confirm|declare|certify) that\b|legal(ly)? (agree|confirm|declare)|\bdeclaration\b|\bsignature\b|\bsign (below|here)\b/i;
+  var declarationKind = function (label) {
+    var text = String(label || '').replace(/\s+/g, ' ').trim();
+    if (!text) { return null; }
+    if (TALENT_POOL.test(text)) { return 'talent_pool'; }
+    if (PRIVACY_NOTICE.test(text) && !DECL_EXTRA.test(text)) { return 'privacy_notice'; }
+    if (DECL_SAY.test(text) || DECL_EXTRA.test(text)) {
+      if (/^\s*(are|do|does|did|have|has|will|would|can)\s+you\b/i.test(text) &&
+          !DECL_SAY.test(text)) { return null; }
+      return 'declaration';
+    }
+    return null;
+  };
+  var elLabel = function (el) {
+    if (!el) { return ''; }
+    var wrap = el.closest && el.closest('label');
+    var lab = el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+    return String((el.labels && el.labels[0] && el.labels[0].innerText) ||
+      (wrap && wrap.innerText) || (lab && lab.innerText) ||
+      el.getAttribute('aria-label') || el.getAttribute('title') || '')
+      .replace(/\s+/g, ' ').trim().slice(0, 300);
   };
   var DECLINE = ['reject all', 'reject', 'decline', 'decline all', 'deny', 'deny all', 'refuse all',
     'only necessary', 'necessary only', 'only essential', 'essential only',
@@ -1446,14 +1494,31 @@ globalThis.visalyFill = async (data) => {
   var textOf = function (n) {
     return String(n.innerText || '') + (n.shadowRoot ? ' ' + String(n.shadowRoot.textContent || '') : '');
   };
+  var BANNER_VETO = /declaration|i (confirm|declare|certify)|background (check|screening)|terms and conditions|information (provided|given) is (true|correct|accurate)|talent pool|consent to (a|the) (background|reference|drug)|criminal|convict/i;
+  var bannerBox = function (el) { return closestDeep(el, BANNER); };
+  var strongBanner = function (el) {
+    var box = bannerBox(el);
+    if (!box) { return false; }
+    var text = textOf(box);
+    if (BANNER_VETO.test(text.slice(0, 3000))) { return false; }
+    if (cmpOf(el)) { return /cookie|consent|datenschutz|privacy/i.test(text); }
+    var named = (box.id + ' ' + (typeof box.className === 'string' ? box.className : '') +
+      ' ' + (box.getAttribute('aria-label') || ''));
+    return /cookie|consent|gdpr|cmp|privacy-banner/i.test(named) && /cookie/i.test(text);
+  };
   var inBanner = function (el, strict) {
-    var about = strict ? /cookie/i : /cookie|consent|datenschutz|privacy|privacidad|confidentialit/i;
-    var box = closestDeep(el, BANNER);
-    if (box && (!strict || about.test(textOf(box) + box.id + box.className))) { return true; }
+    var box = bannerBox(el);
+    if (box && BANNER_VETO.test(textOf(box).slice(0, 3000))) { return false; }
+    if (strict) { return strongBanner(el); }
+    if (box && /cookie|consent|datenschutz|privacy|privacidad|confidentialit/i
+        .test(textOf(box) + box.id + box.className)) { return true; }
     for (var n = upOf(el), i = 0; n && i < 6; n = upOf(n), i += 1) {
       var text = textOf(n);
       if (text.length > 3000) { return false; }
-      if (about.test(text)) { return true; }
+      if (BANNER_VETO.test(text)) { return false; }
+      if (/cookie|consent|datenschutz|privacy|privacidad|confidentialit/i.test(text)) {
+        return true;
+      }
     }
     return false;
   };
@@ -1490,10 +1555,11 @@ globalThis.visalyFill = async (data) => {
   var turnOffOptional = function () {
     var off = 0;
     deepAll('input[type=checkbox], [role=switch], [role=checkbox]').forEach(function (el) {
-      if (!shown(el) || el.disabled || !inBanner(el, false)) { return; }
+      if (!shown(el) || el.disabled || !strongBanner(el)) { return; }
       var on = el.checked === true || el.getAttribute('aria-checked') === 'true';
       if (!on) { return; }
       var label = nameOf(el) + ' ' + words(el.closest('label, li, div') || el);
+      if (declarationKind(label)) { return; }  // never flip a declaration toggle
       if (NECESSARY.test(label) && !OPTIONAL.test(label)) { return; }
       el.click();
       off += 1;
@@ -1510,7 +1576,7 @@ globalThis.visalyFill = async (data) => {
     });
     var no = buttons.filter(function (el) {
       var t = said(el);
-      return (DECLINE.indexOf(t) >= 0 || DECLINES.test(t)) && inBanner(el, false);
+      return (DECLINE.indexOf(t) >= 0 || DECLINES.test(t)) && strongBanner(el);
     })[0] || (managed && buttons.filter(function (el) { return KEEP.test(said(el)) && inBanner(el, true); })[0]);
     if (no) {
       if (managed) { turnOffOptional(); }
@@ -1721,12 +1787,29 @@ globalThis.visalyFill = async (data) => {
     }
     return false;
   };
-  var pressedEls = [];  // openers already pressed: the next-best is tried before one again
+  var pressedEls = [];  // openers already pressed: never the same one twice
+  var pressedLabels = [];
+  var finalPage = function () {
+    var text = (document.body.innerText || '').slice(0, 6000);
+    if (/\b(review|check|confirm)\b.{0,40}\b(application|answers|details|information|submission)\b|application summary|please review|review your application|final step|declaration/i
+        .test(text)) { return true; }
+    var progress = progressOf();
+    if (progress.total && progress.current && progress.current >= progress.total) {
+      return true;
+    }
+    return deepAll('input[type=checkbox]').some(function (el) {
+      return declarationKind(elLabel(el)) === 'declaration';
+    }) && deepAll('button, [role=button], input[type=submit]').some(submitLike);
+  };
   var opener = function () {
+    if (finalPage()) { return null; }
     var visible = controls(document).filter(function (el) {
       if (el.tagName === 'A' && !el.getAttribute('href') && el.getAttribute('role') !== 'button') { return false; }
       var box = el.getBoundingClientRect();
-      return box.width > 0 && box.height > 0 && !sends(el) && !namesOf(el).some(function (t) { return SHORTCUT.test(t); });
+      return box.width > 0 && box.height > 0 && !sends(el) &&
+        pressedEls.indexOf(el) < 0 &&
+        pressedLabels.indexOf(nameOf(el).slice(0, 120)) < 0 &&
+        !namesOf(el).some(function (t) { return SHORTCUT.test(t); });
     });
     var inDialog = function (el) { return !!el.closest('[role=dialog], dialog, [aria-modal=true]'); };
     var manual = visible.filter(function (el) { return namesOf(el).some(function (t) { return MANUAL.test(t); }); });
@@ -1737,7 +1820,8 @@ globalThis.visalyFill = async (data) => {
     visible.forEach(function (el) {
       var all = namesOf(el);
       var known = all.some(function (t) { return names.indexOf(t) >= 0; }) ||
-        (guidedLabel && (words(el) === guidedLabel || nameOf(el) === guidedLabel));
+        (guidedLabel && !submitLike(el) && !declarationKind(guidedLabel) &&
+         (words(el) === guidedLabel || nameOf(el) === guidedLabel));
       var variant = !known && all.some(function (t) { return STARTS.test(fold(t)); });
       if (!known && !variant) { return; }
       var score = known ? 100 : 60, href = el.tagName === 'A' ? String(el.href || '') : '';
@@ -1750,9 +1834,9 @@ globalThis.visalyFill = async (data) => {
       if (el.closest('nav, [role=navigation]')) { score -= 25; }
       if (/^mailto:/i.test(href)) { score -= 300; }  // email route: parked, never pressed
       if (elsewhere(el)) { score -= 300; }
-      if (score > 0) { scored.push({el: el, score: score, again: pressedEls.indexOf(el) >= 0 || tried.indexOf(nameOf(el).slice(0, 120)) >= 0}); }
+      if (score > 0) { scored.push({el: el, score: score}); }
     });
-    scored.sort(function (x, y) { return (x.again - y.again) || (y.score - x.score); });
+    scored.sort(function (x, y) { return y.score - x.score; });
     return scored.length ? scored[0].el : null;
   };
   var BOARDS = /^https:\/\/([a-z0-9-]+\.)*(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|recruitee\.com|teamtailor\.com|personio\.(de|com)|bamboohr\.com|jobvite\.com|breezy\.hr|pinpointhq\.com|myworkdayjobs\.com|icims\.com)\//i;
@@ -1767,10 +1851,13 @@ globalThis.visalyFill = async (data) => {
   var started = Date.now(), seen = false, presses = 0;
   var guidedLabel = '', guideAsks = 0, guiding = false, tried = [], lastPress = null, openedWith = null;
   var pressable = function () {
+    if (finalPage()) { return []; }
     return controls(document).filter(function (el) {
       if (el.tagName === 'A' && !el.getAttribute('href') && el.getAttribute('role') !== 'button') { return false; }
       var box = el.getBoundingClientRect(), t = nameOf(el);
-      return box.width > 0 && box.height > 0 && t && t.length <= 120 && !sends(el) && !SHORTCUT.test(t) &&
+      return box.width > 0 && box.height > 0 && t && t.length <= 120 && !sends(el) &&
+        !submitLike(el) && !declarationKind(t) && !SHORTCUT.test(t) &&
+        pressedEls.indexOf(el) < 0 && pressedLabels.indexOf(t.slice(0, 120)) < 0 &&
         !inBanner(el, false);
     });
   };
@@ -1856,6 +1943,9 @@ globalThis.visalyFill = async (data) => {
           lastPress = {label: nameOf(button).slice(0, 120), ai: !!guidedLabel && nameOf(button) === guidedLabel};
           if (tried.indexOf(lastPress.label) < 0) { tried.push(lastPress.label); }
           if (pressedEls.indexOf(button) < 0) { pressedEls.push(button); }
+          if (pressedLabels.indexOf(lastPress.label) < 0) {
+            pressedLabels.push(lastPress.label);
+          }
           note(['Opening the application form\u2026'], 'ok');
           if (button.tagName === 'A' && button.target === '_blank' && /^https?:/.test(button.href)) {
             location.assign(button.href);  // a browser blocks a new tab nobody clicked for
@@ -1923,10 +2013,10 @@ globalThis.visalyFill = async (data) => {
     var kind = gateKind();
     note(SAY[kind] || SAY[fields], 'warn');
     await ask('/done', {app: data.app, result: {ok: false, signin: true, gate: fields === 'signin' ? false : fields, gate_kind: kind, host: location.hostname}});
-    var until = Date.now() + (data.signin_wait || 30 * 60) * 1000;
+    var gateUntil = Date.now() + (data.signin_wait || 30 * 60) * 1000;
     var gateSince = Date.now(), beatAt = 0, gone = false, saidHour = false,
       saidGone = false, expired = false;
-    while (Date.now() < until && gated()) {
+    while (Date.now() < gateUntil && gated()) {
       var waitedFor = Date.now() - gateSince;
       await quiet(0, 120, waitedFor < 5 * 60 * 1000 ? 1500
         : waitedFor < 30 * 60 * 1000 ? 5000 : 15000);
@@ -1936,7 +2026,7 @@ globalThis.visalyFill = async (data) => {
         if (beat && (beat.state === 'expired' || beat.state === 'done')) {
           expired = beat.state === 'expired'; gone = true; break;
         }
-        if (beat && beat.expires_in) { until = Date.now() + beat.expires_in * 1000; }
+        if (beat && beat.expires_in) { gateUntil = Date.now() + beat.expires_in * 1000; }
         if (!beat && !saidGone) {  // helper/server not answering: say so, never green
           saidGone = true;
           note(['Visaly\u2019s helper is not connected.',
@@ -1956,7 +2046,7 @@ globalThis.visalyFill = async (data) => {
         }
       }
     }
-    if (gone || Date.now() >= until) {
+    if (gone || Date.now() >= gateUntil) {
       if (expired) {
         note(['This wait has expired.',
           'Visaly waited a week and has stopped watching this form. Your ' +
@@ -1991,7 +2081,7 @@ globalThis.visalyFill = async (data) => {
     globalThis.visalyFilled = false;
     var blockKind = blockedKind() || 'firewall';
     var BLOCK_SAY = {
-      firewall: 'This site\u2019s security turned Visaly away. Visaly does not try to get past a block.',
+      firewall: 'This site\u2019s security refused Visaly\u2019s browser. Visaly does not try to get past a block: open the job in your own browser and Visaly fills it in with you there.',
       account_restricted: 'This site has restricted your account. Visaly has stopped here so it does not make things worse.',
       rate_limit: 'This site asked Visaly to slow down. Visaly is waiting longer between visits instead of pushing.',
       slow_down: 'This site asked for an extra check or a slower pace. Visaly is spacing its visits out.'
@@ -2105,12 +2195,13 @@ globalThis.visalyFill = async (data) => {
     accountConfirmed = true;
   }
   var answers = {};
-  var NEVER_FIELD = /password|passcode|pass code|\bpin\b|\botp\b|one[- ]time (code|passcode|password)|verification code|security code|authentication code|confirmation code|access code|login code|two[- ]factor|2fa|authenticator|captcha|robot check|enter the code|code (was )?(sent|emailed|texted)|\bassessment\b|\btests?\b|\bcoding\b|work sample|case study|\bexam\b|\bquiz\b/i;
+  var writing = false;  // Visaly is writing a box itself (its insertText is trusted)
+  var NEVER_FIELD = /password|passphrase|pass phrase|passwort|kennwort|mot de passe|contrase\w*a|senha|wachtwoord|passcode|pass code|\bpin\b|\botp\b|\bmfa\b|one[- ]time (code|passcode|password|pin)|verification code|security code|authentication code|auth code|confirmation code|access code|login code|sign[- ]in code|two[- ]factor|multi[- ]factor|authenticator|recovery (code|key)|backup (code|key)|sms (code|verification)|(email|e mail|text message|mobile) (verification )?(code|otp|pin)|security (answer|question)|secret (answer|question)|mother s maiden|maiden name|captcha|robot check|enter the code|code (was )?(sent|emailed|texted)|codice di verifica|best\w*tigungscode|sicherheitscode|\bassessment\b|\btests?\b|\bcoding\b|work sample|case study|\bexam\b|\bquiz\b/i;
   var neverField = function (label, f) {
     var spaced = String(label || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
     if (NEVER_FIELD.test(spaced)) { return true; }
     if (f && (f.type === 'password' ||
-        /one-time-code|current-password|new-password/i.test(
+        /one-time-code|current-password|new-password|passphrase|passwort|\botp\b|\bmfa\b|(verification|recovery|backup|sms|email|security)[-_ ]?(code|answer|question)/i.test(
           String(f.auto || '') + ' ' + String(f.code || '')))) { return true; }
     return false;
   };
@@ -2267,7 +2358,7 @@ globalThis.visalyFill = async (data) => {
     var pa = polarity(a), po = polarity(o);
     return (!pa || !po || pa === po) && negated(a) === negated(o);
   };
-  var bestOption = function (options, answer) {
+  var bestOption = function (options, answer, label) {
     var want = key(answer);
     if (!want) { return -1; }
     var choices = (options || []).map(function (o, i) { return {i: i, k: key(o), skip: placeholder(o)}; })
@@ -2286,10 +2377,16 @@ globalThis.visalyFill = async (data) => {
     var variants = [want].concat(group && group !== SAME[0] && group !== SAME[1]
       ? group.filter(function (v) { return v !== want; }) : []);
     var starts = [];
-    var consequential = /\b(agree|consent|confirm|declare|certify|acknowledge|accept|terms|sponsor\w*|visa|authori\w*|eligible|right to work|convict\w*|criminal)\b/;
+    var consequential = /\b(agree|consent|confirm|declare|certify|acknowledge|accept|terms)\b/;
+    var topics = /\b(sponsor\w*|visa|authori\w*|eligible|right to work|convict\w*|criminal)\b/g;
+    var asked = key(label || '');
     choices.forEach(function (c) {
       if (['yes', 'no', 'y', 'n'].indexOf(want) >= 0 &&
-          c.k.split(' ').length > 3 && consequential.test(c.k)) { return; }
+          c.k.split(' ').length > 3 &&
+          (consequential.test(c.k) ||
+           (c.k.match(topics) || []).some(function (topic) {
+             return asked.indexOf(topic.slice(0, 6)) < 0;
+           }))) { return; }
       variants.forEach(function (v) { if (c.k.indexOf(v + ' ') === 0 && agree(want, c.k)) { starts.push(c.i); } });
     });
     if (starts.length) { return one(starts); }
@@ -2321,17 +2418,12 @@ globalThis.visalyFill = async (data) => {
       var k = key(choice);
       if (!k || !w) { return false; }
       if (k === w) { return true; }
-      if (k.indexOf(w + ' ') === 0 && agree(w, k) &&
-          !(['yes', 'no', 'y', 'n'].indexOf(w) >= 0 && k.split(' ').length > 3 &&
-            /\b(agree|consent|confirm|declare|certify|acknowledge|accept|terms|sponsor\w*|visa|authori\w*|eligible|right to work|convict\w*|criminal)\b/.test(k))) {
-        return true;
-      }
-      if (bestOption([choice], want) === 0) { return true; }
+      if (bestOption([choice], want, label) === 0) { return true; }
       if (degree && degreeFits(choice, want)) { return true; }
       if (edu && w.length > 5 && k.indexOf(w) >= 0) { return true; }
       return want.length > 12 && k.split(' ').length <= 3 && (w + ' ').indexOf(k + ' ') === 0 && agree(w, k);
     };
-    fits.want = want;  // choose() takes the best of the choices shown (bestOption) first
+    fits.want = want; fits.label = label;  // choose() takes the best of the choices shown (bestOption) first
     return fits;
   };
   var seenIn = function (el, items) {
@@ -2353,14 +2445,14 @@ globalThis.visalyFill = async (data) => {
       } else if (el.getAttribute('aria-expanded') !== 'true') { el.click(); }
       var choices = await settled(el, typing && tries[i] ? 3000 : 1200, before, function (items) {
         var said = items.map(words);
-        return (fits.want !== undefined && bestOption(said, fits.want) >= 0) || said.some(fits);
+        return (fits.want !== undefined && bestOption(said, fits.want, fits.label) >= 0) || said.some(fits);
       });
       seenIn(el, choices);
       if (choices.length) { offered = true; }
-      if (!choices.some(function (o) { return fits(words(o)) || (fits.want !== undefined && bestOption([words(o)], fits.want) >= 0); })) {
-        trace('pick-none', String(tries[i]).slice(0, 60) + ' | ' + choices.length + ' choices: ' + choices.slice(0, 12).map(words).join(' / ').slice(0, 600));
+      if (!choices.some(function (o) { return fits(words(o)) || (fits.want !== undefined && bestOption([words(o)], fits.want, fits.label) >= 0); })) {
+        trace('pick-none', 'no choice fitted | ' + choices.length + ' choices');
       }
-      var best = fits.want === undefined ? -1 : bestOption(choices.map(words), fits.want);
+      var best = fits.want === undefined ? -1 : bestOption(choices.map(words), fits.want, fits.label);
       var pick = best >= 0 ? choices[best] : choices.filter(function (o) { return fits(words(o)); })[0];
       if (!pick && choices.length) {
         var scroller = choices[0].parentElement;
@@ -2375,7 +2467,7 @@ globalThis.visalyFill = async (data) => {
           await quiet(0, 35, 90);  // the next window draws, or the cap passes
           choices = optionsOf(el);
           seenIn(el, choices);
-          best = fits.want === undefined ? -1 : bestOption(choices.map(words), fits.want);
+          best = fits.want === undefined ? -1 : bestOption(choices.map(words), fits.want, fits.label);
           pick = best >= 0 ? choices[best]
             : choices.filter(function (o) { return fits(words(o)); })[0];
           if (scroller.scrollTop === beforeTop) { break; }
@@ -2411,8 +2503,7 @@ globalThis.visalyFill = async (data) => {
           el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 13, bubbles: true, composed: true}));
           await until(holding, 200);
         }
-        trace('pick', [String(tries[i]).slice(0, 60), 'chose "' + said.slice(0, 60) + '"', choices.length + ' choices',
-          holding() ? 'held' : 'not held: box shows "' + String(shownValue(el) || el.value || words(el)).slice(0, 60) + '"'].join(' | '));
+        trace('pick', [choices.length + ' choices', 'picked'].join(' | '));
         return true;
       }
       if (!typing) { break; }
@@ -2548,12 +2639,15 @@ globalThis.visalyFill = async (data) => {
     }, 150);
     return national;
   };
+  var visalyTicked = new WeakSet();  // ticks Visaly itself made, for truthful reporting
   var tick = async function (el) {
-    if (!isOn(el)) { el.click(); }
+    var kind = declarationKind(elLabel(el));
+    if (kind === 'declaration' || kind === 'talent_pool') { return false; }
+    if (!isOn(el)) { visalyTicked.add(el); el.click(); }
     await until(function () { return isOn(el); }, 600);  // the page redraws it
     if (!isOn(el) && el.tagName === 'INPUT') {
       var face = el.closest('[role=checkbox], [role=radio]') || (el.labels && el.labels[0]);
-      if (face) { face.click(); }
+      if (face) { visalyTicked.add(el); face.click(); }
       await until(function () { return isOn(el); }, 600);
     }
     return isOn(el);
@@ -2663,7 +2757,7 @@ globalThis.visalyFill = async (data) => {
   var handledEls = {}, candidateWords = {}, fieldByEl = new WeakMap();
   var editPending = {}, editTimer = null;
   var rememberCandidate = function (label, value, markName) {
-    if (!label || neverField(label)) { return; }
+    if (!label || neverField(label) || declarationKind(label)) { return; }
     value = String(value == null ? '' : value).slice(0, 8000);
     if (markName) { candidateWords[markName] = value; }
     if (value.trim()) { answers[key(label)] = value; } else { delete answers[key(label)]; }
@@ -2692,7 +2786,7 @@ globalThis.visalyFill = async (data) => {
     return String(el.value || '');
   };
   var onCandidateEdit = function (event) {
-    if (!event.isTrusted) { return; }  // Visaly's own writes are not the candidate's
+    if (!event.isTrusted || writing) { return; }  // Visaly's own writes are not the candidate's
     var info = event.target && fieldByEl.get(event.target);
     if (!info || info.type === 'dateparts' || info.type === 'listbox') { return; }
     if (info.many && event.target.type === 'checkbox') {
@@ -2777,6 +2871,8 @@ globalThis.visalyFill = async (data) => {
   var more = async function (list, best) {
     var need = list.filter(function (f) {
       return f.type !== 'file' && f.type !== 'password' && !neverField(f.label, f) &&
+        declarationKind(f.label) !== 'declaration' &&
+        declarationKind(f.label) !== 'talent_pool' &&
         key(f.label) && empty(f) &&
         !(f.named && !f.required && !f.auto && !best) && (!answers[key(f.label)] || f.tried || best);
     });
@@ -2802,7 +2898,7 @@ globalThis.visalyFill = async (data) => {
     })}, 330);
     trace('more-reply', reply ? Object.keys(reply.answers || {}).length + (reply.pending ? ' pending' : '') : 'none');
     Object.keys((reply && reply.answers) || {}).slice(0, 30).forEach(function (l) {  // what Visaly answered, in its log
-      trace('answer', String(l).slice(0, 80) + ' = ' + String(reply.answers[l]).slice(0, 100) +
+      trace('answer', String(l).slice(0, 80) + ' answered' +
         ((reply.sources || {})[l] ? ' (' + reply.sources[l] + ')' : ''));
     });
     learn(reply && reply.answers);
@@ -2831,6 +2927,7 @@ globalThis.visalyFill = async (data) => {
       return want ? 'your saved answer "' + String(want).slice(0, 40) + '" is not one of its choices'
         : 'none of its choices fits what Visaly knows';
     }
+    if (why === 'declaration') { return 'only you can tick or agree to this: Visaly never does it for you'; }
     if (why === 'page') { return 'the page did not take Visaly\'s answer'; }
     if (why === 'suggest') { return 'this box only takes one of its own suggestions: type and pick one'; }
     if (why === 'unread') { return 'Visaly could not read this box — it needs your eyes: fill it in yourself'; }
@@ -2870,22 +2967,17 @@ globalThis.visalyFill = async (data) => {
   document.addEventListener('click', function (e) {
     if (e.isTrusted && e.target) { candidateTicked.add(e.target); }
   }, true);
-  var DECLARATION = /\bi (confirm|declare|agree|consent|certify|understand|acknowledge)\b|declaration|consent|privacy (notice|policy)|terms (and|&)|i have read/i;
   var declarationsNow = function () {
     var out = [];
     deepAll('input[type=checkbox]').forEach(function (el) {
-      var label = '';
-      var wrap = el.closest('label');
-      if (wrap) { label = wrap.innerText || ''; }
-      if (!label && el.id) {
-        var lab = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-        if (lab) { label = lab.innerText || ''; }
-      }
-      label = String(label).replace(/\s+/g, ' ').trim().slice(0, 300);
-      if (!label || !DECLARATION.test(label)) { return; }
-      out.push({label: label, ticked: !!el.checked,
+      var label = elLabel(el);
+      var kind = declarationKind(label);
+      if (!label || !kind) { return; }
+      out.push({label: label, kind: kind, ticked: !!el.checked,
         ticked_by: !el.checked ? '' : candidateTicked.has(el) ? 'candidate'
-          : intended.has(el) ? 'candidate-setting' : '',
+          : (visalyTicked.has(el) || intended.has(el))
+            ? (kind === 'privacy_notice' ? 'candidate-setting' : 'visaly')
+            : '',
         required: !!el.required || el.getAttribute('aria-required') === 'true'});
     });
     return out.slice(0, 20);
@@ -2896,7 +2988,9 @@ globalThis.visalyFill = async (data) => {
     var waiting = opts.waiting && aiBusy;
     var declarations = declarationsNow();
     var declarationBlock = declarations.some(function (d) {
-      return (d.ticked && !d.ticked_by) || (!d.ticked && d.required);
+      return (d.ticked && (!d.ticked_by || d.ticked_by === 'visaly')) ||
+        (!d.ticked && d.required && d.kind !== 'privacy_notice') ||
+        (!d.ticked && d.required && d.kind === 'privacy_notice');
     });
     var blocked = names.length > 0 || !!opts.needsCv || declarationBlock ||
       !!(lastLedger && lastLedger.filled_ok === false) ||
@@ -2934,7 +3028,11 @@ globalThis.visalyFill = async (data) => {
         ' carefully: ' + guesses.slice(0, 5).join(', ') + '.');
     }
     declarations.forEach(function (d) {
-      if (d.ticked && !d.ticked_by) {
+      if (d.ticked && d.ticked_by === 'visaly') {
+        lines.push('Check this declaration: \u201c' + d.label.slice(0, 120) +
+          '\u201d was ticked by Visaly, which should not have happened. ' +
+          'Untick it if it is not true.');
+      } else if (d.ticked && !d.ticked_by) {
         lines.push('Check this declaration: \u201c' + d.label.slice(0, 120) +
           '\u201d appears ticked, but Visaly never ticks declarations and has ' +
           'no record of you ticking it.');
@@ -3088,6 +3186,29 @@ globalThis.visalyFill = async (data) => {
       el.removeAttribute('data-visaly-left');
       el.style.outline = '';
     }
+    if (el && globalThis.__visalyLeftInfo) {
+      globalThis.__visalyLeftInfo.delete(el);
+    }
+  };
+  var registerLeft = function (el, info) {
+    if (!globalThis.__visalyLeftInfo) {
+      globalThis.__visalyLeftInfo = new WeakMap();
+      globalThis.__visalyLeftEls = [];
+    }
+    if (!globalThis.__visalyLeftInfo.has(el)) {
+      globalThis.__visalyLeftEls.push(new WeakRef(el));
+    }
+    globalThis.__visalyLeftInfo.set(el, info);
+  };
+  var initialOf = function (el) {
+    if (el.tagName === 'SELECT') {
+      return el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '';
+    }
+    if (el.type === 'radio' || el.type === 'checkbox') {
+      return el.checked ? String((el.labels && el.labels[0] &&
+        el.labels[0].innerText) || el.value || '') : '';
+    }
+    return String(el.value || '');
   };
   var fillAll = async function (list, first) {
     var rank = function (f) {
@@ -3120,6 +3241,10 @@ globalThis.visalyFill = async (data) => {
         one.setAttribute('data-visaly-kind', f.many ? 'ticks' : f.type);
         if ((f.options || []).length) { one.setAttribute('data-visaly-options', JSON.stringify(f.options.slice(0, 40))); }
         if (f.type === 'listbox') { one.setAttribute('data-visaly-was', words(one)); }
+        registerLeft(one, {label: label, kind: f.many ? 'ticks' : f.type,
+          options: (f.options || []).slice(0, 40),
+          initial: initialOf(one),
+          was: f.type === 'listbox' ? words(one) : null});
       });
     };
     var leave = function (f, el, why) {
@@ -3152,6 +3277,12 @@ globalThis.visalyFill = async (data) => {
       }
       if (otherPerson(f, el, done)) { continue; }  // a referee's details: never the candidate's
       if (neverField(f.label, f)) { leave(f, el, 'never'); continue; }  // C1/H2
+      if (declarationKind(f.label) === 'declaration' ||
+          declarationKind(f.label) === 'talent_pool') {
+        if (f.required) { leave(f, f.type === 'radio' ? null : el, 'declaration'); }
+        else { keepAsked(f, f.type === 'radio' ? null : el); }
+        continue;
+      }
       try {
         if (f.type === 'file') {
           var near = key([el && el.id, el && el.name, el && el.getAttribute('data-ui'), around(el), marked(el)].join(' '));
@@ -3163,11 +3294,7 @@ globalThis.visalyFill = async (data) => {
             : pictures(el) ? null
             : (papers.length === 1 && /resume|\bcv\b|lebenslauf/i.test(pageText)) ? 'cv' : null;
           var doc = kind && files[kind];
-          trace('upload', [String(f.label || '').slice(0, 60), 'kind ' + (kind || 'none'),
-            READER.test(marked(el)) ? 'reads the CV to fill the form: ' + marked(el).slice(0, 80) : '',
-            pictures(el) ? 'pictures only' : '', 'accept ' + String((el && el.getAttribute('accept')) || '').slice(0, 60),
-            !el ? 'no box' : el.files && el.files.length ? 'has a file already' : doc ? 'attaching "' + doc.name + '"' : 'no file of that kind'
-          ].filter(Boolean).join(' | '));
+          trace('upload', 'kind ' + (kind || 'none'));
           if (!doc || !el || (el.files && el.files.length)) { continue; }
           await uploadsReady();
           attach(el, doc, false);
@@ -3201,7 +3328,7 @@ globalThis.visalyFill = async (data) => {
         if (f.type === 'radio' && f.many) {  // tick boxes: every choice named
           var named = String(want).split(/[,;\n]/).map(function (x) { return x.trim(); })
             .filter(Boolean);
-          var wantedAt = named.map(function (one) { return bestOption(f.options, one); });
+          var wantedAt = named.map(function (one) { return bestOption(f.options, one, f.label); });
           if (wantedAt.some(function (at) { return at < 0; })) {
             if (f.required) { leave(f, null, 'nomatch'); } else { keepAsked(f, null); }
             continue;
@@ -3219,7 +3346,7 @@ globalThis.visalyFill = async (data) => {
           continue;
         }
         if (f.type === 'radio') {
-          var at = bestOption(f.options, want);
+          var at = bestOption(f.options, want, f.label);
           if (at < 0) { if (f.required) { leave(f, null, 'nomatch'); } else { keepAsked(f, null); } continue; }
           el = byId(f.id + ':' + at);
           if (f.many) {  // tick boxes: only the chosen one ticked
@@ -3270,7 +3397,7 @@ globalThis.visalyFill = async (data) => {
           if (el.multiple) {  // every choice named, none of the others
             var picks = String(want).split(/[,;\n]/).map(function (x) { return x.trim(); })
               .filter(Boolean)
-              .map(function (one) { return el.options[bestOption(optionTexts, one)]; });
+              .map(function (one) { return el.options[bestOption(optionTexts, one, f.label)]; });
             if (!picks.length || picks.some(function (o) { return !o || o.disabled; })) {
               leave(f, el, 'nomatch'); continue;
             }
@@ -3282,7 +3409,7 @@ globalThis.visalyFill = async (data) => {
             done.filled += 1;
             continue;
           }
-          var option = el.options[bestOption(optionTexts, want)];
+          var option = el.options[bestOption(optionTexts, want, f.label)];
           if (!option || option.disabled) { leave(f, el, 'nomatch'); continue; }
           put(el, option.value);
           unmark(el);
@@ -3522,7 +3649,7 @@ globalThis.visalyFill = async (data) => {
           } else if (f.type === 'listbox') {
             var fits = fitsFor(f.label, want), now = shownValue(el);
             var other = EDU_OTHER.test(key(f.label));
-            if (fits(now) || degreeFits(now, want) || (other && /^other\b/.test(key(now)))) { continue; }
+            if (fits(now) || degreeFits(now, want) || (other && /^other\b/.test(key(now)))) { unmark(el); continue; }
             await choose(el, searchesFor(f.label, want), function (t) {
               return fits(t) || degreeFits(t, want);
             }, other);
@@ -3530,6 +3657,7 @@ globalThis.visalyFill = async (data) => {
             put(el, fit(el, want));
           }
         } catch (error) { /* left as the site had it */ }
+        if (!empty(f)) { unmark(el); }  // mended: no longer left for the candidate
       }
     }
   };
@@ -3679,6 +3807,9 @@ globalThis.visalyFill = async (data) => {
     var again = await fillAll(list, true);
     out.left = out.left.filter(function (n) { return !names[n]; }).concat(again.left);
     out.reasons = Object.assign({}, out.reasons || {}, again.reasons);
+    Object.keys(names).forEach(function (n) {
+      if (again.left.indexOf(n) < 0) { delete out.reasons[n]; }
+    });
     out.filled += again.filled;
     return again;
   };
@@ -3754,7 +3885,7 @@ globalThis.visalyFill = async (data) => {
     out.left.slice(0, 20).forEach(function (name) {  // each question left, the answer Visaly had and why
       var f = list.filter(function (x) { return leftName(x) === name; })[0];
       var had = f ? answers[key(f.label)] : '';
-      trace('left', [name.slice(0, 80), had ? 'answer "' + String(had).slice(0, 80) + '"' : 'no answer',
+      trace('left', [name.slice(0, 80), had ? 'has-answer' : 'no answer',
         String((out.reasons || {})[name] || '').slice(0, 120)].join(' | '));
     });
     return out;
@@ -3783,7 +3914,6 @@ globalThis.visalyFill = async (data) => {
     });
     learnFirst(given);
   };
-  var writing = false;
   var putFirst = put, writeFirst = write;
   put = function (el, value) { writing = true; try { putFirst(el, value); } finally { writing = false; } };
   write = function (el, text) { writing = true; try { writeFirst(el, text); } finally { writing = false; } };
@@ -3831,8 +3961,8 @@ globalThis.visalyFill = async (data) => {
   var learnedWait = async function () {
     if (data.upload_wait && !uploadWaited) { uploadWaited = true; await wait(4000); }
   };
-  var OP_NEVER = /password|passcode|pass code|\bpin\b|\botp\b|one.time|verification code|security code|authentication code|captcha|robot|human|\bbot\b|sign.?in|log.?in|upload|attach|\bfile\b|resume|\bcv\b|consent|declaration|declare|certify|acknowledge|\bagree\b|terms|payment|card number|\bcvv\b|bank|sort code|iban|assessment|\btests?\b|coding|work sample|case study|date of birth|\bdob\b/i;
-  var OP_PRESS_NEVER = /\b(confirm|agree|consent|declare|certify|acknowledge|accept|submit|send|apply|proceed|continue|finish|complete|pay|payment|sign)\b|password|\botp\b|verification code|security code|captcha|assessment|\btests?\b|coding|work sample|case study/i;
+  var OP_NEVER = /password|passphrase|passwort|mot de passe|passcode|pass code|\bpin\b|\botp\b|\bmfa\b|one.time|verification code|security code|authentication code|recovery code|backup code|sms code|email code|security (answer|question)|captcha|robot|human|\bbot\b|sign.?in|log.?in|upload|attach|\bfile\b|resume|\bcv\b|consent|declaration|declare|certify|acknowledge|\bagree\b|terms|talent pool|background check|payment|card number|\bcvv\b|bank|sort code|iban|assessment|\btests?\b|coding|work sample|case study|date of birth|\bdob\b/i;
+  var OP_PRESS_NEVER = /\b(next|review|continue|proceed|finish|complete|confirm|agree|consent|declare|certify|acknowledge|accept|submit|send|apply|pay|payment|sign|weiter|suivant|volgende|siguiente|bewerben|postuler|absenden|senden|envoyer|enviar)\b|check (your )?(answers|application)|save and continue|password|passphrase|passwort|mot de passe|\botp\b|\bmfa\b|verification code|security code|recovery code|backup code|sms code|email code|security (answer|question)|captcha|terms|talent pool|background check|assessment|\btests?\b|coding|work sample|case study/i;
   var opName = function (el) {  // as unread() names it
     return String((el.labels && el.labels[0] && words(el.labels[0])) || el.getAttribute('aria-label') ||
       el.getAttribute('placeholder') || el.name || 'a required box').replace(/\s*\*\s*$/, '').trim().slice(0, 70);
@@ -3873,6 +4003,7 @@ globalThis.visalyFill = async (data) => {
       return {tag: tag, role: String(n.getAttribute('role') || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 20),
         type: (boxy || tag === 'button') ? String(n.type || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 20) : '',
         aria: aria, text: boxy ? '' : own.slice(0, 60),
+        title: String(n.getAttribute('title') || '').replace(/\s+/g, ' ').trim().slice(0, 60),
         cls: String(typeof n.className === 'string' ? n.className : '').split(/\s+/).filter(Boolean).slice(0, 3)
           .map(function (c) { return c.slice(0, 30); }),
         parent: nodes.indexOf(n.parentElement), hidden: !opShown(n), target: n === el,
@@ -3892,9 +4023,14 @@ globalThis.visalyFill = async (data) => {
     return fnv(0x811c9dc5) + fnv(0x9747b28c);
   };
   var opPress = function (n) {
-    if (sends(n) || OP_PRESS_NEVER.test(words(n)) ||
-        OP_PRESS_NEVER.test(String(n.getAttribute('aria-label') || '')) ||
-        (n.tagName === 'A' && n.getAttribute('href') && n.getAttribute('href') !== '#')) { return false; }
+    var said = [words(n), n.getAttribute('aria-label') || '',
+      n.getAttribute('title') || '', elLabel(n)].join(' ');
+    if (sends(n) || submitLike(n) || OP_PRESS_NEVER.test(said) ||
+        declarationKind(said) ||
+        /^(submit|image|reset|password|file)$/i.test(n.type || '') ||
+        (n.tagName === 'A' && n.getAttribute('href') && n.getAttribute('href') !== '#')) {
+      return false;
+    }
     n.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
     n.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0}));
     n.dispatchEvent(new MouseEvent('mouseup', {bubbles: true, cancelable: true, button: 0}));
@@ -3928,6 +4064,9 @@ globalThis.visalyFill = async (data) => {
         else if (n.isContentEditable) { write(n, want); } else { return false; }
       } else if (st.do === 'select_option') {
         var text = st.option === 'ANSWER' ? want : st.option;
+        if (OP_PRESS_NEVER.test(String(text)) || declarationKind(String(text))) {
+          return false;
+        }
         var picks = [n].concat([].slice.call(n.querySelectorAll('*'))).filter(function (x) {
           return opShown(x) && key(words(x)) === key(text);
         });
@@ -3938,7 +4077,7 @@ globalThis.visalyFill = async (data) => {
     await until(function () { return opHolds(el, want); }, 300, 30);
     return opHolds(el, want);
   };
-  var HEAL_NEVER = /password|passcode|\bpin\b|\botp\b|verification code|security code|authentication code|captcha|robot|sign.?in|log.?in|signature|sign here|payment|card number|credit card|\bcvv\b|bank|sort code|iban|tax|national insurance|declaration|declare|consent|\bagree\b|certify|acknowledge|assessment|\btests?\b|coding|work sample|case study|date of birth|\bdob\b|upload|attach|\bfile\b|resume|\bcv\b/i;
+  var HEAL_NEVER = /password|passphrase|passwort|mot de passe|passcode|\bpin\b|\botp\b|\bmfa\b|verification code|security code|authentication code|recovery code|backup code|sms code|email code|security (answer|question)|captcha|robot|sign.?in|log.?in|signature|sign here|payment|card number|credit card|\bcvv\b|bank|sort code|iban|tax|national insurance|declaration|declare|consent|\bagree\b|certify|acknowledge|talent pool|background check|assessment|\btests?\b|coding|work sample|case study|date of birth|\bdob\b|upload|attach|\bfile\b|resume|\bcv\b/i;
   var healTokens = function (s) {
     var out = {}; key(s).split(' ').forEach(function (w) { if (w.length > 1) { out[w] = 1; } });
     return out;
@@ -4175,7 +4314,9 @@ globalThis.visalyFill = async (data) => {
     try {
       var filled = list.filter(function (f) { return !empty(f); })
         .map(function (f) { return f.label; });
-      var got = ledgerCheck({filled: filled, reasons: out.reasons || {}});
+      var leftReasons = {};
+      out.left.forEach(function (n) { if (out.reasons && out.reasons[n]) { leftReasons[n] = out.reasons[n]; } });
+      var got = ledgerCheck({filled: filled, reasons: leftReasons});
       out.ledger = got.summary;
       out.inventories = got.inventories;
       lastLedger = got.summary;
@@ -4323,7 +4464,7 @@ globalThis.visalyFill = async (data) => {
           if (intended.has(el) && !agrees(el, intended.get(el))) { try { put(el, intended.get(el)); } catch (e) { /* gone */ } }
         });
       });
-      await until(function () { return !off().length; }, 700, 40);
+      await wait(700);  // settle: a page that keeps rewriting does so again within a beat
       bad = off();
     }
     bad.forEach(function (f) { listFor(out, f, boxesOf(f)[0], CHANGED, true); });

@@ -3,7 +3,7 @@ import { plainError } from "./Activity";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, useApi, type Task } from "../api";
-import { PageHeader, Spinner, useToast } from "../components/ui";
+import { LoadError, PageHeader, Spinner, useToast } from "../components/ui";
 import WritingReview from "../components/WritingReview";
 
 type Fit = "strong" | "good" | "stretch";
@@ -44,7 +44,7 @@ function Evidence({ lines }: { lines?: string[] }) {
 }
 
 export default function Strategy() {
-  const { data, reload } = useApi<Saved>("/strategy");
+  const { data, reload, error, loading } = useApi<Saved>("/strategy");
   const { data: tasks } = useApi<Task[]>("/tasks", 4000);
   const toast = useToast();
   const running = tasks?.find((t) => t.kind === "strategy" && (t.status === "queued" || t.status === "running"));
@@ -61,7 +61,10 @@ export default function Strategy() {
   return (
     <div className="max-w-5xl">
       <PageHeader title="Your strategy" sub="The roles and industries that suit you best, and how your CVs and letters are doing, worked out from what Visaly knows about you and your goals." />
-      {!data ? <Spinner /> : !data.can_build && !plan ? (
+      {!data ? (error && !loading
+        ? <LoadError title="Visaly could not load your strategy" error={error} onRetry={reload} />
+        : <div className="grid h-64 place-items-center"><Spinner label="Loading your strategy" /></div>)
+      : !data.can_build && !plan ? (
         <div className="card p-6 text-sm">
           <p className="font-medium">Visaly needs to know you first.</p>
           <p className="mt-1 text-muted">Add your documents, update what Visaly knows, and confirm it. Then your strategy can be built.</p>

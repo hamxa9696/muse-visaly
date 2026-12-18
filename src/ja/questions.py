@@ -324,7 +324,16 @@ def referral(field, facts):
 
 
 def consent(field, facts):
-    if not (facts.settings.get("accept_privacy_notices") or facts.get("accept_privacy_notices")):
+    """Talent-pool retention (the catalogue's consent type) is its own
+    opt-in. The privacy-notice setting never agrees to it, and a hard
+    declaration label is never answered here at all."""
+    from .screening import declaration_kind  # noqa: PLC0415 - screening imports this module
+
+    if declaration_kind(field.get("label") or "") == "declaration":
+        return None
+    if not (facts.settings.get("talent_pool_ok") or facts.get("talent_pool_ok")
+            or facts.settings.get("keep_details_for_future_roles")
+            or facts.get("keep_details_for_future_roles")):
         return None
     return "yes" if field.get("type") == "checkbox" else _yes_no(field, True)
 

@@ -68,9 +68,14 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
   // Done by a system check, celebrate briefly, then move to the next open
   // step (or the summary). Back always returns; nothing is skipped silently.
   const viewedState = useRef<{ index: number; state: string } | null>(null);
+  // Auto-advance is an offer, not a yank: a banner names it, "Stay
+  // here" cancels it, and touching anything on the screen (reading,
+  // copying, clicking) pauses it too. Only doing nothing moves on.
+  const [advance, setAdvance] = useState<{ from: number; to: Screen } | null>(null);
   useEffect(() => {
     if (screen.kind !== "setup" || !steps[screen.index]) {
       viewedState.current = null;
+      setAdvance(null);
       return;
     }
     const now = steps[screen.index].state;
@@ -80,13 +85,17 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
     // Arriving on a Done step (Back, stepper, welcome list) must
     // never bounce the person straight off it again.
     if (was && was.index === screen.index && was.state !== "done" && now === "done") {
-      const t = setTimeout(() => {
-        const next = steps.findIndex((s, i) => i > screen.index && s.state !== "done");
-        go(next === -1 ? { kind: "summary" } : { kind: "setup", index: next });
-      }, reduce ? 0 : 1100);
-      return () => clearTimeout(t);
+      const next = steps.findIndex((s, i) => i > screen.index && s.state !== "done");
+      setAdvance({ from: screen.index,
+        to: next === -1 ? { kind: "summary" } : { kind: "setup", index: next } });
     }
-  }, [screen, steps, reduce]); // eslint-disable-line
+  }, [screen, steps]); // eslint-disable-line
+  useEffect(() => {
+    if (!advance || screen.kind !== "setup" || screen.index !== advance.from) return;
+    const t = setTimeout(() => { setAdvance(null); go(advance.to); }, reduce ? 6000 : 5000);
+    return () => clearTimeout(t);
+  }, [advance, screen, reduce]); // eslint-disable-line
+  const pauseAdvance = () => { if (advance) setAdvance(null); };
 
   const screenKey = screen.kind === "setup" ? `setup-${screen.index}` : screen.kind;
   return (
@@ -108,6 +117,15 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
             Visaly could not check again just now, so this may be out of date.{" "}
             <button type="button" className="font-semibold underline" onClick={() => guide.reload()}>Check again</button>
           </p>)}
+        {advance && screen.kind === "setup" && screen.index === advance.from && (
+          <div role="status" className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm ring-1 ring-inset ring-emerald-200">
+            <p className="min-w-[200px] flex-1 font-medium text-emerald-900">
+              Done. Moving to the next step in a few seconds — or stay and read this screen.</p>
+            <button type="button" className="btn btn-ghost h-9" onClick={pauseAdvance}>Stay here</button>
+            <button type="button" className="btn btn-primary h-9"
+              onClick={() => { const to = advance.to; setAdvance(null); go(to); }}>Next step now</button>
+          </div>)}
+        <div onPointerDownCapture={pauseAdvance} onKeyDownCapture={pauseAdvance}>
         <AnimatePresence mode="wait" initial={false} custom={direction}>
           <motion.div key={screenKey} custom={direction}
             initial={reduce ? false : { opacity: 0, x: 28 * direction }}
@@ -127,6 +145,7 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
               <DetailsScreen status={status} reload={reload} go={go} />)}
           </motion.div>
         </AnimatePresence>
+        </div>
       </div>
     </div>
   );
@@ -173,6 +192,9 @@ function SetupStepper({ guide, screen, go }:
           animate={{ width: `${pct}%` }}
           transition={{ type: "spring", stiffness: 90, damping: 20 }} />
       </div>
+      {firstOpen !== -1 && steps.length > firstOpen + 1 && (
+        <p className="mt-2 text-xs text-muted">
+          Steps after “{steps[firstOpen].title}” are locked until it is done — finish it first, then they open.</p>)}
       {guide && <p className="mt-2 text-xs text-muted" role="status">
         {guide.done_count} of {guide.total} set-up steps done
         {guide.needs_you_count ? ` · ${guide.needs_you_count} need you` : ""}
@@ -242,7 +264,10 @@ function SetupWelcome({ guide, go, startIndex }:
                 <StepMark state={step.state} />
                 <span className="min-w-0 flex-1">
                   <span className="block font-semibold">{step.number}. {step.title}</span>
-                  <span className="block truncate text-sm text-muted">{step.plain}</span>
+                  <span className="block break-words text-sm text-muted">{step.plain}</span>
+                  {!data.ready && i > startIndex && (
+                    <span className="block text-xs font-medium text-amber-800">
+                      Locked — finish “{data.steps[startIndex].title}” first.</span>)}
                 </span>
                 <span className={`chip ${STATE_STYLE[step.state]}`}>{step.status_label}</span>
               </button>
@@ -250,7 +275,7 @@ function SetupWelcome({ guide, go, startIndex }:
           ))}
         </ol>
         <div className="mt-5 flex flex-wrap gap-2">
-          <button className="btn btn-primary"
+          <button className="btn btn-primary !whitespace-normal text-left"
             onClick={() => go(data.ready ? { kind: "summary" } : { kind: "setup", index: startIndex })}>
             {data.ready ? "See the final summary"
               : data.done_count ? `Continue: ${data.steps[startIndex].title}` : "Start set-up"}</button>
@@ -259,10 +284,10 @@ function SetupWelcome({ guide, go, startIndex }:
         </div>
         {!extensionDone && (
           <div className="mt-5">
-            <button className="btn btn-ghost h-12 px-6 text-base"
+            <button className="btn btn-quiet !whitespace-normal text-left font-semibold text-teal-800 underline underline-offset-4"
               onClick={() => go({ kind: "setup",
                 index: data.steps.findIndex((s) => s.key === "extension") })}>
-              Add Visaly to Chrome</button>
+              Or jump to: Add Visaly to Chrome</button>
           </div>)}
       </div>
     </section>
@@ -629,7 +654,7 @@ const STATE_STYLE = {
 function DoneMark() {
   const reduce = useReducedMotion();
   return (
-    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-emerald-500 text-white">
+    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-emerald-700 text-white">
       <svg viewBox="0 0 24 24" className="size-4" fill="none" aria-hidden="true">
         <motion.path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" strokeWidth="3"
           strokeLinecap="round" strokeLinejoin="round"
@@ -841,7 +866,7 @@ function Answers({ status, reload }: { status: SetupStatus; reload: () => void }
       <Field group label="Countries you want to work in" hint="Pick as many as you like. Jobs are searched in these countries." error={tried && !form.target_countries.length ? "Pick at least one country you want to work in." : ""}>
         <div className="flex flex-wrap gap-2">{shown.map((c) => (
           <button type="button" key={c} aria-pressed={form.target_countries.includes(c)} onClick={() => toggle("target_countries", c)}
-            className={`chip h-8 px-3 text-xs ${form.target_countries.includes(c) ? "bg-teal-600 text-white" : "bg-white ring-1 ring-line hover:ring-teal-400"}`}>
+            className={`chip h-8 px-3 text-xs ${form.target_countries.includes(c) ? "bg-teal-700 text-white" : "bg-white ring-1 ring-line hover:ring-teal-400"}`}>
             {form.target_countries.includes(c) && <Check className="size-3" />}{name(c)}</button>))}</div>
         <select aria-label="Add another country" className={`${input} mt-2 w-full sm:w-72`} value="" onChange={(e) => { if (e.target.value) set("target_countries", [...new Set([...form.target_countries, e.target.value])]); }}>
           <option value="">Add another country…</option>

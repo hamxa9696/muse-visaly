@@ -15,9 +15,9 @@ with a CV and cover letter; "Direct Apply" needs the candidate's own Job Bank si
 import html
 import re
 import time
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.parse import urlencode, urlsplit
 
+from .. import netguard
 from . import sources
 
 BASE = "https://www.jobbank.gc.ca"
@@ -38,10 +38,17 @@ def _get(url, data=None, headers=None):
     wait = DELAY - (time.time() - _last[0])
     if wait > 0:
         time.sleep(wait)
-    request = Request(url, data=data, headers={"User-Agent": AGENT, **(headers or {})})
     try:
-        with urlopen(request, timeout=60) as response:  # noqa: S310 - fixed https host
-            return response.read(sources.MAX_BYTES).decode("utf-8", "replace")
+        # Through netguard: https + public address checked on the first
+        # URL and on every redirect hop, so a Job Bank redirect can
+        # never bounce the fetch to this computer or the local network.
+        final, body = netguard.fetch_bytes(
+            url, limit=sources.MAX_BYTES, timeout=60, data=data,
+            headers={"User-Agent": AGENT, **(headers or {})},
+            allow_truncate=True)
+        if urlsplit(final).hostname not in ("www.jobbank.gc.ca", "jobbank.gc.ca"):
+            raise ValueError("Job Bank redirected somewhere unexpected.")
+        return body.decode("utf-8", "replace")
     finally:
         _last[0] = time.time()
 

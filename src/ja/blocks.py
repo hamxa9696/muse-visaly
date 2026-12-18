@@ -21,6 +21,7 @@ title both match the posting; the candidate is told plainly.
 
 import json
 import os
+import secrets
 import re
 import time
 from email.utils import parsedate_to_datetime
@@ -198,14 +199,18 @@ def _load(folder):
 def _save(folder, data):
     path = _path(folder)
     path.parent.mkdir(parents=True, exist_ok=True)
-    previous = os.umask(0o077)
+    # Unique temp + owner-only mode at creation: concurrent writers (the
+    # helper's done report and open_filled both note success) cannot
+    # clobber each other's temp, and no process-global umask is borrowed.
+    temporary = path.with_name(
+        f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp")
     try:
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n",
-                             "utf-8")
+        handle = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(data, indent=1, sort_keys=True) + "\n")
         temporary.replace(path)
     finally:
-        os.umask(previous)
+        temporary.unlink(missing_ok=True)
 
 
 def host_of(url):

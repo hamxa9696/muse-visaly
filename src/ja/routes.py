@@ -29,7 +29,10 @@ PERIODS = {
 CURRENCY = {
     "£": "GBP",
     "€": "EUR",
-    "$": "CAD",
+    "$": "USD",  # bare $ is USD unless a Canadian context says otherwise
+    "ca$": "CAD",
+    "cad$": "CAD",
+    "usd": "USD",
     "gbp": "GBP",
     "eur": "EUR",
     "cad": "CAD",
@@ -41,8 +44,9 @@ CURRENCY = {
     "sar": "SAR",
     "qar": "QAR",
 }
-NUMBER = r"\d{1,3}(?:[,.\s]\d{3})+|\d+(?:[.,]\d+)?\s*[kK]|\d{2,6}"
-MONEY = r"£|€|\$|\b(?:gbp|eur|cad|chf|sek|dkk|nok|aed|sar|qar)\b"
+NUMBER = (r"\d{1,3}(?:[,.\s]\d{3})+(?:[.,]\d{1,2})?(?!\d)"
+          r"|\d+(?:[.,]\d{1,2})?\s*[kK](?!\d)|\d{2,9}(?:[.,]\d{1,2})?(?!\d)")
+MONEY = r"£|€|ca\$|cad\$|\$|\b(?:gbp|eur|usd|cad|chf|sek|dkk|nok|aed|sar|qar)\b"
 SALARY = re.compile(
     rf"(?P<cur>{MONEY})\s*(?P<low>{NUMBER})"
     rf"(?:\s*(?:-|–|to)\s*(?:{MONEY})?\s*(?P<high>{NUMBER}))?"
@@ -65,10 +69,14 @@ def amount(raw):
 
 
 def period_of(tail, value):
-    words = re.findall(r"[a-zäöü.]+", tail.casefold())
-    for period, names in PERIODS.items():
-        if any(word.strip(".") in names for word in words[:4]):
-            return period
+    words = [word.strip(".") for word in re.findall(r"[a-zäöü.]+", tail.casefold())]
+    # The first period word in the tail decides ("an hour" is hourly,
+    # not the French "par an"); a bare "an" only counts after par/per.
+    for index, word in enumerate(words[:4]):
+        for period, names in PERIODS.items():
+            if word in names and not (word == "an" and not (
+                    index and words[index - 1] in ("par", "per"))):
+                return period
     # No unit stated: only a five-figure amount is safely read as yearly pay.
     return "year" if value >= 15000 else None
 
@@ -77,11 +85,23 @@ def salary(text):
     """Highest stated pay as (amount per year, currency), or None when not clearly stated."""
     best = None
     hours = rules()["hours_per_year"]
-    for found in SALARY.finditer(text or ""):
+    text = text or ""
+    for found in SALARY.finditer(text):
         currency = CURRENCY[found["cur"].casefold()]
+        if found["cur"] == "$":
+            # A bare $ is Canadian only with a Canadian context nearby
+            # ("$60,000 CAD", "Toronto, Canada … $60,000"); elsewhere USD.
+            around = text[max(0, found.start() - 60):found.end() + 40]
+            if re.search(r"\b(cad|canada|canadian)\b", around, re.IGNORECASE):
+                currency = "CAD"
         try:
-            value = amount(found["high"] or found["low"])
+            # A reversed range ("£50k to £40k") still states the higher
+            # figure as its top; the highest stated pay is the max.
+            value = max(amount(found["low"]),
+                        amount(found["high"]) if found["high"] else 0)
         except ValueError:
+            continue
+        if not 0 < value <= 100_000_000:
             continue
         period = period_of(found["tail"], value)
         if period is None:

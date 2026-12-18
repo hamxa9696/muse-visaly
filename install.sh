@@ -40,6 +40,10 @@ if [[ -e "$venv" || -L "$venv" ]]; then
   fi
 fi
 printf 'Step 1 of 4: making the Python folder Visaly uses...\n'
+# Ownership marker first: an interrupt during venv creation used to
+# leave a markerless .venv the next run refused as foreign, for ever.
+mkdir -p "$venv"
+touch "$venv/.rolecraft-managed"
 "$python_bin" -m venv "$venv"
 touch "$venv/.rolecraft-managed"
 "$venv/bin/python" -m pip install --quiet --upgrade pip

@@ -1,12 +1,10 @@
 import { Minus, Play, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import type { RunStatus } from "../run";
-import { flag, useToast } from "./ui";
-
-const NAMES: Record<string, string> = { CA: "Canada", FR: "France", IT: "Italy", GB: "United Kingdom", IE: "Ireland", NL: "Netherlands" };
+import { countryName, flag, useToast } from "./ui";
 
 /** The 'Start applying' dialog: countries in order, how many to send in each, consent once. */
 export default function StartRun({ status, onClose }: { status: RunStatus; onClose: () => void }) {
@@ -20,6 +18,24 @@ export default function StartRun({ status, onClose }: { status: RunStatus; onClo
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const toast = useToast();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    box.current?.querySelector<HTMLElement>("input, button")?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+      if (e.key !== "Tab" || !box.current) return;
+      const items = [...box.current.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])')]
+        .filter((el) => el.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => { document.removeEventListener("keydown", onKey, true); opener?.focus?.(); };
+  }, []); // eslint-disable-line
   const countries = status.countries_default.filter((c) => !off.includes(c));
 
   async function start() {
@@ -34,8 +50,9 @@ export default function StartRun({ status, onClose }: { status: RunStatus; onClo
 
   return createPortal(
     <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-deep/35 p-4 backdrop-blur-md" onClick={onClose}>
-      <div className="card my-auto w-full max-w-lg !bg-white/90 p-7" onClick={(e) => e.stopPropagation()}>
-        <h2 className="text-xl font-semibold tracking-[-0.01em]">Start applying</h2>
+      <div ref={box} role="dialog" aria-modal="true" aria-labelledby="start-run-title"
+        className="card my-auto w-full max-w-lg !bg-white/90 p-7" onClick={(e) => e.stopPropagation()}>
+        <h2 id="start-run-title" className="text-xl font-semibold tracking-[-0.01em]">Start applying</h2>
         <p className="mt-1 text-sm text-muted">Visaly works through your countries in this order. In each one it picks the best jobs, writes the CV and cover letter, and sends them until it reaches your number.</p>
 
         <ol className="mt-5 space-y-1">
@@ -46,7 +63,7 @@ export default function StartRun({ status, onClose }: { status: RunStatus; onClo
                 <label className={`flex cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2 ring-1 ring-inset transition ${on ? "bg-white/80 ring-black/[.06]" : "bg-transparent text-faint ring-transparent"}`}>
                   <span className="w-4 text-right text-xs tabular-nums text-faint">{on ? countries.indexOf(c) + 1 : ""}</span>
                   <span aria-hidden>{flag(c)}</span>
-                  <span className="flex-1 text-sm font-medium">{NAMES[c] ?? c}{i === 0 && on && <span className="ml-2 text-xs font-normal text-teal-700">First</span>}</span>
+                  <span className="flex-1 text-sm font-medium">{countryName(c)}{i === 0 && on && <span className="ml-2 text-xs font-normal text-teal-700">First</span>}</span>
                   {pools[c] && <span className="text-xs tabular-nums text-muted">{anyRole ? pools[c].program_any ?? pools[c].program : pools[c].program} program · {anyRole ? pools[c].visa_any ?? pools[c].visa : pools[c].visa} visa</span>}
                   <input type="checkbox" checked={on} onChange={() => setOff((o) => on ? [...o, c] : o.filter((x) => x !== c))} className="size-4 accent-teal-600" />
                 </label>
@@ -77,9 +94,17 @@ export default function StartRun({ status, onClose }: { status: RunStatus; onClo
         )}
 
         <p className="mt-4 text-xs text-muted">Robot checks, sign-ins and questions your profile can't answer are never done for you. Those jobs are set aside with steps, and the run moves on.</p>
+        {(!agreed || !countries.length) && (
+          <p id="start-run-why" className="mt-4 text-sm font-medium text-amber-800">
+            {!countries.length
+              ? "Tick at least one country above to start."
+              : "Tick the agreement above to start."}
+          </p>)}
         <div className="mt-6 flex justify-end gap-2">
           <button className="btn btn-quiet" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={busy || !agreed || !countries.length} onClick={start}><Play className="size-4" />Start applying</button>
+          <button className="btn btn-primary" disabled={busy || !agreed || !countries.length}
+            aria-describedby={!agreed || !countries.length ? "start-run-why" : undefined}
+            onClick={start}><Play className="size-4" />{busy ? "Starting…" : "Start applying"}</button>
         </div>
       </div>
     </div>,
@@ -96,7 +121,7 @@ function Stepper({ label, hint, value, set }: { label: string; hint: string; val
       </div>
       <div className="flex items-center gap-1">
         <button className="btn btn-ghost size-8 !p-0" aria-label={`Fewer: ${label}`} onClick={() => set(value - 1)}><Minus className="size-4" /></button>
-        <span className="w-8 text-center text-lg font-semibold tabular-nums">{value}</span>
+        <span className="w-8 text-center text-lg font-semibold tabular-nums" role="status" aria-label={`${label}: ${value}`}>{value}</span>
         <button className="btn btn-ghost size-8 !p-0" aria-label={`More: ${label}`} onClick={() => set(value + 1)}><Plus className="size-4" /></button>
       </div>
     </div>

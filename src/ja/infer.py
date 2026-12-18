@@ -72,10 +72,17 @@ def _clean_facts(raw):
         if not code:
             continue
         expiry = str(item.get("expiry") or "").strip()
+        expiry_unknown = item.get("expiry_unknown") is True and not expiry
         if expiry:
-            date.fromisoformat(expiry)  # raises on a bad date: asked, not guessed
+            try:
+                expiry = date.fromisoformat(expiry).isoformat()
+            except ValueError:
+                # A corrupt stored expiry must not crash state()/usable()
+                # or be claimed as valid: it reads as unknown, is asked
+                # about, and never authorises work until corrected.
+                expiry, expiry_unknown = None, True
         permits.append({"country": code, "kind": str(item.get("kind") or "work permit"),
-                        "expiry": expiry or None,
+                        "expiry": expiry, "expiry_unknown": expiry_unknown,
                         # absent means a work permit as named; a stated
                         # non-boolean ("false") must not read as allowed
                         "work_allowed": item.get("work_allowed", True) is True})
@@ -142,10 +149,19 @@ def work_matrix(facts, today=None):
         def rank(permit):
             expiry = permit.get("expiry")
             expired = bool(expiry and date.fromisoformat(expiry) < today)
-            valid = bool(permit.get("work_allowed")) and not expired
+            valid = bool(permit.get("work_allowed")) and not expired \
+                and not permit.get("expiry_unknown")
             return (valid, expiry or "9999-12-31", not expired)
         permit = max(permits, key=rank)
         expiry = permit.get("expiry")
+        if permit.get("expiry_unknown"):
+            matrix[code] = {"authorised": False, "needs_sponsorship": True,
+                            "confidence": 0.5, "expiry_unknown": True,
+                            "reasoning": f"The expiry date stored for your "
+                                         f"{permit['kind']} for {_place(code)} could "
+                                         "not be read, so Visaly will not claim it "
+                                         "lets you work there until you correct it."}
+            continue
         if expiry and date.fromisoformat(expiry) < today:
             matrix[code] = {"authorised": False, "needs_sponsorship": True,
                             "confidence": 0.9, "expired": True,
@@ -181,6 +197,13 @@ def infer(facts, today=None):
             f"You live in {_place(residence)} but said you hold no visa or permit "
             "anywhere and are not a citizen there. One of those needs correcting "
             "before Visaly answers work questions.")
+    foreign_permits = [p for p in facts["permits"] if p["country"] not in citizens]
+    if facts["no_permits_elsewhere"] and foreign_permits:
+        places = ", ".join(sorted({_place(p["country"]) for p in foreign_permits}))
+        contradictions.append(
+            f"You said you hold no visa or work permit for any other country, "
+            f"but also told us about a permit for {places}. One of those needs "
+            "correcting before Visaly answers work questions.")
     if facts["citizenships"]:
         names = [c["nationality"] for c in facts["citizenships"]]
         out.append(_inference(
@@ -197,7 +220,7 @@ def infer(facts, today=None):
         out.append(_inference(
             f"needs_sponsorship.{code}", row["needs_sponsorship"], row["reasoning"],
             row["confidence"], sensitive=True, depends=["citizenships", "permits"]))
-    if facts["no_permits_elsewhere"] and citizens:
+    if facts["no_permits_elsewhere"] and citizens and not foreign_permits:
         home = " or ".join(_place(c) for c in citizens)
         out.append(_inference(
             "needs_sponsorship.default", True,
@@ -363,6 +386,14 @@ def record_facts(folder, raw, today=None):
     data = load(folder)
     before = {i["key"]: _fingerprint(i) for i in _effective(data, today)}
     merged = {**data["facts"], **(raw if isinstance(raw, dict) else {})}
+    for item in merged.get("permits") if isinstance(merged.get("permits"), list) else []:
+        expiry = str(item.get("expiry") or "").strip() if isinstance(item, dict) else ""
+        if expiry:
+            try:
+                date.fromisoformat(expiry)
+            except ValueError:
+                raise ValueError(
+                    f"Permit expiry {expiry!r} is not a date like 2027-01-05.") from None
     data["facts"] = _clean_facts(merged)
     after = {i["key"]: _fingerprint(i) for i in _effective(data, today)}
     data["confirmed"] = {k: v for k, v in data["confirmed"].items()

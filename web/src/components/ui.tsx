@@ -3,11 +3,11 @@ import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 const TIER_STYLE: Record<number, string> = {
-  1: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  2: "bg-teal-50 text-teal-700 ring-teal-200",
-  3: "bg-cyan-50 text-cyan-700 ring-cyan-200",
-  4: "bg-blue-50 text-blue-700 ring-blue-200",
-  5: "bg-slate-50 text-slate-500 ring-slate-200",
+  1: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  2: "bg-teal-50 text-teal-800 ring-teal-200",
+  3: "bg-cyan-50 text-cyan-800 ring-cyan-200",
+  4: "bg-blue-50 text-blue-800 ring-blue-200",
+  5: "bg-slate-50 text-slate-600 ring-slate-200",
 };
 const TIER_SHORT: Record<number, string> = {
   1: "Programme + sponsor", 2: "Immigration programme", 3: "Offers sponsorship",
@@ -34,12 +34,12 @@ export function TierBadge({ tier, label }: { tier: number; label?: string }) {
 }
 
 const STATUS_STYLE: Record<string, string> = {
-  qualified: "bg-sky-50 text-sky-700", docs_ready: "bg-teal-50 text-teal-700",
-  parked: "bg-amber-50 text-amber-700", uncertain: "bg-amber-50 text-amber-700",
-  submitted: "bg-emerald-50 text-emerald-700", acknowledged: "bg-emerald-50 text-emerald-700",
-  assessment: "bg-indigo-50 text-indigo-700", interview: "bg-blue-50 text-blue-700",
-  offer: "bg-emerald-100 text-emerald-800", rejected: "bg-slate-100 text-slate-500",
-  withdrawn: "bg-slate-100 text-slate-500", dismissed: "bg-slate-100 text-slate-500",
+  qualified: "bg-sky-50 text-sky-800", docs_ready: "bg-teal-50 text-teal-800",
+  parked: "bg-amber-50 text-amber-800", uncertain: "bg-amber-50 text-amber-800",
+  submitted: "bg-emerald-50 text-emerald-800", acknowledged: "bg-emerald-50 text-emerald-800",
+  assessment: "bg-indigo-50 text-indigo-800", interview: "bg-blue-50 text-blue-800",
+  offer: "bg-emerald-100 text-emerald-800", rejected: "bg-slate-100 text-slate-600",
+  withdrawn: "bg-slate-100 text-slate-600", dismissed: "bg-slate-100 text-slate-600",
 };
 const STATUS_LABEL: Record<string, string> = {
   qualified: "Needs documents", docs_ready: "Ready to apply", parked: "Needs you",
@@ -222,7 +222,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setItems((x) => x.filter((t) => t.id !== id));
   }, []);
   const arm = useCallback((item: Toast) => {
-    const timer = setTimeout(() => dismiss(item.id), item.tone === "error" ? 9000 : 5200);
+    // Errors stay until the person dismisses them: a failure that
+    // vanishes on a timer is a failure they may never have read.
+    if (item.tone === "error") return;
+    const timer = setTimeout(() => dismiss(item.id), 5200);
     timers.current.set(item.id, timer);
   }, [dismiss]);
   const pause = (id: number) => {

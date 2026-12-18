@@ -21,23 +21,46 @@ _lock = threading.Lock()
 
 def _note(folder, **changes):
     data = policy.load(folder)
-    data.setdefault("dashboard", {}).setdefault("replies_check", {}).update(changes)
+    if not isinstance(data.get("dashboard"), dict):
+        data["dashboard"] = {}
+    if not isinstance(data["dashboard"].get("replies_check"), dict):
+        data["dashboard"]["replies_check"] = {}
+    data["dashboard"]["replies_check"].update(changes)
     policy.save(folder, data)
+
+
+def _stamp(value):
+    """A stored policy stamp as an aware datetime, or None when corrupt
+    (reads as "never checked", never a crash). Naive stamps are UTC."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def status():
     folder = state.folder()
     data = policy.load(folder)
-    box = data.get("mailbox") or {}
-    last = data.get("dashboard", {}).get("replies_check", {})
+    box = data.get("mailbox") if isinstance(data.get("mailbox"), dict) else {}
+    dashboard = data.get("dashboard") if isinstance(data.get("dashboard"), dict) else {}
+    last = dashboard.get("replies_check") \
+        if isinstance(dashboard.get("replies_check"), dict) else {}
     address = _address(folder)
     return {"connected": bool(box), "via": "mailapp" if box.get("via") == "mailapp" else "imap" if box else None,
             "address": address,
             "keychain": keystore.store_command(mail.KEYCHAIN_SERVICE, address) if address else None,
             "system": "windows" if keystore.windows() else "mac" if mail.mailapp_available() else "other",
             "mailapp": mail.mailapp_available(),
-            "checked_at": last.get("at"), "error": last.get("error"), "in_inbox": last.get("in_inbox"),
-            "recorded": last.get("recorded", 0)}
+            "checked_at": (moment.isoformat(timespec="seconds")
+                           if (moment := _stamp(last.get("at"))) else None),
+            "error": last.get("error") if isinstance(last.get("error"), str) else None,
+            "in_inbox": last.get("in_inbox") if isinstance(last.get("in_inbox"), int)
+            and not isinstance(last.get("in_inbox"), bool) else None,
+            "recorded": last.get("recorded") if isinstance(last.get("recorded"), int)
+            and not isinstance(last.get("recorded"), bool) else 0}
 
 
 def check():
@@ -53,7 +76,9 @@ def check():
         if direct and data.get("mailbox") != direct:
             data["mailbox"] = direct
             policy.save(folder, data)
-        elif not direct and (not data.get("mailbox") or data["mailbox"].get("host") and
+        elif not direct and (not isinstance(data.get("mailbox"), dict)
+                             or not data["mailbox"]
+                             or data["mailbox"].get("host") and
                              not mail.has_secret(data["mailbox"].get("user"))):
             if not mail.mailapp_available():  # Windows and Linux: IMAP only
                 error = ("Store an app password for your mailbox (see Read your mailbox "
@@ -90,9 +115,13 @@ def _address(folder):
 
 
 def due(now=None):
-    last = status()["checked_at"]
-    now = now or datetime.now(UTC)
-    return not last or now - datetime.fromisoformat(last) >= EVERY
+    moment = _stamp(status()["checked_at"])
+    now = now if isinstance(now, datetime) else datetime.now(UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    if not moment or moment > now + timedelta(hours=1):
+        return True  # corrupt/future stamp: check, do not crash or stall
+    return now - moment >= EVERY
 
 
 def waiting():

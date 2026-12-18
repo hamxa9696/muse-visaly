@@ -339,20 +339,31 @@ def check_salary(result, countries):
         expected = CURRENCY.get(code)
         if not re.fullmatch(r"[A-Z]{3}", currency) or (expected and currency != expected):
             raise ValueError(f"estimates for {code}: currency must be {expected or 'a currency code'}")
-        if not all(_amount(n) for n in numbers) or not numbers[0] <= numbers[1] <= numbers[2]:
-            raise ValueError(f"estimates for {code}: low <= typical <= high, all positive numbers")
+        if not all(_amount(n) and n >= 1 for n in numbers) \
+                or not numbers[0] <= numbers[1] <= numbers[2]:
+            raise ValueError(f"estimates for {code}: low <= typical <= high, "
+                             "all at least 1 (a sub-1 estimate is not a salary)")
         estimates.append({"country": code, "currency": currency,
                           **{k: int(item[k]) for k in ("low", "typical", "high")}})
     if seen != countries:
         raise ValueError("give one estimate per target country")
+    def floor_amount(amount):
+        # Rounded to the nearest 100, but never down to a £0 floor:
+        # a sub-1 floor is rejected, a small one keeps its value.
+        if amount < 1:
+            raise ValueError("salary floors must be at least 1, never 0")
+        rounded = int(round(amount, -2))
+        return rounded if rounded >= 1 else int(amount)
+
     floor = {}
     raw_floor = result.get("floor")
     for currency, amount in (raw_floor if isinstance(raw_floor, dict) else {}).items():
         currency = str(currency).upper()
         if _amount(amount) and re.fullmatch(r"[A-Z]{3}", currency):
-            floor[currency] = int(round(amount, -2))
+            floor[currency] = floor_amount(amount)
     for item in estimates:  # a floor for every currency, never above the typical salary
-        floor.setdefault(item["currency"], int(round((item["low"] + item["typical"]) / 2, -2)))
+        floor.setdefault(item["currency"],
+                         floor_amount((item["low"] + item["typical"]) / 2))
         floor[item["currency"]] = min(floor[item["currency"]], item["typical"])
     if "USD" not in floor:
         raise ValueError("floor needs a USD figure too")

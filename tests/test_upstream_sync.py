@@ -114,7 +114,10 @@ class LaterPageTest(unittest.TestCase):
             self.assertIsNone(handoff.answers("APP-L", "pass"))
         with mock.patch.object(handoff, "known", return_value=True), \
                 mock.patch.object(handoff, "_gone", return_value=False):
-            self.assertEqual({"app": "APP-L"}, handoff.answers("APP-L", "pass"))
+            # Later pages carry the hosts the form may be on, so fill.js
+            # only fills this application on its own site.
+            self.assertEqual({"app": "APP-L", "allowed_hosts": ["example.com"]},
+                             handoff.answers("APP-L", "pass"))
 
 
 if __name__ == "__main__":

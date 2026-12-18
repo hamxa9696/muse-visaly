@@ -1,6 +1,7 @@
 """One small client for any provider: local Ollama, Gemini, OpenAI or OpenRouter."""
 
 import contextlib
+import http.client
 import json
 import os
 import re
@@ -54,7 +55,14 @@ def post(url, payload, headers, timeout=180):
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as error:
-            if error.code not in (429, 500, 502, 503) or wait == 30:
+            if error.code not in (429, 500, 502, 503, 504) or wait == 30:
+                raise
+        except (http.client.IncompleteRead, ConnectionResetError,
+                TimeoutError):
+            # The answer was cut off mid-body (or the connection
+            # reset): a brief outage, retried like a 503. On the
+            # last try it raises plainly.
+            if wait == 30:
                 raise
 
 

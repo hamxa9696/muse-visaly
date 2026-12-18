@@ -24,6 +24,7 @@ proposal says so rather than pretending to know.
 """
 
 import json
+import math
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -174,14 +175,28 @@ def _zone(name):
 
 def validate_preferences(raw):
     """Candidate availability rules, checked once so proposals can trust
-    them. Windows are local wall-clock in the candidate's own zone."""
-    raw = raw or {}
+    them. Windows are local wall-clock in the candidate's own zone.
+    Malformed shapes raise a plain ValueError, never a crash."""
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError("Availability preferences must be an object.")
     zone = str(raw.get("timezone") or "UTC")
     _zone(zone)
+    raw_windows = raw.get("windows") or []
+    if not isinstance(raw_windows, list) or len(raw_windows) > 50:
+        raise ValueError("Availability windows must be a list.")
     windows = []
-    for item in raw.get("windows") or []:
+    for item in raw_windows:
+        if not isinstance(item, dict):
+            raise ValueError("Each availability window must be an object.")
+        raw_days = item.get("days") or []
+        if not isinstance(raw_days, (list, tuple)):
+            raise ValueError("Availability days must be a list like [\"Mon\", \"Tue\"].")
         days = []
-        for day in item.get("days") or []:
+        for day in raw_days:
+            if isinstance(day, bool):
+                raise ValueError(f"Unknown day {day!r} in availability windows.")
             if isinstance(day, int) and 0 <= day <= 6:
                 days.append(day)  # already-validated stored form
                 continue
@@ -197,18 +212,26 @@ def validate_preferences(raw):
             raise ValueError("An availability window must end after it starts.")
         if days:
             windows.append({"days": sorted(set(days)), "start": start, "end": end})
+    raw_blackout = raw.get("blackout_dates") or []
+    if not isinstance(raw_blackout, (list, tuple)) or len(raw_blackout) > 1000:
+        raise ValueError("Unavailable dates must be a list of dates.")
     blackout = []
-    for day in raw.get("blackout_dates") or []:
-        datetime.strptime(str(day), "%Y-%m-%d")  # raises plainly if malformed
-        blackout.append(str(day))
+    for day in raw_blackout:
+        try:
+            parsed = datetime.strptime(str(day).strip(), "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"Unavailable date {day!r} is not a date like 2027-01-05.") from None
+        blackout.append(parsed.isoformat())  # normalised: 2027-1-5 -> 2027-01-05
     notice = raw.get("min_notice_hours", 12)
-    if not isinstance(notice, (int, float)) or notice < 0:
+    if isinstance(notice, bool) or not isinstance(notice, (int, float)) \
+            or not math.isfinite(notice) or not 0 <= notice <= 24 * 365:
         raise ValueError("min_notice_hours must be a number of hours, 0 or more.")
+    notes = raw.get("notes")
     return {"timezone": zone, "windows": windows,
             "blackout_dates": sorted(set(blackout)),
             "min_notice_hours": notice,
-            "notes": str(raw.get("notes") or "")[:300]}
-
+            "notes": str(notes)[:300] if isinstance(notes, str) else ""}
 
 def _load(folder):
     path = Path(folder) / STORE
@@ -216,10 +239,18 @@ def _load(folder):
         return {"preferences": validate_preferences({}), "confirmed": []}
     try:
         data = json.loads(path.read_text("utf-8"))
-    except ValueError:
+    except (OSError, ValueError):
         data = {}
-    return {"preferences": validate_preferences(data.get("preferences")),
-            "confirmed": list(data.get("confirmed") or [])}
+    if not isinstance(data, dict):
+        data = {}
+    try:
+        prefs = validate_preferences(data.get("preferences"))
+    except ValueError:
+        prefs = validate_preferences({})  # corrupt stored rules: safe defaults
+    confirmed = data.get("confirmed")
+    return {"preferences": prefs,
+            "confirmed": [c for c in confirmed if isinstance(c, dict)]
+            if isinstance(confirmed, list) else []}
 
 
 def _save(folder, data):
@@ -243,10 +274,31 @@ def set_preferences(folder, raw):
             "where": "your own data folder only; no calendar is read"}
 
 
+def _wall_time_problem(moment, zone):
+    """'gap'/'ambiguous'/None for a naive wall time in a zone: a time the
+    clocks skip (spring forward) or repeat (autumn back) must never be
+    proposed silently — the employer and candidate would mean different
+    instants by it."""
+    offsets = set()
+    for fold in (0, 1):
+        aware = moment.replace(tzinfo=zone, fold=fold)
+        round_trip = aware.astimezone(timezone.utc).astimezone(zone)
+        if round_trip.replace(tzinfo=None) != moment:
+            return "gap"
+        offsets.add(aware.utcoffset())
+    return "ambiguous" if len(offsets) > 1 else None
+
+
 def _parse_slot(slot):
     """One offered slot -> aware datetime. A slot with no zone is refused:
-    guessing a zone is how interviews get missed."""
-    raw = str(slot.get("start") or slot.get("time") or "")
+    guessing a zone is how interviews get missed. Malformed or absurd
+    slots raise a plain ValueError the caller turns into a refusal."""
+    if not isinstance(slot, dict):
+        raise ValueError("That slot is not a date and time.")
+    raw = slot.get("start") or slot.get("time") or ""
+    if not isinstance(raw, str) or len(raw) > 64:
+        raise ValueError("That slot is not a date and time.")
+    raw = raw.strip()
     zone_name = slot.get("timezone") or slot.get("zone")
     try:
         moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
@@ -256,18 +308,42 @@ def _parse_slot(slot):
         if not zone_name:
             raise ValueError(
                 f"Slot {raw!r} has no time zone: Visaly will not guess one.")
-        moment = moment.replace(tzinfo=_zone(zone_name))
+        zone = _zone(zone_name)
+        problem = _wall_time_problem(moment, zone)
+        if problem == "gap":
+            raise ValueError(
+                f"Slot {raw!r} falls in the hour the clocks skip in "
+                f"{zone_name}: that local time never happens, so Visaly "
+                "will not propose it.")
+        if problem == "ambiguous":
+            raise ValueError(
+                f"Slot {raw!r} happens twice in {zone_name} when the "
+                "clocks go back: Visaly will not guess which one is meant.")
+        moment = moment.replace(tzinfo=zone)
+    elif zone_name:
+        # An offset that disagrees with the named zone at that wall time
+        # is the same trap wearing a number.
+        zone = _zone(zone_name)
+        problem = _wall_time_problem(moment.replace(tzinfo=None), zone)
+        if problem:
+            raise ValueError(
+                f"Slot {raw!r} is {problem} in {zone_name}: Visaly will "
+                "not guess which instant is meant.")
     minutes = slot.get("minutes")
     if minutes is None:
         minutes = slot.get("duration_minutes")
     if minutes is None:
         minutes = 60
     if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) \
-            or int(minutes) != minutes or not 1 <= int(minutes) <= 1440:
+            or not math.isfinite(minutes) or int(minutes) != minutes \
+            or not 1 <= int(minutes) <= 1440:
         raise ValueError(
             f"Slot duration {minutes!r} is not a possible interview length.")
+    try:
+        moment + timedelta(minutes=int(minutes))
+    except OverflowError:
+        raise ValueError(f"Slot start {raw!r} is not a possible date.") from None
     return moment, int(minutes)
-
 
 def propose_slots(folder, slots, *, now=None):
     """Rank offered slots against the candidate's rules. Proposals only:
@@ -275,19 +351,33 @@ def propose_slots(folder, slots, *, now=None):
     time in the employer's zone and the candidate's, explicitly."""
     prefs = preferences(folder)
     home = _zone(prefs["timezone"])
-    now = now or datetime.now(timezone.utc)
+    if not isinstance(now, datetime):
+        now = datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
+    if not isinstance(slots, (list, tuple)):
+        slots = []
+    slots = list(slots)[:500]  # a huge list is refused work, not a hang
     earliest = now + timedelta(hours=float(prefs["min_notice_hours"]))
     proposals, refused = [], []
-    for index, slot in enumerate(slots or []):
-        slot_id = str(slot.get("id") or f"slot-{index + 1}")
+    for index, slot in enumerate(slots):
+        slot_id = str(slot.get("id") or f"slot-{index + 1}")[:80] \
+            if isinstance(slot, dict) else f"slot-{index + 1}"
         try:
             start, minutes = _parse_slot(slot)
         except ValueError as error:
             refused.append({"id": slot_id, "why": str(error)})
             continue
-        end = start + timedelta(minutes=minutes)
+        try:
+            end = start + timedelta(minutes=minutes)
+        except OverflowError:
+            refused.append({"id": slot_id, "why": "that slot is not a possible date"})
+            continue
+        if end.utcoffset() != start.utcoffset():
+            refused.append({"id": slot_id, "why": "the clocks change during "
+                            "this slot, so its length is ambiguous; "
+                            "Visaly will not propose it silently"})
+            continue
         local_start, local_end = start.astimezone(home), end.astimezone(home)
         shown = {
             "id": slot_id,
@@ -342,7 +432,7 @@ def confirm_slot(folder, slot, *, candidate_confirmed=False):
     prefs = preferences(folder)
     home = _zone(prefs["timezone"])
     record = {
-        "id": str(slot.get("id") or "slot"),
+        "id": str(slot.get("id") or "slot")[:80],
         "employer_time": start.strftime("%a %d %b %Y %H:%M %Z"),
         "your_time": start.astimezone(home).strftime("%a %d %b %Y %H:%M %Z"),
         "minutes": minutes,

@@ -5,7 +5,7 @@ import { api, useApi } from "../api";
 import { useRun } from "../run";
 import { BorderBeam } from "./magic";
 import StartRun from "./StartRun";
-import { flag, useToast } from "./ui";
+import { LoadError, flag, useToast } from "./ui";
 
 type BatchJob = { id: string; title: string; company: string; country: string; collar: string | null; sendable: boolean; chance: number; size?: string; lane: string; close?: number; matched?: number };
 type Batch = { number: number; jobs: BatchJob[]; countries: { country: string; name: string; n: number }[]; auto: number; own_roles: number; top: number; low: number };
@@ -21,7 +21,7 @@ export default function Batches({ onStarted }: { onStarted: () => void }) {
   const [perCompany, setPerCompany] = useState(0);
   // one country (or one part of it, such as Scotland) at a time, or every country together
   const [place, setPlace] = useState("");
-  const { data, loading } = useApi<Plan>(`/batches?size=${size}&per_company=${perCompany}&place=${encodeURIComponent(place)}`, 60000);
+  const { data, error, reload } = useApi<Plan>(`/batches?size=${size}&per_company=${perCompany}&place=${encodeURIComponent(place)}`, 60000);
   const { data: runState } = useRun(8000);
   const [open, setOpen] = useState<number | null>(null);
   const [all, setAll] = useState(false);
@@ -34,7 +34,9 @@ export default function Batches({ onStarted }: { onStarted: () => void }) {
     if (hash === "#batches" && data) document.getElementById("batches")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [hash, !!data]); // eslint-disable-line
 
-  if (!data) return loading ? <div className="card mb-9 h-40 animate-pulse" /> : null;
+  if (!data) return error
+    ? <div className="mb-9"><LoadError title="Visaly could not load your batches" error={error} onRetry={reload} /></div>
+    : <div className="card mb-9 h-40 animate-pulse motion-reduce:animate-none" role="status" aria-label="Loading your batches" />;
   if (!data.batches.length) return (
     <section id="batches" className="card mb-9 scroll-mt-6 p-5 text-sm">
       <h2 className="text-base font-semibold">No batch to apply to right now{place ? ` in ${data.places?.find((p) => p.code === place)?.name ?? "this country"}` : ""}</h2>
@@ -110,7 +112,7 @@ export default function Batches({ onStarted }: { onStarted: () => void }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="font-semibold">Batch {b.number}</h3>
                     <span className="text-sm text-muted">{b.jobs.length} jobs</span>
-                    {first && <span className="chip bg-emerald-50 text-emerald-700">Highest priority</span>}
+                    {first && <span className="chip bg-emerald-50 text-emerald-800">Highest priority</span>}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink/75">
                     {b.countries.map((c) => <span key={c.country} title={`${c.name}: ${c.n} jobs`} className="inline-flex items-center gap-1 text-[14px]">{flag(c.country, true)}<span className="tabular-nums">{c.n}</span></span>)}

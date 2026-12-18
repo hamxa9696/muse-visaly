@@ -5,7 +5,7 @@
  "Cover letter": [null, "Cover letter"],
  "Additional information": "Happy to relocate.",
  "I agree to the processing of my data": ["Yes", "yes"],
- "Type your full name as your signature": "Alex Rivera"
+ "Type your full name as your signature": [null, ""]
 }</script>
 <form onsubmit="document.title='SENT'; return false">
  <label for="fn">Full name</label><input id="fn" required>
@@ -20,7 +20,8 @@
  <!-- a rich text editor (contenteditable) -->
  <div id="ai-l">Additional information</div>
  <div contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="ai-l" id="ai" style="border:1px solid #999;min-height:60px"></div>
- <!-- consent tick and a typed signature -->
+ <!-- consent tick (privacy processing, ticked when permitted) and a typed
+     signature (never signed by Visaly: parked for the candidate) -->
  <label><input type="checkbox" id="ok" required> I agree to the processing of my data</label>
  <label for="sig">Type your full name as your signature</label><input id="sig">
  <button>Submit application</button>

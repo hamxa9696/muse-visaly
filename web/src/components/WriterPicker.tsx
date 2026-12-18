@@ -74,11 +74,14 @@ export default function WriterPicker({ onPicked }: { onPicked?: () => void }) {
   const toast = useToast();
   const { data, error, reload, loading } = useApi<View>("/writers");
   const [busy, setBusy] = useState("");
-  const { data: tasks } = useApi<Task[]>("/tasks", 4000);
+  const [watching, setWatching] = useState(true);
+  const { data: tasks } = useApi<Task[]>("/tasks", watching ? 4000 : 0);
   const job = tasks?.find((t) => t.kind === "local_setup");
   const settingUp = job?.status === "queued" || job?.status === "running";
   const was = useRef(false);
   useEffect(() => { if (was.current && !settingUp) reload(); was.current = settingUp; }, [settingUp]); // eslint-disable-line
+  // Nothing setting up and the task list has answered: stop polling.
+  useEffect(() => { if (tasks && !settingUp) setWatching(false); }, [tasks, settingUp]);
   const [open, setOpen] = useState<Id | null>(null);
   if (!data) return error
     ? <LoadError title="Visaly could not check your writing helpers" error={error} onRetry={reload} />
@@ -102,7 +105,7 @@ export default function WriterPicker({ onPicked }: { onPicked?: () => void }) {
   const setUp = async () => {
     if (busy || settingUp) return;
     setBusy("setup");
-    try { await api("/writers/local/setup", {}); toast("Setting up the writer on this computer: a 2-3 GB download, once"); }
+    try { await api("/writers/local/setup", {}); setWatching(true); toast("Setting up the writer on this computer: a 2-3 GB download, once"); }
     catch (e) { toast((e as Error).message, "error"); }
     finally { setBusy(""); }
   };

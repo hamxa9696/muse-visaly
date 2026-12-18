@@ -34,6 +34,11 @@ CHILD_OUTPUT_MAX = 16_000_000  # result lines are kilobytes; a runaway child is 
 GATHER_SECONDS = 8  # how long the first cloud write waits for others to join its call
 _wake = threading.Event()
 _children = {}
+_spawn_lock = threading.Lock()  # cancel vs spawn: no child starts after its cancel lands
+
+
+class TaskCancelled(RuntimeError):
+    """The task was cancelled before its child process was spawned."""
 
 
 def total_gb():
@@ -165,19 +170,23 @@ def cancel(task_id):
     its whole tree and marked cancelled so the worker cannot later record
     it as done; a running in-thread task is marked cancelled and its
     result discarded. Done/failed/unknown tasks report cancelled=False."""
-    with state.db() as connection:
-        row = connection.execute(
-            "SELECT status FROM web_tasks WHERE id=?", (task_id,)).fetchone()
-        if not row or row["status"] not in ("queued", "running"):
-            return {"cancelled": False,
-                    "status": row["status"] if row else "unknown"}
-        changed = connection.execute(
-            "UPDATE web_tasks SET status='cancelled', finished_at=?, progress=NULL "
-            "WHERE id=? AND status IN ('queued','running')",
-            (state.now(), task_id)).rowcount
-    if not changed:
-        return {"cancelled": False, "status": "unknown"}
-    child = _children.get(task_id)
+    # The status change and the child lookup are one step against
+    # _child's check-and-spawn: either the child is registered here and
+    # stopped below, or _child sees "cancelled" and never spawns it.
+    with _spawn_lock:
+        with state.db() as connection:
+            row = connection.execute(
+                "SELECT status FROM web_tasks WHERE id=?", (task_id,)).fetchone()
+            if not row or row["status"] not in ("queued", "running"):
+                return {"cancelled": False,
+                        "status": row["status"] if row else "unknown"}
+            changed = connection.execute(
+                "UPDATE web_tasks SET status='cancelled', finished_at=?, progress=NULL "
+                "WHERE id=? AND status IN ('queued','running')",
+                (state.now(), task_id)).rowcount
+        if not changed:
+            return {"cancelled": False, "status": "unknown"}
+        child = _children.get(task_id)
     stopped = bool(child and child.poll() is None)
     if stopped:
         _kill_tree(child)
@@ -244,13 +253,26 @@ def _child(task_id, args, progress, every=False, model=True, stage=None,
         flags["creationflags"] = flags.get("creationflags", 0) | 0x00000200
     else:
         flags["start_new_session"] = True  # its own group: killable as a tree
-    child = subprocess.Popen(
-        [sys.executable, "-m", *args], cwd=ROOT, env=env,
-        stdout=output, stderr=errors, text=True,
-        stdin=subprocess.DEVNULL, **flags,
-    )
-    for one in ids:
-        _children[one] = child
+    with _spawn_lock:
+        try:
+            with state.db() as connection:
+                marks = ",".join("?" for _ in ids)
+                cancelled = connection.execute(
+                    f"SELECT id FROM web_tasks WHERE id IN ({marks}) "  # noqa: S608
+                    "AND status='cancelled'", ids).fetchone()
+        except (ValueError, sqlite3.Error, OSError):
+            cancelled = None  # no queue readable: direct calls still run
+        if cancelled:
+            errors.close()
+            output.close()
+            raise TaskCancelled("Cancelled before it started.")
+        child = subprocess.Popen(
+            [sys.executable, "-m", *args], cwd=ROOT, env=env,
+            stdout=output, stderr=errors, text=True,
+            stdin=subprocess.DEVNULL, **flags,
+        )
+        for one in ids:
+            _children[one] = child
     lowest, started = 100, time.time()
     try:
         while child.poll() is None:
@@ -458,7 +480,10 @@ def cloud_writer(task):
     if task["kind"] != "write":
         return None
     payload = state.loads(task["payload_json"], {})
-    writer = payload.get("writer") or policy.load(state.folder()).get("writer", "codex")
+    try:
+        writer = payload.get("writer") or policy.load(state.folder()).get("writer", "codex")
+    except Exception:  # noqa: BLE001 - a policy read failure must not kill the worker lane;
+        return None  # the task then runs alone and reports its own failure
     if writer in ("codex", "claude") and payload.get("app_id") and not payload.get("preview"):
         return writer
     return None
@@ -469,25 +494,27 @@ def claim_more(first, writer, stop=None, wait=GATHER_SECONDS):
     BATCH_MAX in all). Waits a few seconds for writes the candidate is still adding."""
     deadline, joined = time.time() + wait, []
     while len(joined) < BATCH_MAX - 1:
-        with state.db() as connection:
-            rows = connection.execute(
-                "SELECT * FROM web_tasks WHERE status='queued' AND kind='write' "
-                "ORDER BY created_at, rowid").fetchall()
-            for row in rows:
-                if len(joined) >= BATCH_MAX - 1:
-                    break
-                if row["id"] != first["id"] and cloud_writer(row) == writer:
-                    claimed = connection.execute(
-                        "UPDATE web_tasks SET status='running', started_at=? WHERE id=? "
-                        "AND status='queued'", (state.now(), row["id"])).rowcount
-                    if claimed:  # not cancelled between reading and claiming
-                        joined.append(dict(row))
+        try:
+            with state.db() as connection:
+                rows = connection.execute(
+                    "SELECT * FROM web_tasks WHERE status='queued' AND kind='write' "
+                    "ORDER BY created_at, rowid").fetchall()
+                for row in rows:
+                    if len(joined) >= BATCH_MAX - 1:
+                        break
+                    if row["id"] != first["id"] and cloud_writer(row) == writer:
+                        claimed = connection.execute(
+                            "UPDATE web_tasks SET status='running', started_at=? WHERE id=? "
+                            "AND status='queued'", (state.now(), row["id"])).rowcount
+                        if claimed:  # not cancelled between reading and claiming
+                            joined.append(dict(row))
+        except Exception:  # noqa: BLE001 - claimed members must not strand; run with them
+            break
         if len(joined) >= BATCH_MAX - 1 or time.time() >= deadline or (stop and stop.is_set()):
             break
         _wake.wait(1)
         _wake.clear()
     return joined
-
 
 def run_writes(tasks, writer):
     """One writer call for several applications; each task gets its own job's result."""
@@ -502,6 +529,16 @@ def run_writes(tasks, writer):
         args += ["--job", task["ref"], "--package", state.loads(task["payload_json"], {})["app_id"]]
     try:
         lines = _child(ids, args, progress, every=True)
+    except TaskCancelled:
+        # One member was cancelled before the call spawned: it stays
+        # cancelled, the others go back to the queue untouched.
+        with state.db() as connection:
+            for task_id in ids:
+                connection.execute(
+                    "UPDATE web_tasks SET status='queued', started_at=NULL, progress=NULL "
+                    "WHERE id=? AND status='running'", (task_id,))
+        _wake.set()
+        return
     except Exception as error:  # noqa: BLE001 — the whole call failed: every task shows why
         for task_id in ids:
             _update(task_id, status="failed", error=str(error)[:400], finished_at=state.now(),
@@ -612,9 +649,23 @@ def worker(stop, kinds=None):
             _wake.wait(5)
             _wake.clear()
             continue
-        writer = cloud_writer(task)
+        try:
+            writer = cloud_writer(task)
+        except Exception:  # noqa: BLE001 - never strand the lane on a routing read
+            writer = None
         if writer:  # cloud writes share one call: the fixed cost is paid once
-            run_writes([dict(task), *claim_more(dict(task), writer, stop)], writer)
+            joined = []
+            try:
+                joined = claim_more(dict(task), writer, stop)
+                run_writes([dict(task), *joined], writer)
+            except Exception as error:  # noqa: BLE001 - mark, then keep the lane alive
+                for one in [dict(task), *joined]:
+                    try:
+                        _update(one["id"], status="failed",
+                                error=str(error)[:400], finished_at=state.now(),
+                                progress=None)
+                    except Exception:  # noqa: BLE001, S110
+                        pass
             continue
         try:
             result = _run(dict(task))

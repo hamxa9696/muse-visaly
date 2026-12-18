@@ -387,7 +387,13 @@ def parse(raw):
     except (TypeError, ValueError):
         received = None
     message_id = str(message.get("Message-ID", "")).strip()
+    auth = " ".join(str(message.get(name, "")) for name in
+                    ("Authentication-Results", "ARC-Authentication-Results",
+                     "DKIM-Signature")).lower()
     return {
+        "auth_pass": bool(re.search(
+            r"\b(dmarc|dkim|spf)\s*=\s*pass\b", auth)),
+        "auth_domain": (re.search(r"header\.d=([a-z0-9.-]+)", auth) or [None, ""])[1],
         "key": hashlib.sha256((message_id or raw[:4000].hex()).encode()).hexdigest()[:32],
         "sender_name": name,
         "sender": address.lower(),
@@ -469,6 +475,40 @@ def match(message, applications):
             return None, "ambiguous"
         hits = titled
     return hits[0], "matched"
+
+
+FREE_MAIL = {"gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk",
+             "hotmail.com", "outlook.com", "live.com", "icloud.com",
+             "proton.me", "protonmail.com", "aol.com", "gmx.com",
+             "mail.com", "yandex.com", "zoho.com"}
+
+
+def sender_plausible(message, app):
+    """Whether this sender can plausibly speak for the employer: an ATS
+    sender domain, the employer's own domain (its name as the domain
+    label, or inside it), or an authenticated (SPF/DKIM/DMARC pass)
+    employer domain. A stranger who merely mentions the employer in the
+    body — a free-mail account, a lookalike, anyone — is not plausible,
+    however rejection-shaped their words are."""
+    sender = str(message.get("sender") or "").lower()
+    host = sender.rsplit("@", 1)[-1].strip().rstrip(".")
+    if not host or "." not in host or host in FREE_MAIL:
+        return False
+    if any(host == ats or host.endswith("." + ats) for ats in ATS_SENDERS):
+        return True
+    company = core(app.get("company") or "").replace(" ", "")
+    if not company or len(company) < 3:
+        return False
+    label = fold(domain_label(sender))
+    if label and (label == company or company in label or label in company):
+        return True
+    auth_domain = str(message.get("auth_domain") or "").lower()
+    if message.get("auth_pass") and auth_domain and (
+            host == auth_domain or host.endswith("." + auth_domain)):
+        auth_label = fold(domain_label("x@" + auth_domain))
+        return bool(auth_label and (auth_label == company
+                                    or company in auth_label))
+    return False
 
 
 # "Unfortunately" alone proves nothing: receipts say "unfortunately we can't answer everyone".
@@ -617,7 +657,12 @@ def check(folder, *, host=None, invoker=hosts.invoke, client_factory=connect):
                 decisions.append((message, None, None, reason))
                 continue
             status, certain = rule_status(message)
-            if status and certain:
+            if status in TERMINAL and not sender_plausible(message, app):
+                # A rejection/offer from anyone who merely mentions the
+                # employer never closes the application: unclear, for the
+                # candidate to judge, and never sent to the model to settle.
+                decisions.append((message, app, None, "unclear"))
+            elif status and certain:
                 decisions.append((message, app, status, "rule"))
             else:
                 pending_model.append(
@@ -639,7 +684,10 @@ def check(folder, *, host=None, invoker=hosts.invoke, client_factory=connect):
             verdicts = {}
         for item in pending_model:
             verdict = verdicts.get(item["key"])
-            if verdict and verdict["confidence"] == "high" and verdict["status"] != "unrelated":
+            if verdict and verdict["status"] in TERMINAL and \
+                    not sender_plausible(item, item["app"]):
+                decisions.append((item, item["app"], None, "unclear"))
+            elif verdict and verdict["confidence"] == "high" and verdict["status"] != "unrelated":
                 decisions.append((item, item["app"], verdict["status"], "model"))
             elif verdict and verdict["status"] == "unrelated":
                 decisions.append((item, None, None, "skipped"))
@@ -811,12 +859,17 @@ def check_text(folder, text, app_id=None, sender="", status=None):
             if not app:
                 return {"status": reason, "choose": [{"application_id": a["id"], "company": a["company"],
                                                       "title": a["title"]} for a in sent]}
+        chosen = bool(status)
         if status:  # the candidate said what the email means
             if status not in RANK and status not in TERMINAL:
                 raise ValueError("Unknown answer.")
             certain = True
         else:
             status, certain = rule_status(message)
+        if status in TERMINAL and message["sender"] and not chosen \
+                and not sender_plausible(message, app):
+            return {"status": "unclear", "application_id": app["id"], "company": app["company"],
+                    "choose_status": ["acknowledged", "assessment", "interview", "offer", "rejected"]}
         if not status:
             return {"status": "unclear", "application_id": app["id"], "company": app["company"],
                     "choose_status": ["acknowledged", "assessment", "interview", "offer", "rejected"]}

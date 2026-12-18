@@ -16,7 +16,7 @@
 // detect granted/partial/revoked, never grant it silently.
 importScripts("core.js");
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit53-1";
+const BUILD = "bit54-1";
 const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
@@ -150,10 +150,27 @@ const hello = async (timeoutMs) => {
 // (200), so a failed check never overwrites a good pairing. The code is
 // never logged; the log gets the outcome and the number only.
 const timedFetch = async (url, options, ms) => {
+  // The bound covers the BODY, not just the headers: a server that
+  // answers at once then stalls its body used to hang pairing for
+  // ever, because the timer was cleared when fetch() resolved.
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), ms);
   try {
-    return await fetch(url, Object.assign({}, options, {signal: stop.signal}));
+    const reply = await fetch(url, Object.assign({}, options, {signal: stop.signal}));
+    const text = await reply.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch (error) { json = null; }
+    if (!json || (typeof json === "object" && !Object.keys(json).length)) {
+      // A body already read as text cannot be re-read as JSON in a
+      // real browser (this then fails harmlessly); where the reply
+      // object still offers it, honour it.
+      try {
+        const offered = await reply.json();
+        if (offered && typeof offered === "object") json = offered;
+      } catch (error) { /* text above is the body */ }
+    }
+    return {status: reply.status, text: async () => text,
+            json: async () => json};
   } finally { clearTimeout(timer); }
 };
 const probe = async (port) => {
@@ -301,7 +318,23 @@ const pair = async (message) => {
       // setup screen sees the same proof the candidate just saw. If only
       // that confirmation stalls, the code IS saved: say so truthfully
       // instead of the old generic error claiming nothing was saved.
-      await storageSet("local", {port: port, token: code});
+      const stored = await storageSet("local", {port: port, token: code});
+      const readBack = stored ? await pairing() : null;
+      if (!stored || !readBack || readBack.port !== port ||
+          readBack.token !== code) {
+        // Storage refused or timed out: the code was accepted but
+        // NOT saved, so saying "saved" would strand the next start.
+        return finish("error", {port: port, stage: "storage",
+          title: "Your code was accepted, but Chrome would not save it.",
+          detail: "Visaly checked your code and it worked, but " +
+            "saving it in Chrome failed, so nothing new was saved." +
+            (saved.token
+              ? " Your older saved code is still saved — nothing was changed."
+              : ""),
+          next: "Click “Check and save code” once more. If it " +
+            "keeps failing, close Chrome completely, open it again, " +
+            "and retry."});
+      }
       sawServer("ok");
       const verified = await hello(core.CHECK_TIMEOUT_MS);
       if (!verified.reachable) {
@@ -388,14 +421,24 @@ chrome.permissions.onRemoved.addListener(async (removed) => {
          origins.includes(core.HTTPS)
            ? "Employer-site access revoked; “Fill this tab” still works."
            : "Tab-title access revoked.");
+    hello();  // setup proof must learn of the revocation at once,
+              // not keep showing the last granted hello as Done
   }
 });
 
 // --- claims: which tab holds which application (session-scoped, all windows)
-const claims = async (change) => {
-  const kept = (await storageGet("session", "claims")).claims || {};
-  if (change) { change(kept); await storageSet("session", {claims: kept}); }
-  return kept;
+let claimsChain = Promise.resolve();
+const claims = (change) => {
+  // Serialised read-modify-write: two tabs claiming at the same
+  // moment used to read the same map and the second save lost the
+  // first tab's claim.
+  const run = claimsChain.then(async () => {
+    const kept = (await storageGet("session", "claims")).claims || {};
+    if (change) { change(kept); await storageSet("session", {claims: kept}); }
+    return kept;
+  });
+  claimsChain = run.catch(() => {});
+  return run;
 };
 
 // --- injection: duplicate guard + bounded retry + plain failure
@@ -490,11 +533,14 @@ chrome.tabs.onCreated.addListener(async (tab) => {
 });
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   if ((await claims())[tabId]) await claims((kept) => { delete kept[tabId]; });
-  const kept = (await storageGet("session", "lastInject")).lastInject || {};
-  if (kept[tabId]) {
-    delete kept[tabId];
-    await storageSet("session", {lastInject: kept});
-  }
+  injectChain = injectChain.then(async () => {
+    const kept = (await storageGet("session", "lastInject")).lastInject || {};
+    if (kept[tabId]) {
+      delete kept[tabId];
+      await storageSet("session", {lastInject: kept});
+    }
+  }).catch(() => {});
+  await injectChain;
 });
 
 // Token rotation / re-pair: pair() writes storage.local only after Visaly

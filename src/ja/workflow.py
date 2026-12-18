@@ -295,15 +295,18 @@ def complete(connection, folder, task_id, lease_id, result):
             raise ValueError("This task was already completed with a different result.")
         return 0, {"application_id": app_id, "state": "docs_ready", "documents": str(document_path)}
     output = estimate(encode(result))
-    connection.execute(
-        "INSERT INTO token_ledger(task_id, at, est_in, est_out) VALUES (?, ?, 0, ?)",
-        (task_id, int(time.time()), output),
-    )
-    if sum(ledger(connection, task_id).values()) > APP_HARD_BUDGET:
-        park(connection, task, "BUDGET_APP")
-        return 4, {"application_id": app_id, "state": "parked", "reason": "BUDGET_APP"}
+    # Validate before charging: a rejected result (too long, or a
+    # letter that does not build below) retried by the caller used
+    # to be charged to the ledger on every attempt.
     if output > OUTPUT_RESERVE:
         return 2, {"error": f"Letter result exceeds the {OUTPUT_RESERVE}-token estimate limit."}
+    if sum(ledger(connection, task_id).values()) + output > APP_HARD_BUDGET:
+        connection.execute(
+            "INSERT INTO token_ledger(task_id, at, est_in, est_out) VALUES (?, ?, 0, ?)",
+            (task_id, int(time.time()), output),
+        )
+        park(connection, task, "BUDGET_APP")
+        return 4, {"application_id": app_id, "state": "parked", "reason": "BUDGET_APP"}
     data = connection.execute(
         "SELECT applications.model_json, jobs.job_json, profile_revisions.profile_json "
         "FROM applications JOIN jobs ON jobs.id = applications.job_id "
@@ -323,6 +326,10 @@ def complete(connection, folder, task_id, lease_id, result):
     except (ValueError, TypeError) as error:
         return 2, {"error": str(error)}
     document_path = publish(folder, app_id, {"cv": model["cv"], "letter": letter})
+    connection.execute(
+        "INSERT INTO token_ledger(task_id, at, est_in, est_out) VALUES (?, ?, 0, ?)",
+        (task_id, int(time.time()), output),
+    )
     connection.execute(
         "UPDATE tasks SET status = 'done', lease_id = NULL, leased_until = NULL, result_json = ? "
         "WHERE id = ?",

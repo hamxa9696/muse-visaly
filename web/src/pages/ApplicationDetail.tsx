@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, useApi } from "../api";
 import SentView from "../components/SentView";
-import { Spinner, StatusBadge, statusLabel, useToast } from "../components/ui";
+import { LoadError, Spinner, StatusBadge, statusLabel, useToast } from "../components/ui";
 
 type Letter = { folder: string; provider: string; model: string; seconds: number; passed: boolean; has_pdf: boolean };
 type Detail = {
@@ -30,13 +30,15 @@ export default function ApplicationDetail() {
   const toast = useToast();
   useEffect(() => { if (data?.letters.length && !letter) setLetter(data.letters[0].folder); }, [data]); // eslint-disable-line
 
-  if (loading && !data) return <div className="grid h-64 place-items-center"><Spinner /></div>;
-  if (!data) return <div className="card p-6 text-sm text-rose-600">{error ?? "Not found."}</div>;
+  if (loading && !data) return <div className="grid h-64 place-items-center"><Spinner label="Loading this application" /></div>;
+  if (!data) return <LoadError title="Visaly could not load this application" error={error ?? "That application was not found."} onRetry={reload} />;
   const status = data.outcomes.at(-1)?.status ?? data.state;
 
   async function write(preview: boolean) {
-    await api(`/applications/${id}/write`, { preview });
-    toast("Writing your CV and letter: about 2 minutes. You can keep working.");
+    try {
+      await api(`/applications/${id}/write`, { preview });
+      toast("Writing your CV and letter: about 2 minutes. You can keep working.");
+    } catch (e) { toast((e as Error).message, "error"); }
   }
   async function apply() {
     try { await api(`/handoff/${id}/fill`, {}); toast("Opening the form in Visaly's browser, filled in. Check it and press Submit there."); }
@@ -130,9 +132,9 @@ function OutcomeMenu({ onPick }: { onPick: (s: string) => void }) {
 }
 
 function LetterView({ jobId, folder }: { jobId: string; folder: string }) {
-  const { data, loading, reload } = useApi<{ paragraphs: Sentence[][]; problems: string[]; style: string[]; seconds: number; provider: string }>(`/letters/${jobId}/${folder}`);
-  if (loading && !data) return <div className="card grid h-48 place-items-center"><Spinner /></div>;
-  if (!data) return null;
+  const { data, loading, reload, error } = useApi<{ paragraphs: Sentence[][]; problems: string[]; style: string[]; seconds: number; provider: string }>(`/letters/${jobId}/${folder}`);
+  if (loading && !data) return <div className="card grid h-48 place-items-center"><Spinner label="Loading the letter" /></div>;
+  if (!data) return <LoadError title="Visaly could not load the letter" error={error} onRetry={reload} />;
   const all = data.paragraphs.flat();
   const reviewed = all.filter((s) => s.feedback).length;
   return (
@@ -161,9 +163,11 @@ function SentenceRow({ s, jobId, folder, onSaved }: { s: Sentence; jobId: string
   const toast = useToast();
   const v = s.feedback?.verdict;
   async function give(verdict: string, text?: string) {
-    await api("/feedback", { job_id: jobId, folder, para: s.para, name: s.name, text: s.text, verdict, note: text ?? "" });
-    setEditing(false); setReason(false); onSaved();
-    toast(verdict === "keep" ? "Kept as an approved sentence" : verdict === "edit" ? "Your version is saved" : "Noted");
+    try {
+      await api("/feedback", { job_id: jobId, folder, para: s.para, name: s.name, text: s.text, verdict, note: text ?? "" });
+      setEditing(false); setReason(false); onSaved();
+      toast(verdict === "keep" ? "Kept as an approved sentence" : verdict === "edit" ? "Your version is saved" : "Noted");
+    } catch (e) { toast((e as Error).message, "error"); }
   }
   const tone = v === "keep" ? "border-emerald-300 bg-emerald-50/50" : v === "edit" ? "border-sky-300 bg-sky-50/50" : v === "cut" || v === "no" ? "border-rose-200 bg-rose-50/40" : "border-transparent hover:border-line hover:bg-canvas/60";
   return (

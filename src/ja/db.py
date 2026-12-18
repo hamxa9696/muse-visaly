@@ -4,6 +4,7 @@ import os
 import re
 import sqlite3
 import sys
+import threading
 from contextlib import contextmanager
 from importlib.resources import files
 from pathlib import Path
@@ -22,6 +23,68 @@ MIGRATIONS = (
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 BACKUPS_KEPT = 5
+_UMASK_LOCK = threading.RLock()  # umask is process-global: borrow it briefly, alone
+
+# Tables each schema version must contain (cumulative, from the
+# migrations). A database claiming a version without its tables is
+# partial/corrupt: refusing plainly beats crashing later with
+# "no such table" or reporting healthy.
+_TABLES_BY_VERSION = (
+    frozenset({"profile_revisions", "jobs", "applications", "tasks",
+               "token_ledger"}),
+    frozenset({"board_fetches", "board_limits", "vacancies",
+               "application_outcomes"}),
+    frozenset(),
+    frozenset({"submission_attempts"}),
+    frozenset({"agent_calls", "run_events"}),
+    frozenset({"mail_cursor", "mail_seen"}),
+    frozenset({"web_tasks", "sentence_feedback", "chat_messages",
+               "saved_jobs"}),
+    frozenset({"form_sites", "form_questions", "form_question_sites",
+               "form_visits", "form_issues"}),
+    frozenset(),
+    frozenset({"form_runs", "field_events"}),
+    frozenset({"fill_sessions"}),
+    frozenset(),
+    frozenset(),
+    frozenset({"structure_learning"}),
+    frozenset({"live_proof_runs"}),
+    frozenset(),
+    frozenset(),
+)
+
+
+def expected_tables(version):
+    """Sentinel tables a database at `version` must contain."""
+    tables = frozenset()
+    for added in _TABLES_BY_VERSION[:max(0, version)]:
+        tables |= added
+    return tables
+
+
+def schema_problem(version, tables):
+    """Plain-words problem with a database's version/tables, or None."""
+    if version < 0:
+        return ("Your Visaly data file is damaged (its data format is "
+                f"{version}). Nothing was changed. Restore a backup with: "
+                "ja release restore <backup file>")
+    if version == 0:
+        if expected_tables(SCHEMA_VERSION) & set(tables):
+            return ("Your Visaly data file is incomplete (it has tables "
+                    "but no data-format version). Nothing was changed. "
+                    "Restore a backup with: ja release restore <backup file>")
+        return None
+    missing = expected_tables(version) - set(tables)
+    if missing:
+        return ("Your Visaly data file is incomplete (missing "
+                f"{', '.join(sorted(missing))}). Nothing was changed. "
+                "Restore a backup with: ja release restore <backup file>")
+    return None
+
+
+def _tables(connection):
+    return {row[0] for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'")}
 
 
 def _sha256(path):
@@ -108,18 +171,45 @@ def transaction(folder, *, create=False):
     path = folder / "profile.db"
     if path.is_symlink() or (not create and not path.is_file()):
         raise ValueError("Candidate database is unavailable.")
-    previous = os.umask(0o077)
-    try:
-        connection = sqlite3.connect(path, timeout=60, isolation_level=None)
+    # The umask is borrowed only to create/open the database files,
+    # under a lock, and restored before the caller's work runs: held
+    # for the whole transaction it raced every other thread (their
+    # files created owner-only, or this restore landing mid-borrow).
+    with _UMASK_LOCK:
+        previous = os.umask(0o077)
+        try:
+            connection = sqlite3.connect(path, timeout=60, isolation_level=None)
+        finally:
+            os.umask(previous)
+    if True:
         try:
             connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA foreign_keys = ON")
-            connection.execute("PRAGMA journal_mode = WAL")
+            try:
+                connection.execute("PRAGMA foreign_keys = ON")
+                connection.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.DatabaseError as error:
+                raise ValueError(
+                    "Your Visaly data file cannot be read (it is damaged "
+                    "or not a Visaly database). Nothing was changed. "
+                    "Restore a backup with: ja release restore "
+                    f"<backup file> ({error})") from error
             # Take the write lock first, then read the version: two processes
             # starting together must not both migrate from the same stale
             # version (the second would re-run migrations the first applied).
-            connection.execute("BEGIN IMMEDIATE")
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
+                tables = _tables(connection)
+            except sqlite3.DatabaseError as error:
+                raise ValueError(
+                    "Your Visaly data file cannot be read (it is damaged "
+                    "or not a Visaly database). Nothing was changed. "
+                    "Restore a backup with: ja release restore "
+                    f"<backup file> ({error})") from error
+            problem = schema_problem(version, tables) \
+                if version <= SCHEMA_VERSION else None
+            if problem:
+                raise ValueError(problem)
             if version > SCHEMA_VERSION:
                 raise ValueError(
                     "Your Visaly data was made by a newer version of Visaly "
@@ -153,6 +243,11 @@ def transaction(folder, *, create=False):
                     if statement.strip():
                         connection.execute(statement)
                 connection.execute(f"PRAGMA user_version = {number}")
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.chmod(str(path) + suffix, 0o600)
+                except OSError:
+                    pass
             yield connection
             connection.commit()
         except BaseException:
@@ -160,8 +255,6 @@ def transaction(folder, *, create=False):
             raise
         finally:
             connection.close()
-    finally:
-        os.umask(previous)
 
 
 @contextmanager
@@ -176,6 +269,19 @@ def reading(folder):
                                  timeout=60)
     try:
         connection.row_factory = sqlite3.Row
+        try:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            tables = _tables(connection)
+        except sqlite3.DatabaseError as error:
+            raise ValueError(
+                "Your Visaly data file cannot be read (it is damaged or "
+                "not a Visaly database). Nothing was changed. Restore a "
+                f"backup with: ja release restore <backup file> ({error})"
+            ) from error
+        problem = schema_problem(version, tables) \
+            if version <= SCHEMA_VERSION else None
+        if problem:
+            raise ValueError(problem)
         yield connection
     finally:
         connection.close()

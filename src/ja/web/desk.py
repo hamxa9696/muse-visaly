@@ -348,6 +348,7 @@ def view():
             last = handed[app_id]
             done = json.loads(last["result_json"] or "{}") if last["status"] == "done" else {}
             tab = {"state": "ready" if done else "failed", "filled": done.get("filled", 0),
+                   "attached": done.get("attached") or [],
                    "missing": done.get("left") or [], "reasons": done.get("reasons") or {},
                    "home": done.get("home"),
                    "note": "" if done else "The form could not be opened: "
@@ -371,7 +372,7 @@ def view():
                 "status": status, "trust": trust,
                 "questions": (need or {}).get("questions") or [],
                 "email": (need or {}).get("email"), "form": (need or {}).get("form"),
-                "tab": tab and {k: tab.get(k) for k in ("state", "filled", "missing", "reasons", "note", "home")},
+                "tab": tab and {k: tab.get(k) for k in ("state", "filled", "attached", "missing", "reasons", "note", "home")},
                 "answers": answers,
                 "at": (need or {}).get("at") or at}
 

@@ -74,6 +74,7 @@
     const done = make('div', form.status
       ? form.status.headline + '. ' + form.status.detail
       : 'Visaly filled in ' + plural(form.filled || 0, 'answer') +
+        ((form.attached || []).includes('CV') ? ', CV attached' : '') +
         (form.attach ? '. Attach your CV by hand: this form took no file from Visaly.' : '.'),
       'state' + (form.status && form.status.tone === 'error' ? ' error'
         : form.status && form.status.tone !== 'ok' ? ' warn' : ''));
@@ -204,9 +205,20 @@
       const data = reply.json;
       // redraw only when something changed: the panel polls, but a screen
       // reader is told once per change, not every poll (Bit 10)
-      if (document.activeElement && document.activeElement.classList.contains('decline')) { return; }
+      // An open decline menu must not be redrawn from under the person.
+      if (document.activeElement &&
+          document.activeElement.classList.contains('decline')) { return; }
       const signature = JSON.stringify([data, here]);
       if (signature === drawn) { return; }
+      // A redraw replaces every row: remember the focused control so
+      // keyboard focus is handed to its replacement, not dropped.
+      const active = document.activeElement;
+      const focusKey = active && active !== document.body &&
+        (active.tagName === 'BUTTON' || active.tagName === 'SELECT')
+        ? {tag: active.tagName,
+           label: active.getAttribute('aria-label') || '',
+           text: active.textContent || ''}
+        : null;
       drawn = signature;
       const forms = data.forms || [];
       Object.keys(opening).forEach((app) => {
@@ -217,6 +229,14 @@
       reasons = data.reasons || [];
       showWaiting(forms, here);
       showSent(data.sent || []);
+      if (focusKey) {
+        const match = [...document.querySelectorAll(
+          'main button, main select')].find((el) =>
+          el.tagName === focusKey.tag &&
+          ((el.getAttribute('aria-label') || '') === focusKey.label) &&
+          (focusKey.label || el.textContent === focusKey.text));
+        if (match && !match.disabled) { match.focus({preventScroll: true}); }
+      }
     } finally {
       drawing = false;
     }

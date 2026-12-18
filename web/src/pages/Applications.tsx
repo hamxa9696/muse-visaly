@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ago, useApi } from "../api";
-import { Empty, PageHeader, Spinner, StatusBadge } from "../components/ui";
+import { Empty, LoadError, PageHeader, Spinner, StatusBadge } from "../components/ui";
 
 type App = {
   application_id: string; title: string; company: string; status: string; updated_at: string | null;
@@ -18,8 +18,9 @@ const SECTIONS: { key: App["section"]; title: string; sub: string; dot: string }
 ];
 
 export default function Applications() {
-  const { data, loading } = useApi<{ applications: App[] }>("/applications", 8000);
-  if (loading && !data) return <div className="grid h-64 place-items-center"><Spinner /></div>;
+  const { data, loading, error, reload } = useApi<{ applications: App[] }>("/applications", 8000);
+  if (loading && !data) return <div className="grid h-64 place-items-center"><Spinner label="Loading your applications" /></div>;
+  if (!data) return <LoadError title="Visaly could not load your applications" error={error} onRetry={reload} />;
   const apps = data?.applications ?? [];
   const of = (k: App["section"]) => apps.filter((a) => a.section === k);
 
@@ -33,7 +34,12 @@ export default function Applications() {
           </a>
         ))}
       </nav>
-      {apps.length === 0 && <Empty title="No applications yet">Go to Jobs, press Apply to these jobs, and they show up here.</Empty>}
+      {error && (
+        <p role="alert" className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
+          Visaly could not refresh just now, so this may be out of date.{" "}
+          <button type="button" className="font-semibold underline" onClick={reload}>Try again</button>
+        </p>)}
+      {apps.length === 0 && <Empty title="No applications yet" action={<Link to="/jobs" className="btn btn-primary">Go to Jobs</Link>}>Go to Jobs, press Apply to these jobs, and they show up here.</Empty>}
       {SECTIONS.map((s) => {
         const rows = of(s.key);
         if (!rows.length) return null;

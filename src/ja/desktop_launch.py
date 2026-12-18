@@ -50,6 +50,8 @@ import re
 import signal
 import subprocess
 import sys
+import threading as _threading
+from contextlib import contextmanager as _contextmanager
 import time
 import urllib.error
 import urllib.request
@@ -129,6 +131,18 @@ def root_hash(root=None):
         str(root.resolve()).encode("utf-8")).hexdigest()[:16]
 
 
+def _build_number(build):
+    found = re.fullmatch(r"bit(\d+)-(\d+)", str(build or "").strip())
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
+
+def _build_at_least(build, expected):
+    if build == expected:
+        return bool(build)
+    seen, want = _build_number(build), _build_number(expected)
+    return bool(seen and want and seen >= want)
+
+
 def _fetch(url, timeout=1.5):
     """(status, text); status None when nothing answered."""
     # Never through a proxy: a corporate/VPN proxy env would send the
@@ -181,7 +195,10 @@ def probe_server(url=None, fetch=None, expected=None):
             return {"state": "other", "build": build,
                     "status": status, "expected": expected,
                     "root_hash": seen_root, "foreign_visaly": True}
-        state = "current" if build and build == expected else "stale"
+        # A NEWER server is never "stale": an older launcher (a stale
+        # shortcut, an old installer) must not kill/downgrade it.
+        state = "current" if build and _build_at_least(build, expected) \
+            else "stale"
         return {"state": state, "build": build, "status": status,
                 "expected": expected, "root_hash": seen_root}
     # No identity answer: an older Visaly still shows its front page.
@@ -248,22 +265,34 @@ def process_command(pid, platform=None, runner=None):
 
 def is_own_server(command, root=None):
     """True only when the command line is verifiably Visaly's own
-    server: the ja.web.app module, or the installed visaly entry
-    point inside this copy's folder. Anything else is never
-    stopped, however stale the page on the port looks."""
+    server: this copy's Python running the ja.web.app module, or this
+    copy's installed `visaly` entry point. Anything else — any other
+    Python under the folder, the launcher itself, a path that merely
+    contains "visaly" — is never stopped, however stale the page on
+    the port looks."""
     text = str(command or "").replace("\\", "/").lower()
     if not text:
         return False
     root = Path(root) if root else repo_root()
     home = str(root).replace("\\", "/").lower().rstrip("/")
-    if not home or home not in text:
-        # Bare "ja.web.app" anywhere is NOT proof: another install,
-        # a test copy, or an unrelated mention must never be killed.
-        # Unverifiable now falls back to a spare number instead.
+    if not home:
         return False
-    return ("ja.web.app" in text or "ja.desktop_launch" in text
-            or "/visaly" in text or "python" in text)
-
+    # The executable is the first token (quoted when it has spaces).
+    if text.startswith('"'):
+        executable, _, rest = text[1:].partition('"')
+    else:
+        executable, _, rest = text.partition(" ")
+    executable = executable.strip()
+    if not executable.startswith(home + "/"):
+        return False
+    name = executable.rsplit("/", 1)[-1]
+    if name in ("visaly", "visaly.exe"):
+        return executable in (home + "/.venv/bin/visaly",
+                              home + "/.venv/scripts/visaly.exe")
+    if name not in ("python", "python3", "python.exe", "pythonw.exe",
+                    "pythonw") and not re.fullmatch(r"python3\.\d+", name):
+        return False
+    return bool(re.search(r"(?:^|\s)-m\s+ja\.web\.app(?:\s|$)", rest))
 
 def stop_pid(pid, platform=None, runner=None, killer=None):
     """Ask one verified-own process to stop. Graceful first
@@ -423,7 +452,7 @@ def _ensure_current_server_one(url=None, starter=None, log_file=None,
 ALTERNATE_PORTS = tuple(range(8767, 8777))
 
 
-def ensure_current_server(url=None, starter=None, log_file=None,
+def _ensure_current_server_locked(url=None, starter=None, log_file=None,
                           wait_seconds=15, sleeper=None, probe=None,
                           pids_fn=None, command_fn=None,
                           stopper=None, force_stopper=None,
@@ -483,6 +512,88 @@ def ensure_current_server(url=None, starter=None, log_file=None,
             return alt
     return primary
 
+
+
+_SERVER_LOCK = _threading.Lock()
+
+
+@_contextmanager
+def _server_launch_lock(timeout=90):
+    """One launcher at a time, across processes.
+
+    Two launchers racing used to both probe "down"/"other", both
+    start a server, and land on alternate ports. The second now
+    waits, then probes again and finds the first one's proven
+    server. flock on Mac/Linux, a byte lock on Windows; released
+    by the OS if a launcher dies holding it."""
+    from . import extension_place
+
+    root = extension_place._record_root(None)
+    root.mkdir(parents=True, exist_ok=True)
+    handle = open(root / ".server-launch.lock", "a+")  # noqa: SIM115
+    deadline = time.time() + timeout
+    try:
+        while True:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt  # noqa: PLC0415
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl  # noqa: PLC0415
+
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise TimeoutError(
+                        "another Visaly launcher is still starting Visaly")
+                time.sleep(0.05)
+        yield
+    finally:
+        handle.close()
+
+
+def ensure_current_server(url=None, starter=None, log_file=None,
+                          wait_seconds=15, sleeper=None, probe=None,
+                          pids_fn=None, command_fn=None,
+                          stopper=None, force_stopper=None,
+                          platform=None, root=None,
+                          start_if_down=True, probe_url=None,
+                          starter_port=None):
+    """ensure_current_server under the cross-process launch lock."""
+    try:
+        with _SERVER_LOCK, _server_launch_lock():
+            return _ensure_current_server_locked(
+                url=url, starter=starter, log_file=log_file,
+                wait_seconds=wait_seconds, sleeper=sleeper, probe=probe,
+                pids_fn=pids_fn, command_fn=command_fn,
+                stopper=stopper, force_stopper=force_stopper,
+                platform=platform, root=root,
+                start_if_down=start_if_down, probe_url=probe_url,
+                starter_port=starter_port)
+    except OSError as error:
+        if not isinstance(error, TimeoutError):
+            # Lock file itself unusable (read-only data folder): fall
+            # back to the unlocked path rather than never starting.
+            return _ensure_current_server_locked(
+                url=url, starter=starter, log_file=log_file,
+                wait_seconds=wait_seconds, sleeper=sleeper, probe=probe,
+                pids_fn=pids_fn, command_fn=command_fn,
+                stopper=stopper, force_stopper=force_stopper,
+                platform=platform, root=root,
+                start_if_down=start_if_down, probe_url=probe_url,
+                starter_port=starter_port)
+        from urllib.parse import urlparse
+
+        url = (url or dashboard_url()).rstrip("/")
+        return {"server_ready": False, "started_server": False,
+                "restarted_stale": False, "build": None,
+                "expected": expected_build(root), "state": "busy",
+                "url": url, "port": urlparse(url).port or 8765,
+                "error": f"Visaly is already starting ({error}). "
+                         "Wait a moment, then open Visaly again."}
 
 def _server_env(root=None, base=None, port=None):
     root = Path(root) if root else repo_root()

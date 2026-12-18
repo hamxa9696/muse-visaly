@@ -73,14 +73,16 @@ RULES = [
     ("nationality", r"^(what is )?(your )?(citizenship|nationality|country of citizenship)\b|"
                     r"staatsangeh|nationalit[eé]|nacionalidad|nationaliteit"),
     ("citizen", r"citi?zen|permanent residen"),
-    ("clearance", r"security clearance|\bclearance\b"),
+    ("clearance", r"(?!.*\bcode\b)(security clearance|\bclearance\b)"),
     (
         "previous",
         r"(ever|previously|before|in the past)\W.{0,60}(work|employ|interview)"
         r"|(worked|employed|interviewed)\W.{0,40}(before|previously|in the past)",
     ),
     ("office", r"in[- ]person|on[- ]?site|in (the|our|one of our) offices?|hybrid|days? (a|per) week"),
-    ("acknowledge", r"ai policy|acknowledg|i have read|i confirm|i agree|i understand"),
+    ("acknowledge", r"(privacy|data protection|datenschutz|ai|artificial intelligence) (notice|policy|statement)|"
+                    r"(processing|collection|use) of (my|your) (personal )?data|"
+                    r"i have read (and understood )?(the )?(privacy|data protection|ai)"),
     ("notice", r"notice period|k[uü]ndigungsfrist|opzegtermijn|pr[eé]avis"),
     ("start_date", r"start date|earliest start|when can you start|available to start|availability|"
                     r"startdatum|date de d[eé]but|fecha de (inicio|incorporaci)|aanvangsdatum"),
@@ -106,7 +108,9 @@ RULES = [
                      # a note to the employer (SmartRecruiters: "Message to the Hiring Team")
                      r"^(a )?(message|note) (to|for) (the )?(hiring (team|manager)|recruiter|employer)|"
                      r"^let (the company|us|them) know about your interest"),
-    ("privacy", r"privacy|data protection|gdpr|personal data|terms|datenschutz|confidentialit"),
+    ("privacy", r"(privacy|data protection|datenschutz|confidentialit\w*) (notice|policy|statement)|"
+                r"(processing|collection|use) of (my|your) (personal )?data|"
+                r"^(privacy notice|privacy policy|data protection notice)$"),
 ]
 
 
@@ -128,14 +132,21 @@ AUTOMATION_ANSWER = re.compile(
 # (the email rule matches the word "email" in it), and a code is never
 # asked of a model, banked or learned.
 NEVER_TOUCH = re.compile(
-    r"\b(password|passcode|pass code|current password|new password|"
-    r"confirm password|otp|one[- ]time (code|passcode|password|pin)|"
+    r"\b(password|passphrase|pass phrase|passcode|pass code|current password|"
+    r"new password|confirm password|otp|one[- ]time (code|passcode|password|pin)|"
     r"verification code|security code|authentication code|auth code|"
     r"confirmation code|access code|login code|sign[- ]in code|"
-    r"two[- ]factor|2fa|authenticator( code)?|captcha|recaptcha|"
-    r"hcaptcha|turnstile|robot check|enter the code|code (sent|emailed|"
-    r"texted)|verif\w* (code|pin)|email verification|phone verification|"
-    r"\bpin\b)\b", re.IGNORECASE)
+    r"two[- ]factor|multi[- ]factor|\bmfa\b|\b2fa\b|authenticator( code)?|"
+    r"recovery (code|key)|backup (code|key)|sms (code|verification)|"
+    r"(email|e mail|text message|mobile) (verification )?(code|otp|pin)|"
+    r"code (sent|emailed|texted|by sms|by email|to your)|"
+    r"security (answer|question)|secret (answer|question)|"
+    r"mother s maiden|maiden name|"
+    r"captcha|recaptcha|hcaptcha|turnstile|robot check|enter the code|"
+    r"verif\w* (code|pin)|email verification|phone verification|"
+    r"passwort|kennwort|mot de passe|contrase\w*a|senha|wachtwoord|"
+    r"codice di verifica|codigo de verificaci\w*|code de v\w*rification|"
+    r"best\w*tigungscode|sicherheitscode|\bpin\b)\b", re.IGNORECASE)
 NEVER_TOUCH_WHY = ("a password or verification code: only you can enter "
                    "this — Visaly never types, asks for or keeps codes")
 
@@ -157,7 +168,8 @@ def never_touch(label, field=None):
     coded = " ".join(str(field.get(k) or "") for k in
                      ("auto", "autocomplete", "code", "name", "id"))
     if re.search(r"one-time-code|current-password|new-password|"
-                 r"\bpassword\b|\botp\b|verification[-_ ]?code",
+                 r"\b(password|passphrase|passwort|otp|mfa)\b|"
+                 r"(verification|recovery|backup|sms|email|security)[-_ ]?(code|answer|question)",
                  coded, re.IGNORECASE):
         return True
     return bool(NEVER_TOUCH.search(_spaced_words(label)))
@@ -169,6 +181,72 @@ def automation_check(label, options=None, value=None):
     if AUTOMATION_QUESTION.search(str(label or "")):
         return True
     return any(AUTOMATION_ANSWER.search(str(o or "")) for o in [*(options or []), value])
+
+
+# Hard declarations (round-2 C3): a tick or "yes" that legally binds the
+# candidate is theirs alone, whatever the privacy-notice setting says. This
+# classifier runs before the bank, rules and the model. The one narrow
+# exception is merely acknowledging a privacy/AI notice itself, with no
+# terms, background check, talent pool, marketing or wider consent bundled
+# in; talent-pool retention is its own opt-in, never the privacy setting.
+_TALENT_POOL = re.compile(
+    r"talent (pool|community|network)|future (opportunities|roles|vacancies|"
+    r"positions|openings)|keep (my|your|me) (details|data|information|"
+    r"application|cv|resume|profile)|retain (my|your) (details|data|"
+    r"information|application|cv|resume|profile)|store (my|your) (details|"
+    r"data|information|application)|job alerts?|marketing (emails?|messages?|"
+    r"communications?)|newsletter", re.IGNORECASE)
+_PRIVACY_NOTICE = re.compile(
+    r"(privacy|data protection|datenschutz|confidentialit\w*|ai|artificial "
+    r"intelligence)([- ]use)? (notice|policy|statement)|"
+    r"(processing|collection|use) of (my|your) (personal )?data", re.IGNORECASE)
+_DECLARATION_EXTRA = re.compile(
+    r"terms( and conditions| of (use|service|employment))?|conditions of|"
+    r"background (check|screening|investigation)|drug (test|screening)|"
+    r"reference (check|checks)|truth|true and (complete|"
+    r"accurate)|accurate and complete|information (provided|given|in this) "
+    r"(is|are) (true|correct|accurate)|declaration|declare|certify|"
+    r"authori[sz]ation to|"
+    r"share (my|your) (data|details|information)|third part", re.IGNORECASE)
+_DECLARATION_SAY = re.compile(
+    r"\bi (confirm|declare|agree|consent|certify|acknowledge|understand|"
+    r"authori[sz]e|accept)\b|\bby (submitting|applying|ticking|checking)\b|"
+    r"\b(confirm|declare|certify) that\b|legal(ly)? (agree|confirm|declare)|"
+    r"\bdeclaration\b|\bsignature\b|\bsign (below|here)\b", re.IGNORECASE)
+
+
+def declaration_kind(label, field=None):
+    """'declaration', 'talent_pool', 'privacy_notice' or None for a label.
+
+    A bundled label ("I have read the privacy notice and agree to the terms
+    and a background check") is a declaration, never a privacy notice: the
+    extra consent wins over the narrow exception, however it is worded."""
+    text = " ".join(str(label or "").split())
+    if not text:
+        return None
+    section = str((field or {}).get("section") or "")
+    if _TALENT_POOL.search(text):
+        return "talent_pool"
+    if _PRIVACY_NOTICE.search(text) and not _DECLARATION_EXTRA.search(text) \
+            and not _TALENT_POOL.search(section):
+        # "I agree to the privacy notice" / "I confirm I have read the
+        # privacy notice": acknowledgement of the notice alone.
+        return "privacy_notice"
+    if _DECLARATION_SAY.search(text) or _DECLARATION_EXTRA.search(text):
+        # A plain factual question is not a declaration merely for naming a
+        # topic ("Are you willing to undergo a background check?" is a
+        # standing answer; "I consent to a background check" is not).
+        if re.match(r"\s*(are|do|does|did|have|has|will|would|can)\s+you\b",
+                    text, re.IGNORECASE) and not _DECLARATION_SAY.search(text):
+            return None
+        return "declaration"
+    return None
+
+
+DECLARATION_WHY = ("a declaration or consent only you can give: Visaly never "
+                   "ticks or agrees to it for you")
+TALENT_POOL_WHY = ("keeping your details for future roles is your own "
+                   "opt-in: Visaly never agrees to it under the privacy setting")
 
 
 # Questions about someone else (a referee, an emergency contact, a manager to contact): the
@@ -357,6 +435,16 @@ def classify_trap(label):
 def rule_category(key):
     if never_touch(key) or classify_trap(key):
         return None
+    if declaration_kind(key) == "declaration":
+        # a typed signature/initials is the one declaration with its own
+        # explicit leave (sign_declarations, checked in rule_answer)
+        for category, pattern in RULES:
+            if category == "declaration" and re.search(pattern, key):
+                return category
+        return None  # hard declarations are parked before rules (resolve)
+    if re.search(r"\bcode\b", key) and not re.search(
+            r"\b(country|calling|dial|dialling|phone|postal|zip|area) code\b", key):
+        return None  # "email code" / "clearance code" is a code, not a contact/clearance
     for category, pattern in RULES:
         if re.search(pattern, key):
             return category
@@ -374,17 +462,30 @@ def _bare_yes_no(target):
 
 
 def pick_option(options, wanted):
-    """Return the option matching `wanted` (exact, then contains), else None.
+    """Return the option matching `wanted` (exact, then prefix), else None.
 
     Exact duplicate options park (None): two identical choices are two
     different controls, and picking the first is a guess. A bare Yes/No
     never picks a long consent/sponsorship/authorisation option: "Yes"
     from another question must not become "Yes, I agree…" or "Yes, I
-    will require sponsorship"."""
+    will require sponsorship". Containment must be at a word boundary
+    and at the start (after any leading dial-code digits): "London"
+    never picks "Londonderry", and "York" never picks "New York" —
+    a different place is not a match. An empty/punctuation-only option
+    or wanted value matches nothing."""
     if not options:
         return wanted
-    pairs = [(input_key(option), option) for option in options if option.strip()]
-    target = input_key(wanted)
+    pairs = []
+    for option in options:
+        if option is None:
+            continue
+        text = option if isinstance(option, str) else str(option)
+        key = input_key(text)
+        if key:  # an empty key is inside every string; it matches nothing
+            pairs.append((key, text))
+    target = input_key(wanted if isinstance(wanted, str) else str(wanted or ""))
+    if not target:
+        return None
     exact = [option for key, option in pairs if key == target]
     if len(exact) > 1:
         return None
@@ -393,22 +494,25 @@ def pick_option(options, wanted):
     folded = {}
     for key, option in pairs:
         folded.setdefault(key, option)
+    target_words = target.split()
     hits = []
     for key, option in folded.items():
-        if not target:
-            break
         if _bare_yes_no(target) and len(key.split()) > 3 \
                 and _LONG_CONSEQUENTIAL.search(key):
             continue
-        if len(target) <= 4 or target.isdigit():  # "92" is not inside "guyana 592"
+        if target.isdigit():  # "92" is not inside "guyana 592"; short
+            # words ("York") still use the prefix rule below
             if re.search(rf"(^| ){re.escape(target)}( |$)", key):
                 hits.append(option)
             continue
-        if target in key or key in target:
+        words = key.split()
+        # Prefix containment either way ("London" / "London, United
+        # Kingdom"), allowing leading digit tokens ("92 Pakistan").
+        stripped = words[1:] if words and words[0].isdigit() else words
+        if stripped[:len(target_words)] == target_words \
+                or target_words[:len(words)] == words:
             hits.append(option)
     return hits[0] if len(hits) == 1 else None
-
-
 def yes_no(options, value):
     word = "yes" if value else "no"
     if not options:
@@ -439,39 +543,51 @@ def yes_no(options, value):
 def total_years(profile, today=None):
     today = today or date.today()
     months = set()
-    for item in profile.get("evidence", {}).values():
-        if item.get("type") != "role":
+    evidence = profile.get("evidence") if isinstance(profile, dict) else None
+    items = evidence.values() if isinstance(evidence, dict) else \
+        evidence if isinstance(evidence, list) else []
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "role":
             continue
-        start_year, start_month = map(int, item["start"].split("-"))
-        end = item.get("end") or f"{today.year:04d}-{today.month:02d}"
-        end_year, end_month = map(int, end.split("-"))
-        index, last = start_year * 12 + start_month, end_year * 12 + end_month
-        months.update(range(index, last + 1))
+        parsed = []
+        for raw in (item.get("start"),
+                    item.get("end") or f"{today.year:04d}-{today.month:02d}"):
+            match = re.fullmatch(r"(\d{4})-(\d{1,2})", str(raw or "").strip())
+            if not match or not 1 <= int(match.group(2)) <= 12 \
+                    or not 1900 <= int(match.group(1)) <= today.year + 1:
+                parsed = None
+                break
+            parsed.append(int(match.group(1)) * 12 + int(match.group(2)))
+        if parsed is None or parsed[1] < parsed[0]:
+            continue  # an invalid month/date is skipped, never counted
+        months.update(range(parsed[0], parsed[1] + 1))
     return len(months) // 12
-
 
 class Facts:
     """Everything rules may draw on, loaded once per application."""
 
     def __init__(self, folder: Path, profile: dict, job: dict, letter_text: str = ""):
-        self.folder = folder
-        self.profile = profile
-        self.job = job
-        self.letter_text = letter_text
-        answers_path = folder / "onboarding" / "sources" / "onboarding-answers.json"
-        self.onboarding = (
-            json.loads(answers_path.read_text("utf-8")) if answers_path.is_file() else {}
-        )
-        extra = folder / "answers.json"
-        self.standing = json.loads(extra.read_text("utf-8")) if extra.is_file() else {}
-        self.settings = {}
+        # Corrupt or hand-mangled JSON on disk reads as "nothing saved",
+        # never a crash that stops every application.
+        def load_dict(path):
+            try:
+                data = json.loads(path.read_text("utf-8")) if path.is_file() else {}
+            except (OSError, ValueError):
+                return {}
+            return data if isinstance(data, dict) else {}
+
+        self.folder = Path(folder)
+        self.profile = profile if isinstance(profile, dict) else {}
+        self.job = job if isinstance(job, dict) else {}
+        self.letter_text = letter_text if isinstance(letter_text, str) else ""
+        self.onboarding = load_dict(
+            self.folder / "onboarding" / "sources" / "onboarding-answers.json")
+        self.standing = load_dict(self.folder / "answers.json")
+        self.settings = load_dict(self.folder / "policy.json")
         try:
-            self.inferred = infer.usable(folder)
+            self.inferred = infer.usable(self.folder)
         except Exception:
             self.inferred = {}
-        policy_file = folder / "policy.json"
-        if policy_file.is_file():
-            self.settings = json.loads(policy_file.read_text("utf-8"))
 
     def get(self, key, default=None):
         """Later answers (answers.json, edited in the dashboard) win over onboarding."""
@@ -741,6 +857,8 @@ def rule_answer(category, field, facts):
         none = input_key(str(value)) in ("none", "no", "n a", "na")
         return yes_no(options, not none) if options else str(value)
     if category == "acknowledge":
+        if declaration_kind(field.get("label") or "") != "privacy_notice":
+            return None  # only the narrow notice acknowledgement, nothing bundled
         if not (facts.settings.get("accept_privacy_notices") or facts.get("accept_privacy_notices")):
             return None
         if field.get("type") == "checkbox":
@@ -788,7 +906,11 @@ def rule_answer(category, field, facts):
     if category == "cover_letter":
         return facts.letter_text or None
     if category == "privacy":
-        if field.get("type") == "checkbox" and facts.settings.get("accept_privacy_notices"):
+        if declaration_kind(field.get("label") or "") != "privacy_notice":
+            return None
+        if field.get("type") == "checkbox" and \
+                (facts.settings.get("accept_privacy_notices")
+                 or facts.get("accept_privacy_notices")):
             return "yes"
         return None
     return questions.answer(category, field, facts)
@@ -879,8 +1001,17 @@ def same_meaning_entry(bank, key, options=None):
 
 
 def load_bank(folder):
+    folder = Path(folder)
     path = folder / BANK_FILE
-    bank = json.loads(path.read_text("utf-8")) if path.is_file() else {}
+    try:
+        bank = json.loads(path.read_text("utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        return {}  # corrupt bank: nothing reusable, never a crash
+    if not isinstance(bank, dict):
+        return {}
+    bank = {key: entry for key, entry in bank.items()
+            if isinstance(key, str) and isinstance(entry, dict)
+            and isinstance(entry.get("value"), (str, int, float, bool))}
     wrong = [key for key, entry in bank.items()
              if automation_check(key, entry.get("options"), entry.get("value"))
              or never_touch(key)
@@ -938,6 +1069,8 @@ def bankable(label, section=None):
                        "answer: never banked, learned or shared")
     if another_person(label, section):
         return False, "about another person: kept for this application only"
+    if declaration_kind(label, {"section": section}) in ("declaration", "talent_pool"):
+        return False, "a declaration or opt-in: never banked or reused"
     if sensitive_category(key) or NEVER_BANK.search(str(label or "")) \
             or rule_category(key) in ("convictions", "declaration"):
         return False, "a personal or legal answer: kept for this application only"
@@ -1105,6 +1238,10 @@ def validator(questions, facts, salvage=None):
                 if never_touch(question.get("label") or question["key"]):
                     raise ValueError(
                         f"{question['key']}: a password or code is never answered.")
+                if declaration_kind(question.get("label") or question["key"]) \
+                        in ("declaration", "talent_pool"):
+                    raise ValueError(
+                        f"{question['key']}: a declaration or opt-in is never answered.")
                 if re.search(r"https?://|www\.|@", value):
                     raise ValueError(f"{question['key']}: no links or email addresses.")
             except (TypeError, ValueError) as error:
@@ -1197,13 +1334,29 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
             verdict = export_tick(field["label"], facts)
             if verdict is not None:
                 groups.setdefault(field.get("group") or "", []).append((field, verdict))
+    # "None of the above" only inside a real export-control group: at least
+    # one sibling statement about citizenship/sanctioned countries, or a
+    # section that names export controls. A lone "None of the above" in any
+    # other group (skills, benefits, availability) is never ticked here.
+    def _export_context(members):
+        if any(v in (True, False) for _f, v in members):
+            return True
+        return any(re.search(r"export control|itar|\bear\b|citizenship status|"
+                             r"sanctioned|u s person", input_key(
+                                 str(f.get("section") or "") + " " + str(f.get("label") or "")))
+                   for f, _v in members)
+    groups = {name: members for name, members in groups.items()
+              if _export_context(members)}
     chose_none = False
     for field in fields:
         if field["type"] == "radio" and field.get("options") \
                 and not never_touch(field["label"], field):
             verdicts = [(option, export_tick(option, facts)) for option in field["options"]]
-            if not any(v is not None for _, v in verdicts):
-                continue
+            if not any(v in (True, False) for _, v in verdicts) and not re.search(
+                    r"export control|itar|citizenship status|sanctioned",
+                    input_key(str(field.get("section") or "") + " "
+                              + str(field.get("label") or ""))):
+                continue  # a bare "None of the above" choice, no export context
             na = [o for o, v in verdicts if v == "NA"]
             ticked = [o for o, v in verdicts if v is True]
             none = [o for o, v in verdicts if v == "NONE"]
@@ -1241,6 +1394,49 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
                 report["parked"].append({"label": field["label"],
                                          "reason": "NEVER_TOUCH",
                                          "why": NEVER_TOUCH_WHY})
+            continue
+        if re.search(r"\bcode\b", key) and not re.search(
+                r"\b(country|calling|dial|dialling|phone|postal|zip|area) code\b",
+                key):
+            # a code box ("security clearance code", "email code") is
+            # never answered by a paraphrase rule either
+            if ("never-touch", key, field.get("section")) not in seen:
+                seen.add(("never-touch", key, field.get("section")))
+                report["parked"].append({"label": field["label"],
+                                         "reason": "NEVER_TOUCH",
+                                         "why": NEVER_TOUCH_WHY})
+            continue
+        kind_of_declaration = declaration_kind(field["label"], field)
+        if kind_of_declaration == "declaration" and \
+                field["type"] in ("text", "textarea") and \
+                rule_category(key) == "declaration":
+            kind_of_declaration = None  # typed signature: leave checked by the rule
+        if kind_of_declaration in ("declaration", "talent_pool"):
+            # Hard gate before bank/rules/AI/export: the privacy setting
+            # never ticks these. Talent-pool retention answers only under
+            # its own explicit opt-in setting.
+            opted_in = bool(facts.settings.get("talent_pool_ok")
+                            or facts.get("talent_pool_ok")
+                            or facts.settings.get("keep_details_for_future_roles")
+                            or facts.get("keep_details_for_future_roles"))
+            if kind_of_declaration == "talent_pool" and opted_in:
+                value = "yes" if field["type"] == "checkbox" else \
+                    yes_no(field.get("options") or [], True)
+                if value:
+                    answers[field["label"]] = value
+                    report["rules"] += 1
+                    seen.add(key)
+                    continue
+            if key and ("declaration", key, field.get("section")) not in seen:
+                seen.add(("declaration", key, field.get("section")))
+                seen.add(key)
+                if field.get("required"):
+                    report["parked"].append({
+                        "label": field["label"],
+                        "reason": "NEEDS_DECLARATION"
+                        if kind_of_declaration == "declaration" else "NEEDS_OPT_IN",
+                        "why": DECLARATION_WHY
+                        if kind_of_declaration == "declaration" else TALENT_POOL_WHY})
             continue
         # Adjacent steps (Bit 15): assessments, sensitive onboarding,
         # referee consent and slot choice park before bank/rules/AI —
@@ -1306,6 +1502,9 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
                 bank, field["label"], field.get("options"), field.get("section"))
             if saved:
                 report["confidence"][field["label"]] = score
+        if saved and declaration_kind(field["label"], field) in (
+                "declaration", "talent_pool"):
+            saved, entry = None, {}  # a banked agree is never reused
         refused = bool(field.get("error"))  # the form showed an error for its answer: the AI corrects it
         if refused and tried and key in bank and input_key(bank[key].get("value") or "") == tried:
             understand.record_outcome(facts.folder, field["label"], verified=False)

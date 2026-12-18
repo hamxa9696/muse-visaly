@@ -102,7 +102,11 @@ class WorkflowTests(unittest.TestCase):
             )
             self.assertEqual(2, code)
             self.assertIn("LT_CLAIMS", reply["error"])
-            self.assertGreater(workflow.ledger(db)["est_out"], 0)
+            # Validate before charging: a rejected result is not charged to
+            # the ledger (retries must not drain the budget); the lease
+            # already charged the estimated input.
+            self.assertEqual(0, workflow.ledger(db)["est_out"])
+            self.assertGreater(workflow.ledger(db)["est_in"], 0)
             self.assertFalse((self.folder / "applications").exists())
 
     def test_draft_provenance_and_market_models(self):

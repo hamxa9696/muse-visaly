@@ -1,7 +1,7 @@
 import { AlertTriangle, BookOpen, Check, ChevronRight, Download, ExternalLink, FileText, Folder, FolderOpen, FolderUp, HelpCircle, Pencil, Plus, RefreshCw, Search, Trash2, Upload } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { api, useApi, type Task } from "../api";
-import { PageHeader, Spinner, useToast } from "../components/ui";
+import { LoadError, PageHeader, Spinner, useToast } from "../components/ui";
 import { fromDrop, fromInput, send, summary, type Picked } from "../files";
 
 type Doc = {
@@ -42,7 +42,7 @@ function NavRow({ on, icon, name, count, dot, warn, onClick }: { on: boolean; ic
   return (
     <li>
       <button onClick={onClick} aria-current={on || undefined}
-        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] transition ${on ? "bg-teal-600 text-white" : warn ? "text-amber-900 hover:bg-amber-50" : "text-ink/80 hover:bg-canvas"}`}>
+        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] transition ${on ? "bg-teal-700 text-white" : warn ? "text-amber-900 hover:bg-amber-50" : "text-ink/80 hover:bg-canvas"}`}>
         {icon ?? <Folder className={`size-4 shrink-0 ${on ? "text-white" : "fill-teal/15 text-teal"}`} />}
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {dot && <span className={`size-1.5 shrink-0 rounded-full ${on ? "bg-white" : "bg-amber-500"}`} title="Something new" />}
@@ -64,8 +64,8 @@ function Explorer({ nav, children }: { nav: ReactNode; children: ReactNode }) {
 }
 
 export default function Documents() {
-  const { data: docs, reload } = useApi<{ documents: Doc[]; pending: number; supported: string[] }>("/documents");
-  const { data: kb, reload: reloadKb } = useApi<Knowledge>("/knowledge");
+  const { data: docs, reload, error: docsError } = useApi<{ documents: Doc[]; pending: number; supported: string[] }>("/documents");
+  const { data: kb, reload: reloadKb, error: kbError } = useApi<Knowledge>("/knowledge");
   const { data: tasks } = useApi<Task[]>("/tasks", 5000);
   const [busy, setBusy] = useState("");
   const [tab, setTab] = useState<"files" | "knows">(new URLSearchParams(window.location.search).get("tab") === "knows" ? "knows" : "files");
@@ -87,8 +87,10 @@ export default function Documents() {
     try { await api("/documents/reveal", {}); } catch (e) { toast((e as Error).message, "error"); }
   }
   async function rebuild() {
-    await api("/knowledge/rebuild", {});
-    toast("Updating what Visaly knows: one strong-model call, a few minutes.");
+    try {
+      await api("/knowledge/rebuild", {});
+      toast("Updating what Visaly knows: one strong-model call, a few minutes.");
+    } catch (e) { toast((e as Error).message, "error"); }
   }
 
   return (
@@ -132,12 +134,18 @@ export default function Documents() {
             className={`flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm transition ${tab === key ? "bg-white font-medium shadow-sm" : "text-muted hover:text-ink"}`}>
             {label}{n !== undefined && <span className="text-xs text-faint">{n}</span>}
             {key === "knows" && questions > 0 && <span className="rounded-full bg-amber-400 px-1.5 text-[11px] font-semibold text-amber-950">{questions} to answer</span>}
-            {key === "knows" && (kb?.unconfirmed ?? 0) > 0 && <span className="rounded-full bg-teal-600 px-1.5 text-[11px] font-semibold text-white">{kb?.unconfirmed} new</span>}
+            {key === "knows" && (kb?.unconfirmed ?? 0) > 0 && <span className="rounded-full bg-teal-700 px-1.5 text-[11px] font-semibold text-white">{kb?.unconfirmed} new</span>}
           </button>
         ))}
       </div>
 
-      {tab === "files" ? <Files docs={docs?.documents} reload={reload} /> : <KnowledgeView kb={kb} reload={reloadKb} />}
+      {tab === "files"
+        ? (!docs && docsError
+          ? <LoadError title="Visaly could not load your documents" error={docsError} onRetry={reload} />
+          : <Files docs={docs?.documents} reload={reload} />)
+        : (!kb && kbError
+          ? <LoadError title="Visaly could not load what it knows about you" error={kbError} onRetry={reloadKb} />
+          : <KnowledgeView kb={kb} reload={reloadKb} />)}
     </div>
   );
 }
@@ -149,9 +157,9 @@ type Place = { area: "mine"; label: string } | { area: "apps"; path: string };
 function Files({ docs, reload }: { docs?: Doc[]; reload: () => void }) {
   const [place, setPlace] = useState<Place>({ area: "mine", label: "CV" });
   const [find, setFind] = useState("");
-  const { data: stages } = useApi<Listing>("/library?path=Applications", 30000);
+  const { data: stages, error: stagesError, reload: reloadStages } = useApi<Listing>("/library?path=Applications", 30000);
   const appPath = place.area === "apps" ? place.path : null;
-  const { data: listing } = useApi<Listing>(appPath ? `/library?path=${encodeURIComponent(appPath)}` : null);
+  const { data: listing, error: listingError, reload: reloadListing } = useApi<Listing>(appPath ? `/library?path=${encodeURIComponent(appPath)}` : null);
   const groups = (docs ?? []).reduce<Record<string, Doc[]>>((acc, d) => { (acc[d.label] ??= []).push(d); return acc; }, {});
   const labels = [...DOC_ORDER.filter((l) => groups[l]), ...Object.keys(groups).filter((l) => !DOC_ORDER.includes(l))];
   const stageList = [...(stages?.folders ?? [])].sort((a, b) => STAGE_ORDER.indexOf(a.name) - STAGE_ORDER.indexOf(b.name));
@@ -173,6 +181,7 @@ function Files({ docs, reload }: { docs?: Doc[]; reload: () => void }) {
         onClick={() => { setPlace({ area: "apps", path: `Applications/${s.name}` }); setFind(""); }} />
     ))}
     {stages && !stageList.length && <li className="px-2.5 text-xs text-faint">None yet</li>}
+    {!stages && stagesError && <li className="px-2.5 text-xs text-rose-700">Application folders could not load. <button type="button" className="font-semibold underline" onClick={reloadStages}>Try again</button></li>}
   </>;
 
   const head = (title: ReactNode, extra?: ReactNode) => (
@@ -227,7 +236,9 @@ function Files({ docs, reload }: { docs?: Doc[]; reload: () => void }) {
   return (
     <Explorer nav={nav}>
       {head(crumbs)}
-      {!listing ? <Spinner /> : (
+      {!listing ? (listingError
+        ? <LoadError title="Visaly could not load this folder" error={listingError} onRetry={reloadListing} />
+        : <Spinner label="Loading this folder" />) : (
         <ul className="divide-y divide-line/60">
           {folders.map((f) => (
             <li key={f.name}>
@@ -273,7 +284,10 @@ function KnowledgeView({ kb, reload }: { kb?: Knowledge | null; reload: () => vo
   const toast = useToast();
   if (!kb) return <div className="card grid h-48 place-items-center"><Spinner /></div>;
   if (!kb.built) return <div className="card p-6 text-sm text-muted">Nothing organised yet. Add your files, then press Update what Visaly knows.</div>;
-  async function confirmAll() { await api("/knowledge/confirm", {}); toast("Confirmed: Visaly writes from this now. Your strategy page can be built from it."); reload(); }
+  async function confirmAll() {
+    try { await api("/knowledge/confirm", {}); toast("Confirmed: Visaly writes from this now. Your strategy page can be built from it."); reload(); }
+    catch (e) { toast((e as Error).message, "error"); }
+  }
   const factBox = (k: string): Box => ({
     id: `facts:${k}`, section: "facts", kind: k, name: FACT_LABEL[k] ?? k[0].toUpperCase() + k.slice(1),
     hint: "Each line points back to the file it came from.",
@@ -307,7 +321,7 @@ function KnowledgeView({ kb, reload }: { kb?: Knowledge | null; reload: () => vo
     <>
       <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
         {kb.confirmed && !kb.unconfirmed
-          ? <span className="chip bg-emerald-50 text-emerald-700"><Check className="size-3" />Confirmed: Visaly writes from all of this</span>
+          ? <span className="chip bg-emerald-50 text-emerald-800"><Check className="size-3" />Confirmed: Visaly writes from all of this</span>
           : <>
             <span className="flex items-center gap-1.5 text-amber-800"><AlertTriangle className="size-4" />{kb.unconfirmed ? `${kb.unconfirmed} new items are` : "This is"} not used for writing until you confirm. Folders with new items have a dot.</span>
             <button onClick={confirmAll} className="btn btn-primary h-8"><Check className="size-4" />Confirm {kb.unconfirmed ? `${kb.unconfirmed} new items` : "it"}</button>

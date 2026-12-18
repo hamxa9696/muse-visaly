@@ -31,6 +31,8 @@ from xml.etree import ElementTree
 
 from .db import data_root
 from .market import skill_root
+from . import netguard
+from .values import TRANSLITERATE
 
 UK_PAGE = "https://www.gov.uk/government/publications/register-of-licensed-sponsors-workers"
 NL_PAGE = (
@@ -116,7 +118,10 @@ USER_AGENT = "Rolecraft sponsor register sync"
 
 
 def fold(value):
-    folded = "".join(c for c in normalize("NFKD", value.casefold()) if not combining(c))
+    # Ł/Ø/Æ/Œ/Đ/Þ/Ð survive NFKD undecomposed; transliterate first so
+    # "Æsop Ødegård" matches "Aesop Odegard", not "sop degard".
+    text = str(value or "").casefold().translate(TRANSLITERATE)
+    folded = "".join(c for c in normalize("NFKD", text) if not combining(c))
     folded = folded.replace("&", " and ")
     return " ".join(re.sub(r"[^a-z0-9]+", " ", folded).split())
 
@@ -132,16 +137,37 @@ def core(value):
     return stripped or initials(fold(value))
 
 
+class _RegisterRedirect(urllib.request.HTTPRedirectHandler):
+    """Every redirect hop is validated before it is followed: a register
+    source must never bounce the fetch to a local/private address or an
+    unlisted host (checking only the final URL is after the SSRF)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        host = urlsplit(newurl).hostname
+        try:
+            netguard.check_public_https(newurl, resolve=False)
+        except ValueError as error:
+            raise ValueError(
+                f"Register source redirected to a refused address: {host}"
+            ) from error
+        if host not in ALLOWED_HOSTS:
+            raise ValueError(f"Register source redirected to {host}.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def fetch(url, *, limit=MAX_BYTES, opener=None, binary=False):
     host = urlsplit(url).hostname
     if urlsplit(url).scheme != "https" or host not in ALLOWED_HOSTS:
         raise ValueError(f"Register source not allowed: {host}")
+    netguard.check_public_https(url, resolve=False)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    opener = opener or urllib.request.urlopen
+    opener = opener or urllib.request.build_opener(_RegisterRedirect).open
     with closing(opener(request, timeout=60)) as response:
-        final = urlsplit(response.geturl()).hostname
+        final_url = response.geturl()
+        final = urlsplit(final_url).hostname
         if final not in ALLOWED_HOSTS:
             raise ValueError(f"Register source redirected to {final}.")
+        netguard.check_public_https(final_url, resolve=False)
         content = response.read(limit + 1)
     if len(content) > limit:
         raise ValueError("Register download exceeds the size limit.")
@@ -150,7 +176,7 @@ def fetch(url, *, limit=MAX_BYTES, opener=None, binary=False):
 
 def entry(name, *, city="", route="", rating="", reference=None, occupations="", permits=None):
     return {
-        "name": " ".join(name.split()),
+        "name": " ".join(str(name or "").split())[:300],
         "city": city,
         "route": route,
         "rating": rating,
@@ -172,32 +198,49 @@ XL = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 def xlsx_rows(content):
     """Rows of the first worksheet as {column letter: text}. No spreadsheet library needed."""
-    book = zipfile.ZipFile(io.BytesIO(content))
+    try:
+        book = zipfile.ZipFile(io.BytesIO(content))
+    except (zipfile.BadZipFile, OSError, TypeError) as error:
+        raise ValueError("Register spreadsheet is unreadable; keeping the "
+                         "previous copy.") from error
     infos = book.infolist()
     # Zip-bomb guard (Bit 27): a register download is capped compressed, but
     # its members must not expand without bound when read.
     if len(infos) > 200 or sum(i.file_size for i in infos) > 200_000_000:
         raise ValueError("Register spreadsheet expands too far; keeping the previous copy.")
-    shared = []
-    if "xl/sharedStrings.xml" in book.namelist():
-        root = ElementTree.fromstring(book.read("xl/sharedStrings.xml"))
-        shared = [
-            "".join(t.text or "" for t in item.iter(f"{XL}t")) for item in root.iter(f"{XL}si")
-        ]
-    sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+    try:
+        shared = []
+        if "xl/sharedStrings.xml" in book.namelist():
+            root = ElementTree.fromstring(book.read("xl/sharedStrings.xml"))
+            shared = [
+                "".join(t.text or "" for t in item.iter(f"{XL}t"))
+                for item in root.iter(f"{XL}si")
+            ]
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+    except (KeyError, OSError, ElementTree.ParseError) as error:
+        raise ValueError("Register spreadsheet is unreadable; keeping the "
+                         "previous copy.") from error
     for row in sheet.iter(f"{XL}row"):
         values = {}
         for cell in row.iter(f"{XL}c"):
-            column = re.match(r"[A-Z]+", cell.get("r", "")).group()
+            column_match = re.match(r"[A-Z]+", cell.get("r", ""))
+            if not column_match:
+                continue
+            column = column_match.group()
             kind, value = cell.get("t"), cell.find(f"{XL}v")
             if kind == "s" and value is not None:
-                values[column] = shared[int(value.text)]
+                try:
+                    index = int(str(value.text).strip())
+                except (TypeError, ValueError):
+                    index = -1
+                # Out-of-bounds/negative shared-string indexes are corrupt
+                # data, not a crash and never a wrap to the last string.
+                values[column] = shared[index] if 0 <= index < len(shared) else ""
             elif kind == "inlineStr":
                 values[column] = "".join(t.text or "" for t in cell.iter(f"{XL}t"))
             else:
                 values[column] = value.text if value is not None else ""
         yield {key: (text or "").strip() for key, text in values.items()}
-
 
 def parse_ie(content):
     rows = []
@@ -205,10 +248,14 @@ def parse_ie(content):
         name = record.get("A", "")
         if not name or name in {"Employer Name", "Total"}:
             continue
-        total = record.get("M", "")
-        rows.append(
-            entry(name, route="employment permit", permits=int(float(total)) if total else None)
-        )
+        total = str(record.get("M", "") or "").replace(",", "").replace(" ", "")
+        try:
+            permits = int(float(total)) if total else None
+        except (ValueError, OverflowError):
+            permits = None
+        if permits is not None and not 0 <= permits <= 10_000_000:
+            permits = None
+        rows.append(entry(name, route="employment permit", permits=permits))
     return plausible(rows, 1000, "Irish permits")
 
 
@@ -299,8 +346,19 @@ def curated(source):
     return [entry(name, route=item["name"]) for name in item["employers"]], item["source"]
 
 
+def _decode_import(content):
+    """UTF-8 first; a Windows-1252 list (é/ü in employer names) decodes
+    as itself instead of replacement-character mush."""
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return content.decode("cp1252", errors="replace")
+
+
 def parse_import(path, source):
     """Employer names from a file the user downloaded: PDF bullets, an HTML table, CSV or text."""
+    if source not in IMPORTABLE:
+        raise ValueError(f"Unknown import list: {source}")
     path = Path(path)
     content = path.read_bytes()
     if len(content) > MAX_BYTES:
@@ -309,7 +367,7 @@ def parse_import(path, source):
     if suffix == ".pdf":
         rows = parse_bullets(pdf_lines(content))
     elif suffix in {".html", ".htm"}:
-        text = content.decode("utf-8", errors="replace")
+        text = _decode_import(content).replace("\x00", " ")
         rows = []
         for row in re.findall(r"<tr[^>]*>(.*?)</tr>", text, re.DOTALL):
             cells = re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, re.DOTALL)
@@ -318,15 +376,24 @@ def parse_import(path, source):
         if rows and rows[0]["name"].casefold() in {"employer", "name", "company", "yritys", "nimi"}:
             rows = rows[1:]
     elif suffix == ".csv":
-        reader = csv.reader(io.StringIO(content.decode("utf-8-sig", errors="replace")))
-        rows = [entry(record[0]) for record in reader if record and record[0].strip()]
+        text = _decode_import(content).replace("\x00", "")
+        # European Excel writes semicolons, some exports tabs: the first
+        # line's most common candidate delimiter wins.
+        first = text.splitlines()[0] if text.splitlines() else ""
+        delimiter = max(",;\t|", key=first.count)
+        try:
+            reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+            rows = [entry(record[0]) for record in reader
+                    if record and record[0].strip()]
+        except csv.Error as error:
+            raise ValueError("That CSV list could not be read.") from error
         if rows and rows[0]["name"].casefold() in {"employer", "name", "company", "employer name"}:
             rows = rows[1:]
     else:
-        lines = content.decode("utf-8-sig", errors="replace").splitlines()
+        lines = _decode_import(content).replace("\x00", " ").splitlines()
         rows = parse_bullets(lines) or [entry(line) for line in lines if line.strip()]
+    rows = [row for row in rows if row["name"]][:100_000]
     return plausible(rows, 5, IMPORTABLE[source][3])
-
 
 def parse_uk(text):
     rows = []

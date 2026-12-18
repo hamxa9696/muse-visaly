@@ -54,7 +54,7 @@ HOMES = {"window", "extension"}  # + the packaged extension in the candidate's o
 # running after an update) is named plainly instead of failing as a generic
 # "something went wrong". Bump both together: here, extension/service-worker.js,
 # extension/build.py and extension/manifest.json.
-EXTENSION_BUILD = "bit53-1"
+EXTENSION_BUILD = "bit54-1"
 PAIRING_PROTOCOL = 2
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
@@ -147,6 +147,8 @@ _stale = {}  # home -> when a helper of an earlier build last asked for forms
 # Its later pages (a CV upload that loads afresh, same tab or a new one) are
 # filled from the same answers for a day; never after sent/declined.
 _followed = {}
+_opening = set()  # apps with an open_filled in flight: one slot, one owner
+_done_seen = {}  # app -> (result fingerprint, claim marker, at): duplicate done is a no-op
 
 
 def _follow(app_id, data, hosts):
@@ -227,6 +229,7 @@ def payload(app_id):
     return {
         "app": app_id, "company": package.get("company") or "", "url": url,
         "site": forms.site_of(urlsplit(url).hostname),
+        "allowed_hosts": [h for h in [urlsplit(url).hostname] if h],
         # the posting's own button that opens its form, by every name Visaly knows for it
         "start": list(dict.fromkeys([*forms.recipe_for(folder, url)[2]["start"],
                                      *formtypes.starts(url)])),
@@ -418,17 +421,24 @@ def token(root=None):
     path = _token_root(root) / "browser" / "filler.token"
     try:
         value = path.read_text("utf-8").strip()
-        # Tighten a folder/file created before these modes were set (Bit 27).
-        for target, mode in ((path.parent, 0o700), (path, 0o600)):
-            try:
-                target.chmod(mode)
-            except OSError:
-                pass
-        return value
+        if value:
+            # Tighten a folder/file created before these modes were set (Bit 27).
+            for target, mode in ((path.parent, 0o700), (path, 0o600)):
+                try:
+                    target.chmod(mode)
+                except OSError:
+                    pass
+            return value
     except OSError:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _write(path, secrets.token_urlsafe(24))
-        return path.read_text("utf-8").strip()
+        pass
+    # Missing or empty (an interrupted write): an empty pass is no pass,
+    # so make a real one instead of reporting pairing-ready on "".
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _write(path, secrets.token_urlsafe(24))
+    value = path.read_text("utf-8").strip()
+    if not value:
+        raise OSError("the pairing pass could not be kept")
+    return value
 
 
 def rotate_token(root=None):
@@ -463,8 +473,7 @@ def identity():
     Visaly from another local service, and a current Visaly from a stale
     one, before it sends the pairing code anywhere."""
     try:
-        token()
-        ready = True
+        ready = bool(token().strip())
     except Exception:  # noqa: BLE001 - say not-ready, never 500 the probe
         ready = False
     # Provenance without leaking the path: hash of this copy's root,
@@ -486,6 +495,8 @@ def known(given):
     cannot be read or made is a plain "no", never a server error the
     extension can only report as "something went wrong"."""
     given = str(given or "")
+    if not given.strip():
+        return False  # an empty pass never matches, even an empty file
     try:
         current = token()
     except Exception:  # noqa: BLE001
@@ -508,13 +519,19 @@ def _write(path, text):
             return
     except OSError:
         pass
-    temporary = path.with_name(path.name + ".tmp")
-    old = os.umask(0o077)
+    # Unique temp + owner-only mode at creation: concurrent writers
+    # cannot clobber each other's temp, and no process-global umask
+    # is borrowed (it raced every other thread's file creation).
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = path.with_name(
+        f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp")
     try:
-        temporary.write_text(text, "utf-8")
+        handle = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
         desktop.replace(temporary, path)
     finally:
-        os.umask(old)
+        temporary.unlink(missing_ok=True)
 
 
 def _plan(home):
@@ -584,15 +601,17 @@ def extension_seen(root=None):
             roots.append(data_root())
     except Exception:
         pass
+    best = {}
     for base in roots:
         try:
             data = json.loads((base / "browser" /
                                "extension-seen.json").read_text("utf-8"))
-            if isinstance(data, dict) and data.get("at"):
-                return data
+            if isinstance(data, dict) and data.get("at") \
+                    and str(data["at"]) > str(best.get("at") or ""):
+                best = data  # newest hello wins, whichever root kept it
         except Exception:
             continue
-    return {}
+    return best
 
 
 def hello(home, given, build=None, permission=None):
@@ -605,14 +624,31 @@ def hello(home, given, build=None, permission=None):
             folder = _token_root() / "browser"
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             perm = permission if isinstance(permission, dict) else {}
+            try:
+                kept = json.loads((folder / "extension-seen.json")
+                                  .read_text("utf-8"))
+                if not isinstance(kept, dict):
+                    kept = {}
+            except Exception:
+                kept = {}
+            kept_perm = kept.get("permission") \
+                if isinstance(kept.get("permission"), dict) else {}
+            # An empty hello (no build, no permission state) refreshes
+            # the time only: it must not erase the build/permission
+            # proof a fuller hello already gave.
             record = {
                 "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "build": str(build or "")[:40],
+                "build": str(build or kept.get("build") or "")[:40],
                 "permission": {
-                    "state": str(perm.get("state") or "")[:30],
-                    "https": bool(perm.get("https")),
-                    "tabs": bool(perm.get("tabs")),
-                    "can_auto_fill": bool(perm.get("canAutoFill")),
+                    "state": str(perm.get("state")
+                                 or kept_perm.get("state") or "")[:30],
+                    "https": bool(perm.get("https")) if perm.get("state")
+                             else bool(kept_perm.get("https")),
+                    "tabs": bool(perm.get("tabs")) if perm.get("state")
+                            else bool(kept_perm.get("tabs")),
+                    "can_auto_fill": bool(perm.get("canAutoFill"))
+                                     if perm.get("state")
+                                     else bool(kept_perm.get("can_auto_fill")),
                 },
             }
             _write(folder / "extension-seen.json", json.dumps(record))
@@ -647,7 +683,9 @@ def pending(home, given, build=None):
         live += [{"app": kept["app_id"], "url": kept["url"], "surviving": True}
                  for kept in fillsession.resumable(state.folder())
                  if kept["app_id"] not in known_apps and not _gone(kept["app_id"])]
-        later = [{"app": app, "hosts": kept["hosts"]} for app, kept in _followed.items()
+        later = [{"app": app, "hosts": kept["hosts"],
+                  "url": (kept.get("data") or {}).get("url") or ""}
+                 for app, kept in _followed.items()
                  if time.time() - kept["at"] < REMEMBER and app not in _slots
                  and not _gone(app)]
         if not current:  # an earlier helper is still running: open_filled says so at once
@@ -680,9 +718,14 @@ def _job(key, work, typical=60, grace=None):
     plainly ({"failed": True}) rather than as silence the helper must guess at."""
     now = time.time()
     with _lock:
+        # Only a finished job is evicted: a running AI call past
+        # JOB_KEEP is still the one job for its key, and evicting it
+        # would start a duplicate call for the same questions.
         for old in [k for k, j in _jobs.items()
-                    if now - j["at"] > JOB_KEEP
-                    or (j.get("collected") and now - j["collected"] > j["grace"])]:
+                    if j["done"].is_set()
+                    and (now - j["at"] > JOB_KEEP
+                         or (j.get("collected")
+                             and now - j["collected"] > j["grace"]))]:
             _jobs.pop(old, None)
         job = _jobs.get(key)
         if job is None:
@@ -1184,6 +1227,7 @@ def panel(given):
                       "state": tab.get("state") or "waiting", "filled": tab.get("filled") or 0,
                       "missing": tab.get("missing") or [], "reasons": tab.get("reasons") or {},
                       "note": tab.get("note") or "",
+                      "attached": tab.get("attached") or [],
                       "own": "own" in (row.get("actions") or []),
                       "attach": "files" in (row.get("actions") or [])})
     sent = [{k: row.get(k) for k in ("app_id", "company", "title", "at", "status", "code")}
@@ -1207,7 +1251,86 @@ def _claim_resume(app_id, owner):
     return fillsession.claim(folder, app_id, owner=owner, resume=True) is not None
 
 
-def answers(app_id, given, owner=None):
+_ATS_SUFFIXES = tuple(sorted(
+    suffix for suffix in forms.PUBLIC_SUFFIXES
+    if suffix.split(".")[0] in {
+        "greenhouse", "lever", "ashbyhq", "workable", "smartrecruiters",
+        "recruitee", "teamtailor", "bamboohr", "jobvite", "breezy",
+        "pinpointhq", "myworkdayjobs", "icims", "personio",
+        "successfactors", "taleo", "oraclecloud", "join", "rippling",
+        "gusto", "factorialhr", "softgarden", "onlyfy"}))
+_ID_PARAMS = {"gh_jid", "job", "jobid", "job_id", "requisition",
+              "requisitionid", "req", "reqid", "posting", "vacancy",
+              "position", "opening", "id"}
+
+
+def _url_ids(url):
+    """Job numbers in a URL's path/query — never its fragment."""
+    from urllib.parse import parse_qsl  # noqa: PLC0415
+
+    parts = urlsplit(str(url or ""))
+    found = set(re.findall(r"\d{5,}", parts.path))
+    for _name, value in parse_qsl(parts.query):
+        found |= set(re.findall(r"\d{5,}", value))
+    return found
+
+
+def claim_url_ok(url, form_url, hosts=()):
+    """Server-side check of the page claiming a pending form (round-2 C1).
+
+    The agent's own matching is strict; this is the second lock, so a page
+    on an unrelated site (another github.io/co.uk/ATS tenant included)
+    cannot collect the answers even if it asks with the right app id.
+    Allowed: the form's own registrable site, an exact remembered host
+    (a later page), the same job number on an ATS host (a board posting
+    that led to the employer's system), or an ATS host when the form
+    itself is on an ATS. A missing url (an older helper) is not checked
+    here; the agent's matching still applies."""
+    if not url:
+        return True
+    here, form = urlsplit(str(url)), urlsplit(str(form_url or ""))
+    host = (here.hostname or "").lower()
+    if here.scheme not in ("http", "https") or not host:
+        return False
+    if host in {str(h).lower() for h in hosts if h}:
+        return True
+    form_host = (form.hostname or "").lower()
+    loopback = {"localhost", "127.0.0.1", "::1"}
+    if host in loopback and form_host in loopback:
+        mine, theirs = _url_ids(url), _url_ids(form_url)
+        return not (mine and theirs and not (mine & theirs))
+    if form_host and forms.site_of(host) == forms.site_of(form_host):
+        # same site is not the same job: a different job number in the
+        # path/query of either address refuses the claim
+        mine, theirs = _url_ids(url), _url_ids(form_url)
+        return not (mine and theirs and not (mine & theirs))
+    if any(host == suffix or host.endswith("." + suffix)
+           for suffix in _ATS_SUFFIXES):
+        if form_host and any(form_host == suffix
+                             or form_host.endswith("." + suffix)
+                             for suffix in _ATS_SUFFIXES):
+            return bool(_url_ids(url) & _url_ids(form_url)) or \
+                forms.site_of(host) == forms.site_of(form_host)
+        return bool(_url_ids(url) & _url_ids(form_url))
+    return False
+
+
+_tab_claims = {}  # owner tab -> app it first claimed on the posting's own page
+
+
+def _claimed_tab_ok(app_id, owner, url):
+    """A tab that claimed this application on the posting's own page may
+    follow it to the employer's ATS (an embedded Greenhouse frame carries
+    no job number the posting named). A tab that never claimed it may not:
+    the wrong-site claim stays refused."""
+    if not owner or _tab_claims.get(str(owner)) != app_id or not url:
+        return False
+    host = (urlsplit(str(url)).hostname or "").lower()
+    return any(host == suffix or host.endswith("." + suffix)
+               for suffix in _ATS_SUFFIXES)
+
+
+def answers(app_id, given, owner=None, url=None):
     """For the helper: the answers and files for a form it found. A form whose
     session was waiting for the candidate's sign-in is resumed here, whenever
     the candidate got through the gate; a form whose tab crashed or reloaded
@@ -1218,19 +1341,47 @@ def answers(app_id, given, owner=None):
     with _lock:
         slot = _slots.get(app_id)
         if slot and slot["result"] is None and time.time() - slot["at"] < WAIT:
+            if not claim_url_ok(url, slot["data"].get("url")) \
+                    and not _claimed_tab_ok(app_id, owner, url):
+                return None  # not this job's page: answers stay here
             if not _claim_resume(app_id, owner):
                 return None
             slot["asked"] = True
+            if owner is not None:
+                _tab_claims[str(owner)] = app_id
             return slot["data"]
         kept = _signin.get(app_id)
         if kept and time.time() - kept["at"] < SIGNIN_WAIT:
-            return kept["data"] if _claim_resume(app_id, owner) else None
+            if not claim_url_ok(url, kept["data"].get("url")) \
+                    and not _claimed_tab_ok(app_id, owner, url):
+                return None
+            if not _claim_resume(app_id, owner):
+                return None
+            if owner is not None:
+                _tab_claims[str(owner)] = app_id
+            return kept["data"]
         later = _followed.get(app_id)  # a later page of a form already filled
         if later and time.time() - later["at"] < REMEMBER and not _gone(app_id):
-            return later["data"] if _claim_resume(app_id, owner) else None
+            if not claim_url_ok(url, (later.get("data") or {}).get("url"),
+                                later.get("hosts") or ()) \
+                    and not _claimed_tab_ok(app_id, owner, url):
+                return None
+            if not _claim_resume(app_id, owner):
+                return None
+            if owner is not None:
+                _tab_claims[str(owner)] = app_id
+            data = dict(later["data"])
+            data["allowed_hosts"] = list(later.get("hosts") or [])
+            return data
     folder = state.folder()
+    session = fillsession.get(folder, app_id)
+    if url and session and not claim_url_ok(url, session.get("url")) \
+            and not _claimed_tab_ok(app_id, owner, url):
+        return None
     if fillsession.claim(folder, app_id, owner=owner, resume=True) is None:
         return None  # no resumable session, or another tab holds it
+    if owner is not None:
+        _tab_claims[str(owner)] = app_id
     try:
         return payload(app_id)
     except ValueError as error:  # sent meanwhile, or the form is gone: park honestly
@@ -1278,20 +1429,53 @@ def done(app_id, result, given):
     if not known(given) or not isinstance(result, dict):
         return False
     folder = state.folder()
+    fingerprint = _key(app_id, result)
     with _lock:
         slot = _slots.get(app_id)
-        live = bool(slot and slot["result"] is None)
         kept = _signin.get(app_id)
+        if slot is not None and slot["result"] is not None:
+            # Duplicate report for the opening already answered: the
+            # same result again is a harmless retry, a different one
+            # is stale and must not overwrite the first.
+            return fingerprint == slot.get("done_key")
+        live = bool(slot and slot["result"] is None)
+        if live and not slot.get("asked"):
+            return False  # stale helper: it never picked up this opening
         if live:
             slot["result"] = result
+            slot["done_key"] = fingerprint
+            _done_seen[app_id] = (fingerprint, None, time.time())
             if slot.get("done"):
                 slot["done"].set()  # open_filled wakes at once, not at its next poll
     if not live:
-        # a resumed session (or the legacy in-memory sign-in wait) reporting back
+        # A resumed session reporting back. Only a session actually
+        # claimed for filling may report: a waiting/done/parked one
+        # means this report is a duplicate or from a stale helper,
+        # and recording it would overwrite the real outcome.
         current = fillsession.get(folder, app_id)
-        if not kept and app_id not in _followed and not (
-                current and current["state"] in ("filling", *fillsession.WAITING)):
+        if current is not None:
+            if kept and result.get("ok") and current["state"] in fillsession.WAITING:
+                pass  # the helper waited on the gate page, then filled it
+            elif current["state"] not in ("filling", "verifying"):
+                seen = _done_seen.get(app_id)
+                return bool(seen and seen[0] == fingerprint
+                            and time.time() - seen[2] < REMEMBER)
+            elif current["state"] in ("filling", "verifying"):
+                marker = (current.get("claim_token"), current.get("updated_at"))
+                with _lock:
+                    seen = _done_seen.get(app_id)
+                    if seen and seen[1] == marker:
+                        return seen[0] == fingerprint
+                    _done_seen[app_id] = (fingerprint, marker, time.time())
+        elif not kept and app_id not in _followed:
             return False
+        else:
+            with _lock:
+                seen = _done_seen.get(app_id)
+                if seen and seen[0] == fingerprint \
+                        and time.time() - seen[2] < REMEMBER:
+                    return True
+                _done_seen[app_id] = (fingerprint, None, time.time())
         if result.get("ok"):  # filled once the candidate signed in: handed over as usual
             url = (kept or {}).get("data", {}).get("url") or (current or {}).get("url") or ""
             hosts = sorted({h for h in (urlsplit(url).hostname, result.get("host")) if h})
@@ -1359,21 +1543,53 @@ def _remember_consent(result):
 
 
 TRACE_KEEP = 2000  # lines of the helper's progress kept (browser/fill-trace.log)
+# Stage names the helper may log; anything else is dropped, and the free
+# text is redacted server-side whatever fill.js sent: no answer values,
+# no quoted strings, no addresses or token shapes in the log.
+TRACE_STAGES = {
+    "account", "answer", "done", "fill-rest", "fill-rest-done",
+    "fill-rest-failed", "final-check", "filled", "left", "ledger",
+    "ledger-failed", "mend-refused", "miss", "more", "more-ask",
+    "more-read-list", "more-read-list-done", "more-reply", "open",
+    "operated", "pick", "pick-none", "refill", "refilled", "shape",
+    "shape-above", "shape-box", "shape-failed", "shape-host", "step",
+    "survival-reconnected", "survival-refill", "survival-route",
+    "survival-stop", "timing", "upload", "upload-none",
+}
+
+
+def _trace_clean(more):
+    text = hosts.redact(str(more or ""))
+    text = re.sub(r'"[^"]*"', '"[redacted]"', text)  # quoted values
+    text = re.sub(r"\S+@\S+", "[redacted]", text)  # addresses
+    text = re.sub(r"(?i)\b(value|answer|said|chose|typed)\s*[:=]\s*\S+",
+                  r"\1=[redacted]", text)
+    text = re.sub(r"\b[A-Za-z0-9_+/=-]{24,}\b", "[redacted]", text)
+    return " ".join(text.split())[:300]
 
 
 def trace(body, given):
     """From the helper: how far it got on a page (a stage name and a count, never an answer),
-    so a form that stops part-way shows where. Kept in browser/fill-trace.log."""
+    so a form that stops part-way shows where. Kept in browser/fill-trace.log,
+    owner-only, with the stage allowlisted and the text redacted here."""
     if not known(given) or not isinstance(body, dict):
         return False
-    line = " ".join([state.now()[11:19], _plain(body.get("host"), 60), _plain(body.get("app"), 30),
-                     _plain(body.get("stage"), 40), _plain(body.get("more"), 1500)])
+    stage = _plain(body.get("stage"), 40)
+    if stage not in TRACE_STAGES:
+        return False
+    line = " ".join([state.now()[11:19], _plain(body.get("host"), 60),
+                     _plain(body.get("app"), 30), stage,
+                     _trace_clean(body.get("more"))])
     path = state.folder() / "browser" / "fill-trace.log"
     with _lock:
         try:
             old = path.read_text("utf-8").splitlines()[-TRACE_KEEP:] if path.is_file() else []
-            path.parent.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             path.write_text("\n".join(old + [line]) + "\n", "utf-8")
+            try:
+                path.chmod(0o600)
+            except OSError:
+                pass  # Windows ACLs: the folder is the candidate's own
         except OSError:
             return False
     return True
@@ -1459,8 +1675,25 @@ def _record(app_id, said):
 
 
 # Labels whose answers are never kept: codes, passwords and the like.
-PRIVATE = re.compile(r"code|password|passcode|otp|verif|captcha|token|ssn|social security|"
-                     r"passport|iban|card number", re.IGNORECASE)
+PRIVATE = re.compile(
+    r"code|password|passphrase|passwort|mot de passe|passcode|otp|\bmfa\b|"
+    r"verif|captcha|token|ssn|social security|security (answer|question)|"
+    r"recovery|backup code|sms|passport|iban|card number|"
+    r"declaration|consent|agree to|terms and conditions|talent pool|"
+    r"background check|future (opportunities|roles|vacancies)",
+    re.IGNORECASE)
+
+
+def _typed_refused(label, kind=None):
+    """A typed answer Visaly must not keep, whoever reports it: a secret, a
+    declaration/opt-in, a hidden box, or a never-touch field. The agent
+    already refuses these; the server refuses again (round-2 C2/C3/C6)."""
+    if str(kind or "").lower() in ("hidden", "password"):
+        return True
+    return bool(PRIVATE.search(str(label or ""))
+                or screening.never_touch(label)
+                or screening.declaration_kind(label)
+                in ("declaration", "talent_pool"))
 
 
 def keep_typed(typed, kinds=None):
@@ -1471,11 +1704,13 @@ def keep_typed(typed, kinds=None):
     for label, value in list((typed or {}).items())[:40] if isinstance(typed, dict) else []:
         label, value = " ".join(str(label).split()), " ".join(str(value).split())
         key = screening.input_key(label)
-        if (not key or not value or len(value) > 600 or PRIVATE.search(label)
+        how = (kinds or {}).get(label) if isinstance(kinds, dict) else None
+        if (not key or not value or len(value) > 600
+                or _typed_refused(label, (how or {}).get("kind")
+                                  if isinstance(how, dict) else None)
                 or screening.sensitive_category(key) or screening.another_person(label)):
             continue
         try:
-            how = (kinds or {}).get(label) if isinstance(kinds, dict) else None
             how = how if isinstance(how, dict) else {}
             screening.remember(state.folder(), label, value, how.get("kind"), how.get("options"))
             kept += 1
@@ -1505,7 +1740,7 @@ def _remember_candidate_words(app_id, values):
         label = " ".join(str(label).split())[:300]
         value = str(value).strip()[:8000]  # their words, formatting kept
         key = screening.input_key(label)
-        if not key or not label or PRIVATE.search(label):
+        if not key or not label or _typed_refused(label):
             continue
         old_label = by_key.get(key)
         old_value = " ".join(str(before.get(old_label) or "").split()) if old_label else ""
@@ -1589,7 +1824,7 @@ def _keep_typed(values):
     for label, value in values.items():
         value = " ".join(str(value).split())
         key = screening.input_key(label)
-        if not key or not value or len(value) > 600 or PRIVATE.search(label) \
+        if not key or not value or len(value) > 600 or _typed_refused(label) \
                 or screening.another_person(label):
             continue  # long text stays with its application, never banked
         category = screening.sensitive_category(key)
@@ -1615,8 +1850,10 @@ def sent(app_id, receipt, url, given, typed=None):
     host = urlsplit(str(url or "")).hostname or ""
     with _lock:
         entry = _handed().get(str(app_id))
+        loopback = {"localhost", "127.0.0.1", "::1"}
         if not entry or not any(re.search(pattern, said, re.I) for pattern in RECEIPTS) or not any(
                 host == known_host or forms.site_of(host) == forms.site_of(known_host)
+                or (host in loopback and known_host in loopback)
                 for known_host in entry["hosts"]):
             return False
         try:
@@ -1803,37 +2040,66 @@ def open_filled(app_id, say=lambda text: None,
                 caller="walker: open filled form"):
     """Open the form in a plain browser whose helper fills it in. Returns what the helper
     did. No program drives the browser: nothing here can press Submit."""
+    with _lock:
+        if app_id in _opening:
+            raise ValueError(
+                "This form is already opening in Visaly's browser. "
+                "Look at that window; Visaly will not open it twice.")
+        _opening.add(app_id)
+    try:
+        return _open_filled(app_id, say, caller)
+    finally:
+        with _lock:
+            _opening.discard(app_id)
+
+
+def _open_filled(app_id, say, caller):
     data = payload(app_id)
     fillsession.start(state.folder(), app_id, data["url"], answers=data.get("answers"),
                       portal=data.get("platform") or "")
     fillsession.transition(state.folder(), app_id, "filling")
     home, name = "window", "Visaly's browser"
-    folder, build = helper(home)
     try:
-        tidy()
-    except (OSError, ValueError):
-        pass
-    if _main_pid(browser_binary(), profile()):
+        folder, build = helper(home)
         try:
-            running = _started_with().read_text("utf-8").strip()
-        except OSError:
-            running = ""
-        if running != build:  # it still runs the helper from before an update
-            raise ValueError(
-                f"Visaly was updated. Close Visaly's browser once ({close_hint()}) "
-                "and press Open the filled form again. Your sign-ins there are kept.")
-    else:
-        _write(_started_with(), build)
+            tidy()
+        except (OSError, ValueError):
+            pass
+        if _main_pid(browser_binary(), profile()):
+            try:
+                running = _started_with().read_text("utf-8").strip()
+            except OSError:
+                running = ""
+            if running != build:  # it still runs the helper from before an update
+                raise ValueError(
+                    f"Visaly was updated. Close Visaly's browser once ({close_hint()}) "
+                    "and press Open the filled form again. Your sign-ins there are kept.")
+        else:
+            _write(_started_with(), build)
+    except Exception as error:
+        # Nothing opened: park honestly instead of leaving the session
+        # claiming "filling" with no browser and no lease to lapse.
+        fillsession.transition(state.folder(), app_id, "parked",
+                               reason=str(error)[:300])
+        raise
+    my_slot = {"data": data, "at": time.time(), "result": None, "home": home,
+               "done": threading.Event()}
     with _lock:
-        _slots[app_id] = {"data": data, "at": time.time(), "result": None, "home": home,
-                          "done": threading.Event()}
+        _slots[app_id] = my_slot
     say(f"Opening the employer's form in {name}")
     started, again = time.time(), False
     try:
-        launch(home, data["url"], folder, caller=caller)
+        if launch(home, data["url"], folder, caller=caller) is False:
+            fillsession.transition(
+                state.folder(), app_id, "parked",
+                reason="The form window was already opening, so Visaly "
+                       "did not open it again.")
+            raise ValueError(
+                "This form was already opening in Visaly's browser, so "
+                "Visaly did not open it again. Look at that window, or "
+                "press Open the filled form once more in a moment.")
         while True:
-            with _lock:
-                slot = dict(_slots[app_id])
+            slot = dict(my_slot)
             result = slot["result"]
             if result is not None:
                 break
@@ -1862,7 +2128,8 @@ def open_filled(app_id, say=lambda text: None,
                 time.sleep(1)
     finally:
         with _lock:
-            _slots.pop(app_id, None)
+            if _slots.get(app_id) is my_slot:
+                _slots.pop(app_id, None)
     if result.get("signin"):
         with _lock:  # the helper fills it there once the candidate has signed in
             _signin[app_id] = {"at": time.time(), "data": data}

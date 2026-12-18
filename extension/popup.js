@@ -5,7 +5,7 @@
 // tab” fallback that always works without a grant.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit53-1";
+const BUILD = "bit54-1";
 $("build").textContent = "Build " + BUILD + " · buttons ready ✓";
 const ask = (message, timeoutMs) => new Promise((resolve) => {
   let done = false;
@@ -98,10 +98,14 @@ const show = (status) => {
     ? "“Fill this tab” is off until your code is saved and Visaly " +
       "is answering — click “Code and Allow…” below."
     : "";
-  // When pairing is the problem, the way to fix it is the loud button.
+  // Exactly one loud (primary) button at a time: the next click.
+  // Pairing broken -> "Code and Allow…"; Allow missing -> the grant;
+  // otherwise "Fill this tab".
   const pairingBroken = !(status && status.paired && status.reachable);
+  const grantShown = !$("grant").hidden;
   $("options").classList.toggle("quiet", !pairingBroken);
-  $("fill").classList.toggle("quiet", pairingBroken);
+  $("grant").classList.toggle("quiet", pairingBroken);
+  $("fill").classList.toggle("quiet", pairingBroken || grantShown);
 };
 (async () => { show(await ask({op: "status"})); })();
 let busy = "";

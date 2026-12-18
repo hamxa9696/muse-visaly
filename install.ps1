@@ -124,6 +124,10 @@ if (Test-Path -LiteralPath $venv) {
     }
 }
 Write-Host 'Step 1 of 4: making the Python folder Visaly uses...'
+# Ownership marker first: an interrupt during venv creation used to
+# leave a markerless .venv the next run refused as foreign, for ever.
+New-Item -ItemType Directory -Force $venv | Out-Null
+New-Item -ItemType File -Force (Join-Path $venv '.rolecraft-managed') | Out-Null
 & $python -m venv "$venv"
 if ($LASTEXITCODE -ne 0) { Stop-Install 'Python could not create the virtual environment.' 1 }
 New-Item -ItemType File -Force (Join-Path $venv '.rolecraft-managed') | Out-Null

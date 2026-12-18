@@ -85,14 +85,23 @@ def _record_root(folder=None):
     folder and the data root, so diagnostics could honestly say
     "0 launches, no record file" while launches sat elsewhere.
     """
-    env = os.environ.get("JA_DATA_HOME")
-    if env:
-        return Path(env).expanduser()
     if folder is not None:
+        # An explicit folder is authoritative: a candidate folder maps
+        # up to its own data root, anything else is used as-is. The
+        # environment must not override it — with JA_DATA_HOME set
+        # (a test copy beside the real one, or the test suite), the
+        # profile choice and launch record were written to that
+        # shared root instead of the folder the caller named, so a
+        # remembered profile from elsewhere silently answered the
+        # choose-profile question and the record was not where the
+        # caller (or diagnostics for that folder) looked.
         folder = Path(folder)
         if folder.parent.name == "candidates":
             return folder.parent.parent
         return folder
+    env = os.environ.get("JA_DATA_HOME")
+    if env:
+        return Path(env).expanduser()
     from .db import data_root
     return data_root()
 
@@ -174,7 +183,8 @@ def _load_session(folder=None):
                 merged["suppressed"].append(item)
         if isinstance(data.get("last_open"), dict):
             for key, value in data["last_open"].items():
-                if isinstance(value, (int, float)) and value > \
+                if isinstance(value, (int, float)) \
+                        and value <= time.time() + 60 and value > \
                         merged["last_open"].get(key, 0):
                     merged["last_open"][key] = value
     merged["launches"].sort(key=lambda item: item.get("at") or "")
@@ -381,41 +391,55 @@ OPEN_COOLDOWN_SECONDS = 20
 class _FileLock:
     """Cross-process lock (portal server, launcher, script, walker
     are separate processes; a threading lock cannot stop them
-    opening Chrome at the same moment). Stale after 10 seconds."""
+    opening Chrome at the same moment).
 
-    def __init__(self, folder):
+    An OS file lock (flock / Windows byte lock), never a
+    create-and-delete marker: the old marker could be "stolen" as
+    stale by two processes at once, and a holder's exit deleted
+    whatever lock file was there then — possibly the next holder's.
+    The OS releases this lock when the holder exits, however it
+    exits, and the file itself is never deleted. `acquired` says
+    whether it was actually taken within the wait."""
+
+    def __init__(self, folder, timeout=3):
         self.path = _record_root(folder) / ".browser-open.lock"
-        self.fd = None
+        self.timeout = timeout
+        self.handle = None
+        self.acquired = False
 
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        deadline = time.time() + 3
+        self.handle = open(self.path, "a+")  # noqa: SIM115
+        deadline = time.time() + self.timeout
         while True:
             try:
-                self.fd = os.open(self.path,
-                                  os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self.fd, str(os.getpid()).encode())
+                if os.name == "nt":
+                    import msvcrt  # noqa: PLC0415
+
+                    self.handle.seek(0)
+                    msvcrt.locking(self.handle.fileno(),
+                                   msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl  # noqa: PLC0415
+
+                    fcntl.flock(self.handle,
+                                fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.acquired = True
                 return self
-            except FileExistsError:
-                try:
-                    if time.time() - self.path.stat().st_mtime > 10:
-                        self.path.unlink()
-                        continue
-                except OSError:
-                    pass
+            except OSError:
                 if time.time() >= deadline:
-                    return self  # never block the person's click forever
+                    return self  # acquired stays False: caller decides
                 time.sleep(0.02)
 
     def __exit__(self, *exc):
         try:
-            if self.fd is not None:
-                os.close(self.fd)
-                self.path.unlink()
+            if self.handle is not None:
+                self.handle.close()  # releases the OS lock; file stays
         except OSError:
             pass
+        self.handle = None
+        self.acquired = False
         return False
-
 
 def claim_browser_open(folder, caller, key,
                        cooldown=OPEN_COOLDOWN_SECONDS, now=None):
@@ -428,9 +452,15 @@ def claim_browser_open(folder, caller, key,
     folder window) again and again. Returns (allowed, why)."""
     now = time.time() if now is None else now
     try:
-        with _OPEN_LOCK, _FileLock(folder):
+        with _OPEN_LOCK, _FileLock(folder) as held:
+            if not held.acquired:
+                # Another process is mid-claim: opening anyway is
+                # exactly the duplicate this guard exists to stop.
+                return False, "already-opening"
             session, _existed = ensure_session(folder)
             last = (session.get("last_open") or {}).get(key)
+            if last is not None and float(last) > now + 60:
+                last = None  # clock-skewed future mark: not a cooldown
             if last is not None and now - float(last) < cooldown:
                 session.setdefault("suppressed", []).append({
                     "at": datetime.now(timezone.utc).isoformat(

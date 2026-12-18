@@ -12,6 +12,7 @@ Reading replies (an app password the candidate stores themselves) is offered aft
 the Replies page; Visaly never asks for a password.
 """
 
+import hashlib
 import json
 import re
 import threading
@@ -21,6 +22,7 @@ from pathlib import Path
 from .. import hosts, keystore, mail, onboard, policy, workflow
 from ..db import candidate_root, data_root, transaction
 from ..inputs import language_levels
+from ..values import TRANSLITERATE
 from . import state
 
 FAMILIES = ("project_delivery", "business_development_sales")
@@ -30,10 +32,18 @@ _lock = threading.Lock()
 
 
 def slug(name):
-    """'José Núñez' -> 'jose-nunez': the candidate's folder name."""
-    plain = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode()
+    """'José Núñez' -> 'jose-nunez': the candidate's folder name.
+
+    Ł/Ø/Æ/Œ/Đ/Þ/Ð transliterate rather than vanish. A name with no
+    Latin letters at all gets a hash suffix, so two different such
+    candidates never collide on one shared "candidate" folder."""
+    text = str(name or "").casefold().translate(TRANSLITERATE)
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     value = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")[:48].strip("-")
-    return value or "candidate"
+    if value:
+        return value
+    digest = hashlib.sha256(str(name or "").strip().encode("utf-8")).hexdigest()[:8]
+    return f"candidate-{digest}"
 
 
 def current():
@@ -143,9 +153,9 @@ def knowledge_state(folder):
     if not path.is_file() or path.is_symlink():
         return "missing"
     try:
-        import yaml  # noqa: PLC0415
+        from ..writer import kb as kbmod  # noqa: PLC0415
 
-        kb = yaml.safe_load(path.read_text("utf-8"))
+        kb = kbmod.load_capped(path)  # 5 MB + anchor-expansion cap
     except Exception:  # noqa: BLE001 - corrupt kb.yaml is "not organised", never a crash
         return "missing"
     if not isinstance(kb, dict):
@@ -326,9 +336,14 @@ def _answers(folder):
 
 
 def _list(value):
+    """A list of short strings from form input, whatever shape arrived:
+    a number/dict/nested list is no list at all, never a crash."""
     if isinstance(value, str):
         value = re.split(r"[,\n]", value)
-    return [str(v).strip() for v in value or [] if str(v).strip()]
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [v.strip()[:100] for v in value
+            if isinstance(v, str) and v.strip()][:50]
 
 
 def answers(body):
@@ -341,7 +356,7 @@ def answers(body):
     known = _answers(folder)
     languages = {}
     raw_languages = body.get("languages")
-    for item in raw_languages if isinstance(raw_languages, list) else []:
+    for item in (raw_languages if isinstance(raw_languages, list) else [])[:30]:
         if not isinstance(item, dict):
             continue
         code = str(item.get("code", "")).strip().lower()
@@ -358,15 +373,24 @@ def answers(body):
     families = [f for f in _list(body.get("role_families")) if f in FAMILIES]
     if not families:
         raise ValueError("Pick the kind of roles you want.")
-    city = str(body.get("city") or "").strip()
+    city = str(body.get("city") or "").strip()[:100] \
+        if isinstance(body.get("city"), str) else ""
     if not city:
         raise ValueError("Write the city you live in now.")
+    countries = [c for c in dict.fromkeys(countries)
+                 if re.fullmatch(r"[A-Z]{2}", c)][:30]
+    if not countries:
+        raise ValueError("Pick at least one country you want to work in.")
     result = {
-        "name": known.get("name") or str(body.get("name") or "").strip(),
-        "email": known.get("email") or str(body.get("email") or "").strip(),
-        "phone": str(body.get("phone") or "").strip(),
+        "name": ((known.get("name") if isinstance(known.get("name"), str) else "")
+                 or str(body.get("name") or "").strip())[:100],
+        "email": ((known.get("email") if isinstance(known.get("email"), str) else "")
+                  or str(body.get("email") or "").strip())[:200],
+        "phone": str(body.get("phone") or "").strip()[:40]
+        if isinstance(body.get("phone"), (str, int)) else "",
         "city": city,
-        "linkedin": str(body.get("linkedin") or "").strip(),
+        "linkedin": str(body.get("linkedin") or "").strip()[:300]
+        if isinstance(body.get("linkedin"), str) else "",
         "languages": languages,
         "target_countries": countries,
         "target_cities": _list(body.get("target_cities")),
@@ -376,19 +400,47 @@ def answers(body):
                               if isinstance(body.get("needs_sponsorship"), bool) else True},
         "willing_to_relocate": body.get("willing_to_relocate")
         if isinstance(body.get("willing_to_relocate"), bool) else True,
-        "notice_period": str(body.get("notice_period") or "1 month").strip(),
+        "notice_period": (str(body.get("notice_period") or "1 month").strip()[:60]
+                          if isinstance(body.get("notice_period"), str)
+                          else "1 month"),
         # privacy notices are accepted only when the candidate said so
         "accept_privacy_notices": body.get("accept_privacy_notices") is True,
         "sensitive_answers": {k: "Prefer not to say" for k in ("gender", "ethnicity", "disability")},
     }
     if body.get("earliest_start"):
-        result["earliest_start"] = str(body["earliest_start"]).strip()
+        start = str(body["earliest_start"]).strip() \
+            if isinstance(body["earliest_start"], str) else ""
+        try:
+            from datetime import date as _date  # noqa: PLC0415
+
+            parsed = _date.fromisoformat(start)
+        except ValueError:
+            raise ValueError(
+                "Write your earliest start date like 2027-02-01.") from None
+        if parsed.isoformat() != start:
+            raise ValueError("Write your earliest start date like 2027-02-01.")
+        result["earliest_start"] = start
     floor = body.get("salary_floor") or {}
     if isinstance(floor, dict) and "amount" in floor:  # the older form: one currency
         floor = {str(floor.get("currency") or "EUR"): floor.get("amount")}
-    amounts = {str(currency).upper()[:3]: int(str(amount).replace(",", "").strip())
-               for currency, amount in (floor.items() if isinstance(floor, dict) else [])
-               if re.fullmatch(r"[A-Za-z]{3}", str(currency)) and str(amount).replace(",", "").strip().isdigit()}
+    def salary_amount(amount):
+        # ASCII digits only: "²".isdigit() is True but int() crashes on
+        # it; a huge digit string is capped, never converted blindly.
+        if isinstance(amount, bool):
+            return None
+        if isinstance(amount, (int, float)):
+            return int(amount) if 0 < amount <= 100_000_000 else None
+        text = str(amount).replace(",", "").strip() if isinstance(amount, str) else ""
+        if not re.fullmatch(r"[0-9]{1,9}", text):
+            return None
+        value = int(text)
+        return value if 0 < value <= 100_000_000 else None
+
+    amounts = {}
+    for currency, amount in (floor.items() if isinstance(floor, dict) else []):
+        value = salary_amount(amount)
+        if re.fullmatch(r"[A-Za-z]{3}", str(currency)) and value:
+            amounts[str(currency).upper()] = value
     if amounts:
         result["salary_floor"] = amounts
     path = folder / "onboarding" / "setup-answers.json"
@@ -423,7 +475,11 @@ def build_profile(*, runner=threading.Thread, invoker=None):
         except Exception as error:  # noqa: BLE001 - shown to the candidate, who can try again
             _build.update(state="error", error=_plain(error))
 
-    runner(target=work, daemon=True).start()
+    try:
+        runner(target=work, daemon=True).start()
+    except Exception as error:  # noqa: BLE001 - thread could not start:
+        with _lock:  # never leave the build claiming "running" for ever
+            _build.update(state="error", error=_plain(error))
     return status()
 
 
