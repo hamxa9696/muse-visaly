@@ -515,8 +515,22 @@ def _step_item(data, item):
         _log(data, f"Reading the ad: {name}.")
         return True
     task = _task(item["task_id"]) if item["task_id"] else None
-    if not task or task["status"] in ("queued", "running"):
+    if task and task["status"] in ("queued", "running"):
         return False
+    if not task:
+        # The task row vanished (pruned/restart): requeue this stage instead
+        # of wedging the run forever with nothing visible on the desk.
+        kind = {"reading": "prepare", "writing": "write", "sending": "submit"}.get(stage)
+        if kind == "prepare":
+            item["task_id"] = tasks.add("prepare", item["vacancy_id"])
+        elif kind == "write":
+            return _write(data, item, again=True)
+        elif kind == "submit" and item.get("app_id"):
+            item["task_id"] = tasks.add("submit", item["app_id"])
+        else:
+            item.update(stage="skipped", detail="Its task was lost; run the batch again.")
+        _log(data, f"Recovered {name}: its task had vanished, so it was queued again.", "warn")
+        return True
     if task["status"] != "done":
         error = task["error"] or "stopped"
         if "memory" in error.lower():
@@ -768,6 +782,20 @@ def _pools():
 
 def status():
     data = load()
+    if data and data.get("status") == "running":
+        try:
+            with state.db() as connection:
+                active = connection.execute(
+                    "SELECT COUNT(*) FROM web_tasks WHERE status IN ('queued','running') "
+                    "AND kind IN ('prepare','write','submit','read_ads','write_ahead','handover')"
+                ).fetchone()[0]
+        except Exception:  # noqa: BLE001
+            active = 1
+        if not active:
+            for _ in range(3):  # worker may be dead: polling the desk revives the run
+                if not step():
+                    break
+            data = load()
     folder = state.folder()
     dash = policy.load(folder).get("dashboard", {})
     per = dash.get("per_country", DEFAULT_PER_COUNTRY)

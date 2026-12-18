@@ -13,9 +13,9 @@ from .market import skill_root
 
 SUPPORTED = {".pdf", ".docx", ".txt", ".md"}
 PER_SOURCE_CHARS = 12_000
-TOTAL_CHARS = 56_000
-PER_KIND_CHARS = {"cv": 12_000, "letter": 4_000, "certificate": 2_500,
-                  "linkedin": 6_000, "notes": 6_000, "other": 4_000}
+TOTAL_CHARS = 32_000
+PER_KIND_CHARS = {"cv": 9_000, "letter": 2_000, "certificate": 1_200,
+                  "linkedin": 3_000, "notes": 3_000, "other": 2_000}
 ANSWERS_FILE = "onboarding-answers.json"
 REQUIRED_ANSWERS = ("name", "email", "city", "languages", "target_countries", "role_families")
 SCHEDULE_KEYS = {"daily_at", "slots", "max_per_day", "per_slot"}

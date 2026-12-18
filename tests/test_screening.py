@@ -120,7 +120,7 @@ class ScreeningTests(unittest.TestCase):
         answers, report = screening.resolve(fields, self.facts, host="claude", invoker=invoker)
         # short questions and the written answer are asked apart (small, then standard),
         # so a slow essay never holds up a yes or no
-        self.assertEqual(["small", "small", "standard"], prompts)
+        self.assertEqual(["small", "small", "small"], prompts)
         self.assertEqual("Yes", answers["Do you have experience with SQL?"])
         self.assertEqual(2, report["model"])
         self.assertEqual({"Do you have experience with SQL?": "model", "Why do you want this role?": "model"},

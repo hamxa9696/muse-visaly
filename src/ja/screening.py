@@ -1109,7 +1109,7 @@ def save_bank(folder, bank):
     desktop.replace(temporary, path)
 
 
-def candidate_brief(facts, limit=30, letter=True):
+def candidate_brief(facts, limit=12, letter=True):
     """Evidence for the model: positioning summary, achievements and projects with IDs, roles,
     tools, certifications, education, and the cover letter already written for this job (only
     for open-ended questions: short ones do not need its 2,500 characters)."""
@@ -1129,7 +1129,7 @@ def candidate_brief(facts, limit=30, letter=True):
         if item.get("type") == "role"
     ]
     named = lambda kind: [text(item) for item in evidence.values()  # noqa: E731
-                          if item.get("type") == kind and text(item)][:20]
+                          if item.get("type") == kind and text(item) ][:8]
     positioning = (facts.profile.get("positionings") or [{}])[0]
     summary = (positioning.get("summaries") or [{}])[0].get("text", "")
     return {
@@ -1142,7 +1142,7 @@ def candidate_brief(facts, limit=30, letter=True):
         "education": named("education"),
         "languages": facts.profile.get("languages", {}),
         "total_years": total_years(facts.profile),
-        **({"cover_letter": (facts.letter_text or "")[:2500]} if letter else {}),
+        **({"cover_letter": (facts.letter_text or "")[:1200]} if letter else {}),
     }
 
 
@@ -1638,7 +1638,7 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
         # failing essay call never holds up (or sinks) a yes/no, one batch timing out parks
         # only its own questions, and each call stays small enough to answer quickly.
         batches = []
-        for open_ended, size in ((False, 8), (True, 3)):
+        for open_ended, size in ((False, 20), (True, 5)):  # fewer calls: each carries ~14k Codex overhead
             group = [q for q in questions if (q["type"] == "textarea") == open_ended]
             batches += [(open_ended, group[i:i + size]) for i in range(0, len(group), size)]
         for open_ended, batch in batches:

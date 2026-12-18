@@ -562,6 +562,9 @@ def run_writes(tasks, writer):
 
 
 def answer_ahead_later(task):
+    import os
+    if os.environ.get("VISALY_PREPARE_AHEAD") != "1":
+        return  # minimal tokens: answering ahead costs a writer call per written job, used or not
     """A written application: its form's questions are answered next, so the
     form fills at once when the candidate opens it. Published questions where
     the platform publishes them (Greenhouse, Recruitee); the questions every

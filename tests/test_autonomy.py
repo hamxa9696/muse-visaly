@@ -45,20 +45,18 @@ class EscalationTests(unittest.TestCase):
         config["tasks"]["demo"] = "small"
         return config
 
-    def test_escalates_one_tier_after_two_invalid_answers(self):
+    def test_no_escalation_minimal_tokens(self):
         seen = []
 
         def invoker(host, tier, prompt, config):
             seen.append(tier)
-            return '{"ok": true}' if tier == "standard" else "not json"
+            return "not json"
 
-        with patch.object(hosts, "build_prompt", lambda kind, payload, errors=None: "p"):
-            value, tier = hosts.ask(
+        with patch.object(hosts, "build_prompt", lambda kind, payload, errors=None: "p"), self.assertRaises(hosts.TaskFailed):
+            hosts.ask(
                 "demo", {}, lambda r: r, host="claude", invoker=invoker, config=self.config()
             )
-        self.assertEqual(["small", "small", "standard"], seen)
-        self.assertEqual("standard", tier)
-        self.assertTrue(value["ok"])
+        self.assertEqual(["small"], seen)
 
     def test_fails_after_escalation_and_reports_limits(self):
         with patch.object(hosts, "build_prompt", lambda kind, payload, errors=None: "p"):
@@ -86,7 +84,7 @@ class EscalationTests(unittest.TestCase):
         self.assertEqual(["--model", "haiku"], claude[-2:])
         self.assertIn("dontAsk", claude)
         codex = hosts.command("codex", "top", "PROMPT", config, Path("/tmp/x"))
-        self.assertIn('model_reasoning_effort="high"', codex)
+        self.assertIn('model_reasoning_effort="medium"', codex)
         self.assertIn("read-only", codex)
         self.assertEqual("PROMPT", codex[-1])
 
@@ -276,7 +274,7 @@ class CycleTests(unittest.TestCase):
             self.folder, host="claude", settings=settings, invoker=fake, today=TODAY
         )
         self.assertEqual(0, retry["extracted"])
-        self.assertEqual(3, len(fake.calls))
+        self.assertEqual(1, len(fake.calls))  # minimal tokens: one attempt, then skipped for the day
 
 
 class OnboardingTests(unittest.TestCase):
@@ -312,7 +310,7 @@ class OnboardingTests(unittest.TestCase):
         draft = read_object(FIXTURES / "profile.json")
         fake = FakeHost({"compile_profile": ["{}", draft]})
         staged = onboard.compile_and_stage(self.folder, invoker=fake)
-        self.assertEqual([("compile_profile", "top"), ("compile_profile", "top")], fake.calls)
+        self.assertEqual([("compile_profile", "standard"), ("compile_profile", "standard")], fake.calls)
         self.assertTrue(Path(staged["review_file"]).is_file())
         report = onboard.readiness(self.folder)
         self.assertFalse(report["ready"])

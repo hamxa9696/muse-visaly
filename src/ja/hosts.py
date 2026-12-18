@@ -700,10 +700,58 @@ def ai_calls():
     return found
 
 
+CODEX_OVERHEAD_TOKENS = 14000  # measured fixed input per Codex call, tools off
+
+
+def budget_guard(host, prompt, config=None):
+    """Minimal-token guard: refuse a call whose estimated input (prompt +
+    Codex fixed overhead) breaks the per-call cap, and stop for the day
+    once recorded estimates pass the daily budget. Estimates only; the
+    ledger lives beside the call notes and holds no prompt text."""
+    config = config or routing()
+    limits = config.get("limits") or {}
+    est = estimate(prompt) + (CODEX_OVERHEAD_TOKENS if host == "codex" else 0)
+    cap = int(limits.get("max_prompt_tokens") or 0)
+    if cap and est > cap:
+        raise HostError(f"Stopped to save your writer limit: this one call would use about "
+                        f"{est:,} input tokens (cap {cap:,}). Split the work or raise "
+                        "limits.max_prompt_tokens in routing.yaml.")
+    daily = int(limits.get("daily_token_budget") or 0)
+    if daily:
+        try:
+            path = _calls() / "usage-ledger.jsonl"
+            now = time.time()
+            used = 0
+            if path.is_file():
+                for line in path.read_text("utf-8").splitlines():
+                    try:
+                        at, tokens = json.loads(line)
+                    except ValueError:
+                        continue
+                    if now - float(at) < 86400:
+                        used += int(tokens)
+            if used + est > daily:
+                raise HostError(f"Stopped to save your writer limit: about {used:,} estimated "
+                                f"tokens already used in the last day (budget {daily:,}). "
+                                "Try tomorrow or raise limits.daily_token_budget.")
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps([now, est]) + "\n")
+        except HostError:
+            raise
+        except OSError:
+            pass
+    return est
+
+
+def _cache_path(prompt):
+    return _calls() / ("cache-" + hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:24] + ".json")
+
+
 def invoke(host, tier, prompt, config=None):
     """Run one headless call and return the raw answer text."""
     if host == SESSION:
         return session_invoke(tier, prompt)
+    budget_guard(host, prompt, config)
     with calling():
         return _invoke(host, tier, prompt, config)
 
@@ -758,6 +806,7 @@ CODEX_OFF = ("apps", "browser_use", "browser_use_external", "in_app_browser", "c
 def invoke_structured(host, tier, system, prompt, schema, config=None, timeout=None):
     """One writing call with Visaly's own instructions and no tools. Returns (answer dict,
     usage) where usage holds the host's real token counts when it reports them."""
+    budget_guard(host, system + prompt, config)
     with calling():
         return _invoke_structured(host, tier, system, prompt, schema, config, timeout)
 
@@ -1063,7 +1112,9 @@ def ask(kind, payload, validate, *, host, ref=None, log=None, invoker=invoke, co
     config = config or routing()
     tiers = config["tiers"]
     start = tiers.index(config["tasks"][kind])
-    attempts = [tiers[start], tiers[start]] + tiers[start + 1 : start + 2]
+    # Minimal tokens: one attempt, salvage keeps usable answers. Only the
+    # top tier (rare, once-off) retries with the errors; never escalate.
+    attempts = [tiers[start], tiers[start]] if kind in ("compile_profile", "answer_question", "answer_question_long", "choose_option") else [tiers[start]]
     errors = None
     for attempt, tier in enumerate(attempts, 1):
         if cancelled and cancelled():
@@ -1072,7 +1123,16 @@ def ask(kind, payload, validate, *, host, ref=None, log=None, invoker=invoke, co
             progress("waiting-writer", attempt=attempt, attempts=len(attempts),
                      tier=tier, host=host)
         prompt = build_prompt(kind, payload, errors)
-        raw, host = _reached(kind, ref, host, tier, prompt, config, log, invoker)
+        cached = None
+        if errors is None and invoker is invoke:
+            try:
+                cached = json.loads(_cache_path(prompt).read_text("utf-8"))["answer"]
+            except (OSError, ValueError, KeyError, TypeError):
+                cached = None
+        if cached is not None:
+            raw = cached
+        else:
+            raw, host = _reached(kind, ref, host, tier, prompt, config, log, invoker)
         answer = raw if isinstance(raw, str) else json.dumps(raw)
         if progress:
             progress("checking", attempt=attempt, attempts=len(attempts),
@@ -1086,5 +1146,10 @@ def ask(kind, payload, validate, *, host, ref=None, log=None, invoker=invoke, co
             continue
         _log_safely(log, kind, ref, host, tier, estimate(prompt),
                     estimate(answer), "ok")
+        if cached is None and invoker is invoke:
+            try:
+                _cache_path(prompt).write_text(json.dumps({"answer": answer}), "utf-8")
+            except OSError:
+                pass
         return value, tier
     raise TaskFailed(kind, errors or "")

@@ -95,7 +95,7 @@ class ScreeningRobustnessTests(unittest.TestCase):
 
         def invoker(host, tier, prompt, config):
             calls.append(tier)
-            if tier == "small":
+            if len(calls) == 1:
                 raise hosts.HostError("crashed")
             asked = [q["key"] for q in payload_of(prompt)["questions"]]
             return json.dumps({"answers": [
@@ -107,7 +107,7 @@ class ScreeningRobustnessTests(unittest.TestCase):
         answers, report = screening.resolve(fields, self.facts, host="claude", invoker=invoker)
         self.assertEqual("I want to do this work.", answers["Why do you want this role?"])
         self.assertNotIn("Do you have experience with SQL?", answers)
-        self.assertEqual(["small", "standard"], calls)
+        self.assertEqual(["small", "small"], calls)
 
 
 class HostRobustnessTests(unittest.TestCase):

@@ -315,6 +315,16 @@ def view():
             busy.add(item["job_id"])
         now.append(row)
     live = bool(run) and run.get("status") in ("running", "waiting")
+    if live and not now and not items:
+        for code in (status.get("run") or {}).get("countries") or []:
+            for card in code.get("shortlist") or []:
+                now.append({"task_id": None, "code": "queued", "step": "read",
+                            "progress": None, "since": run.get("started_at"),
+                            "app_id": None, "vacancy_id": card.get("id"),
+                            "company": card.get("company") or "",
+                            "title": card.get("title") or "Application",
+                            "country": code.get("country"), "url": card.get("url"),
+                            "documents": []})
     for item in items:  # between two steps of a live run: the next step is about to start
         if live and item["stage"] in STEP_OF \
                 and not ({item["vacancy_id"], item["app_id"], item.get("job_id")} & busy) \
