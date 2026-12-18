@@ -2131,6 +2131,13 @@ def setup_profile():
     return firstrun.build_profile()
 
 
+@app.get("/api/setup/profile/status")
+def setup_profile_status():
+    """Lightweight build heartbeat: never probes writers/readiness,
+    so the waiting clock and stage stay truthful (Bit 76)."""
+    return {"build": firstrun.build_status()}
+
+
 @app.post("/api/setup/profile/cancel")
 def setup_profile_cancel():
     return firstrun.cancel_build()
@@ -2330,6 +2337,13 @@ def main():
                   or "Visaly could not restart the old copy.")
             raise SystemExit(2)
     import uvicorn  # noqa: PLC0415
+    try:  # Bit 77 port registry: who the newest server is
+        from .. import desktop_launch as _launch2
+        from .handoff import EXTENSION_BUILD as _build_stamp
+        _launch2.write_server_registry(url, _build_stamp,
+                                       pid=__import__("os").getpid())
+    except Exception:
+        pass
 
     print(f"Visaly is starting at {url} (keep this window open while you use it; Ctrl+C stops it).")
     if show:

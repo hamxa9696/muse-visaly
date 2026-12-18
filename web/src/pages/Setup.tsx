@@ -11,11 +11,14 @@ import { fromDrop, fromInput, send, summary, type Picked } from "../files";
  * time on a Mac or a Windows PC. Each step is saved as soon as it is done. */
 
 export type SetupStatus = {
+  server_build?: string;
   started: boolean; done: boolean; step: string | null; candidate?: string;
   system: "mac" | "windows" | "other"; writers: { codex: boolean; claude: boolean };
   build: { state: "idle" | "running" | "done" | "error"; error: string | null;
     stage?: string | null; elapsed?: number | null; host?: string | null;
-    attempt?: number | null; documents?: number | null };
+    attempt?: number | null; documents?: number | null;
+    stage_elapsed?: number | null; heartbeat_age?: number | null;
+    stale?: boolean };
   steps?: Record<string, boolean>; answers?: Record<string, any>; consent_text?: string;
   skipped?: boolean; missing?: string[]; knowledge?: "missing" | "unconfirmed" | "confirmed";
   details?: { found: Found; by: string; at?: string };
@@ -1314,7 +1317,46 @@ function ProfileStep({ status, reload, nav }:
   const [manual, setManual] = useState("");
   const [savingManual, setSavingManual] = useState(false);
   const running = status.build.state === "running";
-  useEffect(() => { if (!running) return; const t = setInterval(reload, 3000); return () => clearInterval(t); }, [running, reload]);
+  // Bit 76: the clock is client-monotonic, anchored to server truth.
+  // It starts the moment this screen shows a running build and ticks
+  // every second even if a status poll is slow or fails — never a
+  // frozen 0:00. A lightweight heartbeat endpoint (no writer probes)
+  // refreshes stage/host; full reload only on finish.
+  const [liveBuild, setLiveBuild] = useState(status.build);
+  const [pollFails, setPollFails] = useState(0);
+  const [tick, setTick] = useState(0);
+  const anchor = useRef<{ server: number; at: number } | null>(null);
+  useEffect(() => { if (!running) { anchor.current = null; return; }
+    setLiveBuild((prev) => ({ ...prev, ...status.build }));
+    const server = status.build.elapsed ?? 0;
+    if (!anchor.current || server > anchor.current.server
+        + (performance.now() - anchor.current.at) / 1000 + 2)
+      anchor.current = { server, at: performance.now() };
+  }, [running, status.build]); // eslint-disable-line
+  useEffect(() => { if (!running) return;
+    const t = setInterval(() => setTick((n) => n + 1), 500);
+    return () => clearInterval(t); }, [running]);
+  useEffect(() => { if (!running) return; let stopped = false;
+    const poll = async () => {
+      try {
+        const now = await api<{ build: SetupStatus["build"] }>(
+          "/setup/profile/status");
+        if (stopped) return;
+        setPollFails(0); setLiveBuild(now.build);
+        const server = now.build.elapsed ?? 0;
+        if (!anchor.current || server >= anchor.current.server)
+          anchor.current = { server: Math.max(server,
+            anchor.current ? anchor.current.server
+              + (performance.now() - anchor.current.at) / 1000 : server),
+            at: performance.now() };
+        if (now.build.state !== "running") reload();
+      } catch { if (!stopped) setPollFails((n) => n + 1); }
+    };
+    void poll();
+    const t = setInterval(poll, 2000);
+    return () => { stopped = true; clearInterval(t); };
+  }, [running, reload]);
+  void tick;
   const d = status.draft;
   const failed = status.build.state === "error";
   const problem = failed ? plainSetupError(status.build.error,
@@ -1356,15 +1398,18 @@ function ProfileStep({ status, reload, nav }:
     </div>
   );
   if (running) {
-    const stage = status.build.stage;
+    const build = { ...status.build, ...liveBuild };
+    const stage = build.stage;
     const stageWords = stage === "cancelling"
       ? "Stopping — waiting for the writer call to end"
       : stage === "reading-documents" || stage === "documents-ready"
       ? "Reading and sorting your documents"
       : stage === "checking"
         ? "Checking the draft against your documents"
-        : `Waiting for ${status.build.host === "codex" ? "Codex" : status.build.host === "claude" ? "Claude" : "your writer"} to analyse${status.build.documents ? ` ${status.build.documents} documents` : " your documents"}${status.build.attempt && status.build.attempt > 1 ? ` (try ${status.build.attempt})` : ""}`;
-    const elapsed = status.build.elapsed ?? 0;
+        : `Waiting for ${build.host === "codex" ? "Codex" : build.host === "claude" ? "Claude" : "your writer"} to analyse${build.documents ? ` ${build.documents} documents` : " your documents"}${build.attempt && build.attempt > 1 ? ` (try ${build.attempt})` : ""}`;
+    const elapsed = Math.floor(anchor.current
+      ? anchor.current.server + (performance.now() - anchor.current.at) / 1000
+      : (build.elapsed ?? 0));
     const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
     return (
     <>
@@ -1376,11 +1421,29 @@ function ProfileStep({ status, reload, nav }:
         One writer call is given up to 4 minutes. If it cannot finish,
         Visaly says why here and you can try again — nothing is lost,
         and your documents stay sorted either way.</p>
+      {pollFails >= 3 && (
+        <p className="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+          Visaly is not answering status checks just now, so the stage
+          above may be behind — the clock is still counting. If this
+          stays for another minute, Cancel building and try again
+          (VIS-WRITER-START).</p>)}
+      {pollFails < 3 && build.stale && (
+        <p className="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+          No heartbeat from the build for a little while. It may be
+          stuck — Cancel building and try again if the stage does not
+          move in another minute (VIS-WRITER-TIMEOUT).</p>)}
+      {pollFails < 3 && !build.stale && elapsed >= 75 && stage !== "cancelling" && (
+        <p className="mt-2 text-sm text-muted" role="status">
+          Still working — a writer call can take a few minutes. The
+          stage above updates by itself; Cancel building stops it
+          safely.</p>)}
       <StepFooter nav={nav} primaryDisabled
         primaryLabel="Building your profile…"
         secondary={(
           <button type="button" className="btn btn-ghost"
-            onClick={async () => { await save("/setup/profile/cancel", {}); reload(); }}>
+            onClick={async () => {
+              setLiveBuild((prev) => ({ ...prev, stage: "cancelling" }));
+              await save("/setup/profile/cancel", {}); reload(); }}>
             Cancel building</button>)} />
     </>); }
   if (!d) return (

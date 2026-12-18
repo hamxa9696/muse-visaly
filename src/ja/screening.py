@@ -1664,7 +1664,8 @@ def resolve(fields, facts, *, host=None, invoker=hosts.invoke, log=None, earlier
                     host=host, ref=facts.job.get("title"), log=log, invoker=invoker)
             except hosts.TaskFailed:
                 result, tier = salvage, None  # the answers that checked out still count
-            except (hosts.HostError, hosts.HostLimit):
+            except (hosts.HostError, hosts.HostLimit) as error:
+                report["ai_error"] = hosts.classify_error(error)[0]
                 # The writer timed out, crashed or is used up: the deterministic answers
                 # already found still fill the form, and these questions park with a reason
                 # instead of the whole fill breaking. Not "unknown": asked again next time.

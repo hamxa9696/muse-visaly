@@ -26,6 +26,7 @@ from . import (
     workflow,
 )
 from .db import transaction
+from .models import fallback_letter_result
 from .inputs import encode, read_object
 
 BATCH = 5
@@ -312,10 +313,22 @@ def write_letter(folder, host, invoker):
             log=log,
             invoker=invoker,
         )
-    except hosts.TaskFailed as error:
-        with transaction(folder) as connection:
-            workflow.fail(connection, task["task_id"], task["lease_id"], str(error)[:200])
-        return {"task_id": task["task_id"], "state": "parked", "reason": "TASK_FAILED:write_letter"}
+    except (hosts.TaskFailed, hosts.HostError, hosts.HostLimit) as error:
+        # Bit 76: a down writer must not mean no CV/letter. The CV
+        # model is code-built and the letter falls back to verified
+        # brief evidence (zero tokens), checked by workflow.complete
+        # exactly like a writer result; the VIS-WRITER code rides
+        # along so the desk can say why the fallback was used.
+        code, _words = hosts.classify_error(error)
+        try:
+            outcome = validate(fallback_letter_result(task["payload"]))
+        except Exception:  # noqa: BLE001 - fallback refused: park plainly
+            with transaction(folder) as connection:
+                workflow.fail(connection, task["task_id"], task["lease_id"],
+                              str(error)[:200])
+            return {"task_id": task["task_id"], "state": "parked",
+                    "reason": code}
+        return {**outcome, "tier": "fallback", "writer_error": code}
     return {**outcome, "tier": tier}
 
 
@@ -420,9 +433,13 @@ def slot(folder, *, host, settings, invoker=hosts.invoke, submitter=default_subm
             summary["parked"].append(outcome)
             continue
         summary["letters"] += 1
+        if outcome.get("writer_error") == "VIS-WRITER-LIMIT":
+            summary["limit"] = True  # fallback wrote it; still adapt
         to_write -= 1
         with transaction(folder) as connection:
             event(connection, "docs_ready", outcome["application_id"])
+        if summary["limit"]:
+            break  # fallback wrote this one; don't burn more calls
     if auto:
         for app_id in ready_to_submit(folder)[:allowed]:
             if paused(folder):

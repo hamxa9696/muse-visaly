@@ -29,7 +29,9 @@ from . import state
 FAMILIES = ("project_delivery", "business_development_sales")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _build = {"state": "idle", "error": None, "stage": None, "started": None,
-          "host": None, "attempt": None, "documents": None}
+          "host": None, "attempt": None, "documents": None,
+          "started_mono": None, "stage_started_mono": None,
+          "heartbeat_mono": None, "generation": 0}
 _cancel = threading.Event()
 _lock = threading.Lock()
 
@@ -81,8 +83,12 @@ def writer_details():
             command += " login" if name == "codex" else ""
         else:
             command = "codex login" if name == "codex" else "claude"
+        health = hosts.probe_cached(name) if path else (
+            False, "VIS-WRITER-START", f"{name} is not installed.", "")
         out[name] = {k: v for k, v in item.items() if k != "path"} | {
-            "where": _where(path), "sign_in_command": command}
+            "where": _where(path), "sign_in_command": command,
+            "health_ok": health[0], "health_code": health[1],
+            "health_words": health[2], "version": health[3]}
     try:
         out["local"] = localmodel.status()
     except Exception:  # noqa: BLE001 - never stops the page from showing
@@ -105,12 +111,36 @@ def chosen_writer(folder):
     return hosts.preferred_writer(policy.load(folder).get("writer"))
 
 
+def build_status():
+    """Cheap profile-build truth for the waiting screen (Bit 76).
+
+    The full /setup status probes writers and readiness; the clock
+    must never wait on that. Elapsed is monotonic (wall-clock changes
+    cannot freeze or rewind it), stage age and heartbeat age let the
+    page name a stall plainly instead of showing 0:00 for ever."""
+    now = time.monotonic()
+    with _lock:
+        build = dict(_build)
+    running = build.get("state") == "running"
+    def age(key):
+        value = build.get(key)
+        return round(now - value) if running and value else None
+    heartbeat_age = age("heartbeat_mono")
+    return {k: v for k, v in build.items()
+            if not k.endswith("_mono") and k != "generation"} | {
+        "elapsed": age("started_mono"),
+        "stage_elapsed": age("stage_started_mono"),
+        "heartbeat_age": heartbeat_age,
+        "stale": bool(running and heartbeat_age is not None
+                      and heartbeat_age > 15)}
+
+
 def status():
     candidate, folder = current()
-    out = {"system": "windows" if keystore.windows() else "mac" if mail.mailapp_available()
+    from .handoff import EXTENSION_BUILD
+    out = {"server_build": EXTENSION_BUILD, "system": "windows" if keystore.windows() else "mac" if mail.mailapp_available()
            else "other", "writers": writers(), "writer_details": writer_details(),
-           "build": {**_build, "elapsed": round(time.time() - _build["started"])
-                     if _build.get("started") and _build["state"] == "running" else None},
+           "build": build_status(),
            "writer": None}
     if not folder:
         return {**out, "started": False, "done": False, "step": "start"}
@@ -491,16 +521,35 @@ def build_profile(*, runner=threading.Thread, invoker=None):
         if _build["state"] == "running":
             return status()
         _cancel.clear()
+        now = time.monotonic()
         _build.update(state="running", error=None, stage="reading-documents",
                       started=time.time(), host=host, attempt=None,
-                      documents=None)
+                      documents=None, started_mono=now,
+                      stage_started_mono=now, heartbeat_mono=now,
+                      generation=_build.get("generation", 0) + 1)
+        generation = _build["generation"]
 
     def progress(stage, **detail):
         with _lock:
             if _build["state"] == "running":
-                _build.update(stage=stage,
+                now = time.monotonic()
+                if stage != _build.get("stage"):
+                    _build["stage_started_mono"] = now
+                _build.update(stage=stage, heartbeat_mono=now,
                               attempt=detail.get("attempt", _build.get("attempt")),
                               documents=detail.get("documents", _build.get("documents")))
+
+    def heartbeat():
+        # Proves the server/build thread is alive while one writer
+        # call blocks for minutes; the page compares heartbeat age
+        # with stage age to tell "writer thinking" from "stalled".
+        while True:
+            time.sleep(2)
+            with _lock:
+                if (_build["state"] != "running"
+                        or _build.get("generation") != generation):
+                    return
+                _build["heartbeat_mono"] = time.monotonic()
 
     def work():
         try:
@@ -519,6 +568,7 @@ def build_profile(*, runner=threading.Thread, invoker=None):
             _build.update(state="error", stage=None, error=_plain(error))
 
     try:
+        threading.Thread(target=heartbeat, daemon=True).start()
         runner(target=work, daemon=True).start()
     except Exception as error:  # noqa: BLE001 - thread could not start:
         with _lock:  # never leave the build claiming "running" for ever
@@ -534,7 +584,9 @@ def cancel_build():
     _cancel.set()
     with _lock:
         if _build["state"] == "running":
-            _build.update(stage="cancelling")
+            _build.update(stage="cancelling",
+                          stage_started_mono=time.monotonic(),
+                          heartbeat_mono=time.monotonic())
     return status()
 
 

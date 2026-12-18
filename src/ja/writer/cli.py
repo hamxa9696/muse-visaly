@@ -149,21 +149,46 @@ def run_batch(candidate, job_ids, provider, *, packages=None, preview_bridges=Fa
             unavailable.append({"slot": f"cloud:{host}", "attempt": "unavailable",
                                 "problems": [str(error)[:200]]})
             if n == len(order) - 1:
-                # say why the chosen writer failed, not only why its stand-in did
-                first = unavailable[0]["problems"][0]
-                if len(unavailable) > 1:
-                    raise hosts.HostError(
-                        f"{provider}: {first[:150]} (and {host} could not take over: "
-                        f"{str(error)[:90]})") from error
-                raise
+                # Bit 76: every writer down must not mean no CV/letter.
+                # Deterministic fallback from verified bank/profile:
+                # code-built CV + compose fallback letter, zero tokens,
+                # VIS-WRITER code in origins/log so the desk says why.
+                code, _words = hosts.classify_error(error)
+                results = {}
+                for data, item in zip(loaded, items):
+                    old = compose.write_letter(
+                        data["bank"], data["job"]["title"],
+                        data["job"]["company"], data["ad_text"],
+                        provider="none", model="none", drafts=1)
+                    results[item["job_id"]] = {
+                        "job": data["job"],
+                        "paragraphs": [x["text"] for x in old["paragraphs"]],
+                        "cv": item["cv"],
+                        "context": {**item["context"], "plan": item["plan"],
+                                    "stories": []},
+                        "usage": {"calls": 0},
+                        "log": [*old["log"], {"slot": "cloud:fallback",
+                                              "problems": [code]}],
+                        "fallback": code}
+                host = "fallback"
     seconds = round((time.time() - started) / len(items), 1)  # each job's share of the time
 
     def documents(data, item, package):  # each PDF is a process of its own: jobs side by side
         result = results[item["job_id"]]
         log = [*draft_log, *unavailable, *result["log"]]
         if "error" in result:
-            return {"job": item["job_id"], "error": result["error"],
-                    "tokens": result["usage"], "calls": calls}
+            # Writer answered but failed checks twice: same fallback.
+            old = compose.write_letter(
+                data["bank"], data["job"]["title"], data["job"]["company"],
+                data["ad_text"], provider="none", model="none", drafts=1)
+            result = {**result,
+                      "paragraphs": [x["text"] for x in old["paragraphs"]],
+                      "cv": item["cv"],
+                      "context": {**item["context"], "plan": item["plan"],
+                                  "stories": []},
+                      "log": [*result["log"], *old["log"]],
+                      "fallback": "VIS-WRITER-SHAPE"}
+            result.pop("error", None)
         job, profile, relocation = data["job"], data["profile"], data["relocation"]
         paragraphs = result["paragraphs"]
         letter = {"paragraphs": [{"text": text} for text in paragraphs],
@@ -171,7 +196,10 @@ def run_batch(candidate, job_ids, provider, *, packages=None, preview_bridges=Fa
         candidate_profile = {**profile, "relocation_line": relocation} if relocation else profile
         models, _brief = build_models(candidate_profile, job)
         cv = result["cv"]
-        origins = {"letter": "model", "model": host, "cv_profile": host, "cv_bullets": host,
+        origins = {"letter": "fallback" if result.get("fallback") else "model",
+                   "model": host, "cv_profile": host, "cv_bullets": host,
+                   **({"writer_error": result["fallback"]}
+                      if result.get("fallback") else {}),
                    "cv_first_look": "passes", "tokens": result["usage"],
                    "batch": len(items), "calls": calls,
                    **({"draft": "local"} if item["job_id"] in drafts else {})}

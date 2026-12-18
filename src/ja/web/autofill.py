@@ -335,7 +335,7 @@ _PLAIN_KIND = {
 _WRITER_GONE = (
     "No writer is ready to answer. Install Codex or Claude and sign in "
     "to it (Writer step), or set up the local writer there, then try "
-    "again. Nothing was changed.")
+    "again. Nothing was changed. (VIS-WRITER-START)")
 
 
 def plain_error(error, kind=None):
@@ -348,13 +348,15 @@ def plain_error(error, kind=None):
     text = re.sub(r"^The model step stopped:\s*", "", text)
     text = re.sub(r"^TASK_FAILED:[a-z_]+:\s*", "", text)
     low = text.casefold()
+    if "VIS-WRITER-" in text:
+        return text[:300]
     if "usage limit" in low or "rate limit" in low or "plan limit" in low \
             or "reached its limit" in low:
         return ("Your writer's plan has reached its limit. Try again later, "
-                "or pick the other writer in the Writer step.")
+                "or pick the other writer in the Writer step. (VIS-WRITER-LIMIT)")
     if re.search(r"log ?in|logged in|sign in|auth", low):
         return ("Your writer is not signed in. Sign in once (Writer step), "
-                "then try again.")
+                "then try again. (VIS-WRITER-AUTH)")
     if any(word in low for word in (
             "urlopen", "connection refused", "connection reset", "timed out",
             "timeout", "ollama", "mlx", "no writer", "not installed",

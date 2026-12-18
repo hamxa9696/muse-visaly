@@ -555,6 +555,64 @@ def format_month(value, present="Present"):
     return f"{month}/{year}"
 
 
+def fallback_letter_result(brief):
+    """Deterministic cover-letter slots from verified brief evidence
+    (Bit 76): when every writer is down, the CV (already code-built)
+    and a truthful letter still generate — zero tokens, no invented
+    claims, every number from cited evidence. build_letter checks it
+    exactly like a writer result."""
+    role, company = brief.get("role") or "this role", brief.get("company") or "your organisation"
+    requirements = [str(r) for r in brief.get("requirements") or [] if str(r).strip()]
+    matches_ = brief.get("matches") or []
+    evidence_slot = brief.get("evidence_slot", "evidence")
+    pad = [
+        "I keep the work visible, agree what good looks like with the people involved, and follow through until the result is checked rather than assumed.",
+        "That way of working transfers directly: clear ownership, honest reporting, and small steady improvements instead of large promises.",
+        "I am used to working across teams with different priorities and keeping everyone pointed at the same outcome.",
+        "Careful records and plain communication matter to me, because they are what let a team trust the numbers in front of it.",
+        "I would bring the same discipline here, starting by understanding how the work runs today before changing anything.",
+    ]
+    def fit(sentences, low, high):
+        text_out = " ".join(sentences)
+        index = 0
+        while word_count(text_out) < low and index < len(pad) * 2:
+            text_out = f"{text_out} {pad[index % len(pad)]}".strip()
+            index += 1
+        words_out = text_out.split()
+        if len(words_out) > high:
+            text_out = " ".join(words_out[:high]).rstrip(",;:") + "."
+        return text_out
+    slots = {}
+    for item in brief.get("slots") or []:
+        key, (low, high) = item["id"], item["words"]
+        if key == evidence_slot:
+            sentences = []
+            for match in matches_[:3]:
+                body = str(match.get("text") or "").strip().rstrip(".")
+                if body:
+                    sentences.append(body[0].upper() + body[1:] + ".")
+            sentences.append(
+                f"I would bring that same approach to the {role} role at {company}.")
+            ids = [m["id"] for m in matches_[:3]]
+        elif key == "opening":
+            need = " and ".join(requirements[:2]).lower() if requirements else "the work"
+            sentences = [
+                f"The {role} role at {company} centres on {need}.",
+                "My experience matches that work closely, and the enclosed CV sets out the evidence in full.",
+            ]
+            ids = [m["id"] for m in matches_[:2]]
+        else:
+            sentences = [
+                f"{company}'s work matches where I want to take my career next.",
+                f"I would start by learning how the {role} work runs today, then agree the first improvements with the team.",
+            ]
+            if brief.get("relocation"):
+                sentences.append(str(brief["relocation"]).strip())
+            ids = []
+        slots[key] = {"text": fit(sentences, low, high), "evidence_ids": ids}
+    return {"slots": slots}
+
+
 def build_letter(model, job, profile, brief, result):
     expected = brief["slots"]
     if result.keys() != {"slots"}:

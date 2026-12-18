@@ -334,6 +334,55 @@ class FreshJourneyTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_profile_timer_advances_with_slow_writer(self):
+        """Bit 76 live screenshot: Waiting… 0:00 never moved. Server
+        status stays at elapsed 0 (slow writer); the client clock
+        must still advance 0:00 -> 0:02 -> 0:05."""
+        from playwright.sync_api import sync_playwright
+
+        build = {"state": "running", "error": None, "stage": "writing",
+                 "elapsed": 0, "stage_elapsed": 0, "heartbeat_age": 0,
+                 "stale": False, "host": "codex", "documents": 3,
+                 "attempt": 1}
+        with sync_playwright() as play:
+            browser = play.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                shots = Path(os.environ.get(
+                    "JA_JOURNEY_SHOTS", "/tmp/visaly-journey-shots"))
+                shots.mkdir(parents=True, exist_ok=True)
+                status = _api("/api/setup")
+                status.update({
+                    "started": True, "step": "profile", "done": False,
+                    "skipped": False, "draft": None, "build": build,
+                    "steps": {"documents": True, "answers": True,
+                              "writer": True, "profile": False,
+                              "knowledge": False, "sending": False}})
+                page.route("**/api/setup", lambda route: route.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps(status)))
+                page.route("**/api/setup/profile/status",
+                           lambda route: route.fulfill(
+                               status=200, content_type="application/json",
+                               body=json.dumps({"build": build})))
+                page.goto(BASE)
+                page.wait_for_selector("text=Welcome to Visaly",
+                                       timeout=20000)
+                page.get_by_role(
+                    "button", name="Your details", exact=True).click()
+                page.wait_for_selector(
+                    "text=Waiting for Codex to analyse 3 documents",
+                    timeout=15000)
+                page.screenshot(path=str(shots / "profile-timer-0.png"))
+                page.wait_for_selector("text=0:02", timeout=6000)
+                page.screenshot(path=str(shots / "profile-timer-2.png"))
+                page.wait_for_selector("text=0:05", timeout=6000)
+                page.screenshot(path=str(shots / "profile-timer-5.png"))
+                self.assertTrue(page.get_by_role(
+                    "button", name="Cancel building").is_visible())
+            finally:
+                browser.close()
+
     def test_pairing_code_old_hello_empty_extension_and_copy(self):
         """Exact live screenshots: guide paired-before, extension empty.
 

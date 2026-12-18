@@ -977,6 +977,24 @@ def probe(host, timeout=10):
     return (True, "VIS-WRITER-OK", f"{host} runs ({version}).", version)
 
 
+_probe_cache = {}
+
+
+def probe_cached(host, ttl=300):
+    """Health for status pages (Bit 76): cached --version probe.
+    Deliberately NOT a tiny generation — every Codex call carries
+    ~14k fixed overhead tokens, so generation probes would burn the
+    limit they measure. Sign-in state + last real call outcome are
+    the truthful free signals."""
+    import time as _time
+    hit = _probe_cache.get(host)
+    if hit and _time.monotonic() - hit[0] < ttl:
+        return hit[1]
+    result = probe(host, timeout=5)
+    _probe_cache[host] = (_time.monotonic(), result)
+    return result
+
+
 def invoke(host, tier, prompt, config=None):
     """Run one headless call and return the raw answer text."""
     if host == SESSION:

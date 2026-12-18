@@ -451,6 +451,104 @@ def _ensure_current_server_one(url=None, starter=None, log_file=None,
 
 ALTERNATE_PORTS = tuple(range(8767, 8777))
 
+# --- Bit 77: one server, newest proven, stale own cleaned up -------
+# Live: three servers (builds 51/69/75 on 8799/…/8768); the UI talked
+# to the build-51 server, which predates writer/elapsed fields, so
+# the profile clock sat at 0:00. Spare-port fallback created new
+# servers without ever retiring stale own ones. Now launch scans
+# the usual + spare numbers, adopts the newest proven own server,
+# and stops older verified-own servers — never foreign, never one
+# with a writer child still working.
+
+def server_registry_path():
+    from . import extension_place
+    return extension_place._record_root(None) / "server-registry.json"
+
+
+def write_server_registry(url, build, pid=None):
+    try:
+        from urllib.parse import urlparse
+        path = server_registry_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "url": url, "port": urlparse(url).port, "build": build,
+            "pid": pid, "root_hash": root_hash(),
+            "updated": datetime.now(timezone.utc).isoformat(
+                timespec="seconds")}), "utf-8")
+    except Exception:
+        pass
+
+
+def child_commands(pid, platform=None, runner=None):
+    platform = platform or sys.platform
+    if platform == "win32":
+        out = _run_text(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-CimInstance Win32_Process -Filter "
+             f"'ParentProcessId = {int(pid)}' | "
+             "ForEach-Object { $_.CommandLine }"], runner)
+        return [line for line in out.splitlines() if line.strip()]
+    out = _run_text(["pgrep", "-P", str(int(pid))], runner)
+    return [process_command(int(child), platform, runner)
+            for child in out.split() if child.strip().isdigit()]
+
+
+def _writer_busy(commands):
+    return any(re.search(r"\b(codex|claude)\b", str(c).lower())
+               for c in commands or [])
+
+
+def cleanup_stale_servers(keep_port, probe_url=None, pids_fn=None,
+                          command_fn=None, stopper=None,
+                          force_stopper=None, platform=None, root=None,
+                          children_fn=None, sleeper=None,
+                          ports=None):
+    """Stop verified-own Visaly servers on scanned ports except
+    keep_port. Foreign/unverified/busy-writer servers are left
+    alone and named in the result."""
+    stopped, busy, kept = [], [], []
+    sleeper = sleeper or time.sleep
+    for port in ports or (8765, *ALTERNATE_PORTS):
+        if port == keep_port:
+            continue
+        url = f"http://127.0.0.1:{port}"
+        seen = (probe_url(url) if probe_url else probe_server(url))
+        if seen.get("state") not in ("stale", "current"):
+            continue
+        if seen.get("foreign_visaly"):
+            kept.append(port)
+            continue
+        pids = (pids_fn or (lambda p: listener_pids(p, platform)))(port)
+        own = [pid for pid in pids if is_own_server(
+            (command_fn or (lambda p: process_command(p, platform)))(pid),
+            root)]
+        if not pids or len(own) != len(pids):
+            kept.append(port)
+            continue
+        children = []
+        for pid in own:
+            children += (children_fn(pid) if children_fn
+                         else child_commands(pid, platform))
+        if _writer_busy(children):
+            busy.append(port)
+            continue
+        for pid in own:
+            (stopper or (lambda p: stop_pid(p, platform)))(pid)
+        for _ in range(20):
+            if (probe_url(url) if probe_url
+                    else probe_server(url)).get("state") == "down":
+                break
+            sleeper(0.25)
+        else:
+            for pid in own:
+                (force_stopper or
+                 (lambda p: force_stop_pid(p, platform)))(pid)
+        stopped.append(port)
+    return {"stopped_ports": stopped, "busy_ports": busy,
+            "kept_ports": kept}
+
+
+
 
 def _ensure_current_server_locked(url=None, starter=None, log_file=None,
                           wait_seconds=15, sleeper=None, probe=None,
@@ -470,6 +568,47 @@ def _ensure_current_server_locked(url=None, starter=None, log_file=None,
     from urllib.parse import urlparse, urlunparse
 
     url = (url or dashboard_url()).rstrip("/")
+    # Bit 77 scan-adopt-cleanup (skipped for injected single probes):
+    # newest proven own server wins wherever it answers; older
+    # verified-own servers are retired so no UI can talk to them.
+    if probe is None:
+        from urllib.parse import urlparse as _parse
+        primary_port = _parse(url).port or 8765
+        scan_ports = [primary_port] + [p for p in ALTERNATE_PORTS
+                                       if p != primary_port]
+        probes = {}
+        for port in scan_ports:
+            candidate = f"http://127.0.0.1:{port}"
+            probes[port] = (probe_url(candidate) if probe_url
+                            else probe_server(candidate))
+        current = [(port, seen) for port, seen in probes.items()
+                   if seen.get("state") == "current"
+                   and not seen.get("foreign_visaly")]
+        if current:
+            current.sort(key=lambda item: (
+                _build_number(item[1].get("build")) or (0, 0),
+                item[0] == primary_port), reverse=True)
+            keep_port, keep = current[0]
+            cleanup = cleanup_stale_servers(
+                keep_port, probe_url=probe_url, pids_fn=pids_fn,
+                command_fn=command_fn, stopper=stopper,
+                force_stopper=force_stopper, platform=platform,
+                root=root, sleeper=sleeper, ports=scan_ports)
+            keep_url = f"http://127.0.0.1:{keep_port}"
+            write_server_registry(keep_url, keep.get("build"))
+            return {"server_ready": True, "started_server": False,
+                    "restarted_stale": bool(cleanup["stopped_ports"]),
+                    "build": keep.get("build"),
+                    "expected": keep.get("expected"),
+                    "state": "current", "url": keep_url,
+                    "port": keep_port,
+                    **({"alternate_port": keep_port,
+                        "moved_from_port": primary_port}
+                       if keep_port != primary_port else {}),
+                    "cleanup": cleanup,
+                    "provenance": {"root": str(Path(root) if root
+                                               else repo_root()),
+                                   "executable": sys.executable}}
     primary_probe = probe or ((lambda: probe_url(url))
                               if probe_url else None)
     primary = _ensure_current_server_one(
@@ -479,6 +618,8 @@ def _ensure_current_server_locked(url=None, starter=None, log_file=None,
         force_stopper=force_stopper, platform=platform, root=root,
         start_if_down=start_if_down)
     if primary.get("server_ready"):
+        write_server_registry(primary.get("url") or url,
+                              primary.get("build"))
         return primary
     if primary.get("state") == "down" and not start_if_down:
         return primary
@@ -506,6 +647,7 @@ def _ensure_current_server_locked(url=None, starter=None, log_file=None,
             force_stopper=force_stopper, platform=platform, root=root,
             start_if_down=True)
         if alt.get("server_ready"):
+            write_server_registry(alt.get("url"), alt.get("build"))
             alt["alternate_port"] = port
             alt["moved_from_port"] = primary_port
             alt["primary_error"] = primary.get("error")
