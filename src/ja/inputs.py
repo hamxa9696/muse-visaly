@@ -101,6 +101,17 @@ def validate_claim(claim, evidence, *, where):
 
 
 def compile_profile(raw, source_dir):
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(
+            "The writer returned an empty profile. Add a CV that shows a job "
+            "title, company and dates, plus one thing you achieved there, "
+            "then try again — or type one role and one achievement yourself.")
+    if not isinstance(raw.get("evidence"), list) or not raw["evidence"]:
+        raise ValueError(
+            "The writer found no job role or achievement in your documents. "
+            "Add a CV that shows a job title, company and dates, plus one "
+            "thing you achieved there, then try again — or type one role "
+            "and one achievement yourself.")
     evidence = {}
     source_files = {}
     for key, item in records(raw.get("evidence"), "Evidence").items():
@@ -197,8 +208,25 @@ def compile_profile(raw, source_dir):
 
     roles = {key for key, entry in evidence.items() if entry["type"] == "role"}
     achievements = {key: entry for key, entry in evidence.items() if entry["type"] == "achievement"}
-    if not roles or not achievements:
-        raise ValueError("A profile needs a role and at least one achievement.")
+    if not roles and not achievements:
+        raise ValueError(
+            "A profile needs a role and at least one achievement, and the "
+            "writer found neither in your documents. Add a CV that shows a "
+            "job title, company and dates, plus one thing you achieved "
+            "there, then try again — or type one role and one achievement "
+            "yourself.")
+    if not roles:
+        raise ValueError(
+            "A profile needs a role and at least one achievement, and the "
+            "writer found no job role in your documents. Add a CV that "
+            "shows a job title, company and dates, then try again — or "
+            "type one role and one achievement yourself.")
+    if not achievements:
+        raise ValueError(
+            "A profile needs a role and at least one achievement, and the "
+            "writer found no achievement in your documents. Add a CV with "
+            "a bullet about something you did or improved in a job, then "
+            "try again — or type one role and one achievement yourself.")
     if any(
         item["parent_id"] not in roles
         for item in evidence.values()
@@ -206,6 +234,10 @@ def compile_profile(raw, source_dir):
     ):
         raise ValueError("Every achievement or promotion must reference a role.")
 
+    if not isinstance(raw.get("positionings"), list) or not raw["positionings"]:
+        raise ValueError(
+            "The writer did not say which job titles your profile is for. "
+            "Try again, or type one role and one achievement yourself.")
     positionings = []
     for key, item in records(raw.get("positionings"), "Positionings").items():
         titles = strings(item.get("titles"), f"{key} titles", limit=8)

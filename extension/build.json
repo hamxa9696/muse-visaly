@@ -1,5 +1,5 @@
 {
- "build": "bit58-1",
+ "build": "bit59-1",
  "sources": {
   "agent.js": "0c014acf7d4164b43bc38d21f0a241d1221e60ab05427d61618d5bbf3f5cd2d8",
   "fill.js": "e1b8a8268bc5d88054180c4cbc79a1cf67d6de66c03e32e1c18b79c14259acdd",

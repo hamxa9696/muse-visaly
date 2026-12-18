@@ -94,7 +94,23 @@ class HostPending(RuntimeError):
 
 
 class TaskFailed(RuntimeError):
-    """Every tier returned an invalid result."""
+    """Every tier returned an invalid result.
+
+    The machine code (``TASK_FAILED:<kind>``) stays available as ``.code``
+    for logs and parked-task reasons, but it is never the message: a person
+    who sees this error reads plain words about what could not be used.
+    Callers that know the recovery step catch this and say that instead;
+    ``.kind`` and ``.detail`` carry what they need to tell cases apart.
+    """
+
+    def __init__(self, kind, detail=""):
+        self.kind = str(kind or "task")
+        self.detail = str(detail or "").strip()
+        self.code = f"TASK_FAILED:{self.kind}"
+        message = "The writer's answer could not be used."
+        if self.detail:
+            message = f"{message} {self.detail}"
+        super().__init__(message[:600])
 
 
 KNOWN_PATHS = {  # apps that bundle the CLI without putting it on PATH
@@ -1058,4 +1074,4 @@ def ask(kind, payload, validate, *, host, ref=None, log=None, invoker=invoke, co
         _log_safely(log, kind, ref, host, tier, estimate(prompt),
                     estimate(answer), "ok")
         return value, tier
-    raise TaskFailed(f"TASK_FAILED:{kind}: {errors}")
+    raise TaskFailed(kind, errors or "")

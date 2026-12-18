@@ -209,55 +209,381 @@ def source_priority(path):
     return rank, name
 
 
+def _answers_data(folder: Path) -> dict:
+    try:
+        data = json.loads((workspace(folder) / ANSWERS_FILE).read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+_MANUAL_HINT = "or type one role and one achievement yourself"
+
+
 def compile_payload(folder: Path) -> dict:
     target = workspace(folder)
     answers_path = target / ANSWERS_FILE
     if not answers_path.is_file():
-        raise ValueError("Record onboarding answers first: ja onboard answers FILE.")
+        raise ValueError(
+            "Save your goals and answers first (countries, roles, "
+            "languages), then build your profile.")
     sources, budget = {}, TOTAL_CHARS
-    for extracted in sorted(target.parent.glob("*.txt"), key=source_priority):
+    extracted_files = sorted(target.parent.glob("*.txt"), key=source_priority)
+    for extracted in extracted_files:
         name = extracted.name[: -len(".txt")]
-        content = extracted.read_text("utf-8")[: min(PER_SOURCE_CHARS, budget)]
-        if content:
+        try:
+            content = extracted.read_text("utf-8")[: min(PER_SOURCE_CHARS, budget)]
+        except OSError:
+            continue
+        if content.strip():
             sources[name] = content
             budget -= len(content)
         if budget <= 0:
             break
     if not sources:
-        raise ValueError("Ingest the candidate's documents first: ja onboard ingest DIR.")
+        # No documents at all is a different next step from documents
+        # Visaly could not read any words from (Bit 59).
+        uploaded = [p for p in target.iterdir()
+                    if p.is_file() and p.name != ANSWERS_FILE] \
+            if target.is_dir() else []
+        if uploaded or extracted_files:
+            raise ValueError(
+                "Visaly could not read any words from your documents. "
+                "Add a CV as a PDF or Word file with selectable text "
+                f"(not a photo or scan), then try again — {_MANUAL_HINT}.")
+        raise ValueError(
+            "Add your documents first — at least your CV, showing a job "
+            "title, company and dates plus one thing you achieved there "
+            f"— then build your profile, {_MANUAL_HINT}.")
     sources[ANSWERS_FILE] = answers_path.read_text("utf-8")
     example = json.loads((skill_root() / "references/profile-example.json").read_text("utf-8"))
-    return {"sources": sources, "answers": json.loads(sources[ANSWERS_FILE]), "example": example}
+    try:
+        answers = json.loads(sources[ANSWERS_FILE])
+    except ValueError:
+        answers = {}
+    return {"sources": sources,
+            "answers": answers if isinstance(answers, dict) else {},
+            "example": example}
+
+
+_MONTHS = {name: index for index, name in enumerate(
+    ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep",
+     "oct", "nov", "dec"), 1)}
+
+
+def _month_value(value):
+    """A role date as YYYY-MM from "2021", "2021-06-15" or "Jun 2021"."""
+    text = str(value or "").strip()
+    if re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", text):
+        return text
+    if re.fullmatch(r"\d{4}", text):
+        return f"{text}-01"
+    match = re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])-\d{2}", text)
+    if match:
+        return f"{match.group(1)}-{match.group(2)}"
+    match = re.fullmatch(r"([A-Za-z]{3,9})\.?\s+(\d{4})", text)
+    if match and match.group(1)[:3].casefold() in _MONTHS:
+        return f"{match.group(2)}-{_MONTHS[match.group(1)[:3].casefold()]:02d}"
+    return text
+
+
+def repair_draft(result, folder: Path, answers=None):
+    """A writer draft with the mechanical gaps filled from the candidate's
+    own answers and documents (Bit 59): name/contact/city/languages they
+    already gave, a source named by path or with a .txt suffix, "present"
+    as an end date, a year-only start, an achievement's missing bullet,
+    parent (when there is one role) or skills, and positionings built
+    from the role titles when the writer left them out. Nothing factual
+    is invented; what is still missing fails validation in plain words."""
+    if not isinstance(result, dict):
+        return result
+    import copy  # noqa: PLC0415
+
+    draft = copy.deepcopy(result)
+    answers = answers if isinstance(answers, dict) else _answers_data(folder)
+    if not str(draft.get("name") or "").strip() and answers.get("name"):
+        draft["name"] = answers["name"]
+    contact = draft.get("contact")
+    if not isinstance(contact, list) or not [c for c in contact
+                                             if isinstance(c, str) and c.strip()]:
+        given = [answers.get(key) for key in ("city", "email", "phone", "linkedin")]
+        draft["contact"] = [str(c).strip() for c in given
+                            if isinstance(c, str) and c.strip()][:5] \
+            or ([str(answers["email"])] if answers.get("email") else [])
+    if not str(draft.get("city") or "").strip() and answers.get("city"):
+        draft["city"] = answers["city"]
+    for candidate in (draft.get("languages"), answers.get("languages")):
+        if isinstance(candidate, dict) and candidate:
+            try:
+                draft["languages"] = language_levels(candidate, "Languages")
+                break
+            except (TypeError, ValueError):
+                continue
+    else:
+        draft.pop("languages", None)
+    source_dir = workspace(folder)
+    evidence = draft.get("evidence")
+    if isinstance(evidence, list):
+        roles = [item for item in evidence if isinstance(item, dict)
+                 and item.get("type") == "role" and item.get("id")]
+        for item in evidence:
+            if not isinstance(item, dict):
+                continue
+            source = str(item.get("source") or "").strip()
+            if source:
+                name = Path(source.replace("\\", "/")).name
+                for candidate in (name, name[:-4] if name.endswith(".txt")
+                                  else name + ".txt"):
+                    if (source_dir / candidate).is_file():
+                        item["source"] = candidate
+                        break
+                else:
+                    item["source"] = name
+            if not str(item.get("description") or "").strip():
+                item["description"] = str(
+                    item.get("bullet") or item.get("title") or "").strip()
+            if not str(item.get("source_span") or "").strip():
+                item["source_span"] = str(item.get("description")
+                                          or "Document")[:160]
+            if item.get("type") == "role":
+                item["start"] = _month_value(item.get("start"))
+                end = item.get("end")
+                if isinstance(end, str) and end.strip().casefold() in (
+                        "", "present", "current", "now", "ongoing"):
+                    item["end"] = None
+                elif end is not None:
+                    item["end"] = _month_value(end)
+            if item.get("type") == "achievement":
+                if not str(item.get("bullet") or "").strip():
+                    item["bullet"] = str(item.get("description") or "").strip()
+                if item.get("parent_id") not in {r["id"] for r in roles} \
+                        and len(roles) == 1:
+                    item["parent_id"] = roles[0]["id"]
+                skills = item.get("skills")
+                if not isinstance(skills, list) or not [
+                        s for s in skills if isinstance(s, str) and s.strip()]:
+                    item["skills"] = ["Professional experience"]
+        positionings = draft.get("positionings")
+        achievements = [item for item in evidence if isinstance(item, dict)
+                        and item.get("type") == "achievement" and item.get("id")]
+        if roles and achievements and (
+                not isinstance(positionings, list) or not positionings):
+            titles = list(dict.fromkeys(
+                str(r["title"]).strip() for r in roles
+                if str(r.get("title") or "").strip()))[:8]
+            first = roles[0]
+            summary = (f"{first.get('title')} at {first.get('company')}."
+                       if first.get("title") and first.get("company")
+                       else str(achievements[0].get("bullet") or "")[:400])
+            draft["positionings"] = [{
+                "id": "POS-1", "titles": titles or ["Professional"],
+                "summaries": [{"id": "SUM-1", "text": summary,
+                               "evidence_ids": [first["id"]]
+                               + [a["id"] for a in achievements[:3]]}]}]
+    if not isinstance(draft.get("synonyms"), dict):
+        draft.pop("synonyms", None)
+    return draft
+
+
+def plain_profile_error(error, last_raw=None):
+    """A profile-build failure as a plain recovery step (Bit 59): no
+    documents, an empty writer answer, a draft with no role/achievement
+    and an uncheckable draft are told apart; TASK_FAILED never shows."""
+    if isinstance(error, hosts.HostLimit):
+        return ("Your writer's plan has reached its limit. Try again "
+                "later, or pick the other writer in the Writer step.")
+    detail = getattr(error, "detail", "") or str(error or "")
+    detail = re.sub(r"^TASK_FAILED:[a-z_]+:\s*", "", detail.strip())
+    low = detail.casefold()
+    if re.search(r"log ?in|logged in|sign in|auth", low):
+        return ("Your writer is not signed in. Sign in once (Writer "
+                "step), then build your profile again.")
+    if any(word in low for word in (
+            "not installed", "neither the claude nor the codex",
+            "urlopen", "connection refused", "timed out", "timeout")):
+        return ("No writer is ready to build your profile. Install Codex "
+                "or Claude and sign in to it (Writer step), then try "
+                f"again — {_MANUAL_HINT}.")
+    if last_raw is not None and (
+            not isinstance(last_raw, dict) or not last_raw
+            or not last_raw.get("evidence")):
+        return ("The writer returned an empty profile — it found no job "
+                "role or achievement in your documents. Add a CV that "
+                "shows a job title, company and dates, plus one thing "
+                f"you achieved there, then try again — {_MANUAL_HINT}.")
+    # the plain messages inputs.compile_profile already writes
+    if "type one role and one achievement" in low:
+        return detail[:400]
+    if "role" in low and "achievement" in low:
+        return ("A profile needs a role and at least one achievement, "
+                "and the writer could not find both in your documents. "
+                "Add a CV that shows a job title, company and dates, "
+                f"plus one thing you achieved there — {_MANUAL_HINT}.")
+    return ("The writer's profile draft could not be checked against "
+            "your documents, so nothing was saved. Add a clearer CV "
+            "(job title, company, dates and achievement bullets) and "
+            f"try again — {_MANUAL_HINT}.")
 
 
 def compile_and_stage(folder: Path, *, host=None, invoker=hosts.invoke) -> dict:
-    """Ask the top tier to draft the profile once, validate it in code, and stage it for review."""
+    """Ask the top tier to draft the profile once, validate it in code, and stage it for review.
+
+    Failures leave as plain ValueErrors with the recovery step (Bit 59);
+    the raw TASK_FAILED code never reaches setup status or the page."""
     payload = compile_payload(folder)
     source_dir = workspace(folder)
     settings = policy.load(folder)
     host = host or settings.get("host", "auto")
-    host = (
-        hosts.detect_host(host)
-        if invoker is hosts.invoke
-        else ("claude" if host == "auto" else host)
-    )
+    try:
+        host = (
+            hosts.detect_host(host)
+            if invoker is hosts.invoke
+            else ("claude" if host == "auto" else host)
+        )
+    except hosts.HostError as error:
+        raise ValueError(plain_profile_error(error)) from None
+    captured = {}
 
     def validate(result):
-        compile_profile(result, source_dir.resolve())
-        return result
+        captured["raw"] = result
+        repaired = repair_draft(result, folder, payload.get("answers") or None)
+        compile_profile(repaired, source_dir.resolve())
+        return repaired
 
     def log(kind, ref, host_name, tier, est_in, est_out, outcome):
         with transaction(folder, create=True) as connection:
             hosts.record(connection, kind, ref, host_name, tier, est_in, est_out, outcome)
 
-    draft, tier = hosts.ask(
-        "compile_profile", payload, validate, host=host, ref="onboarding", log=log, invoker=invoker
-    )
+    try:
+        draft, tier = hosts.ask(
+            "compile_profile", payload, validate, host=host,
+            ref="onboarding", log=log, invoker=invoker
+        )
+    except (hosts.TaskFailed, hosts.HostError, hosts.HostLimit) as error:
+        raise ValueError(
+            plain_profile_error(error, captured.get("raw"))) from None
     draft_path = folder / "onboarding" / "profile-draft.json"
+    draft_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     draft_path.write_text(json.dumps(draft, ensure_ascii=False, indent=2) + "\n", "utf-8")
+    try:
+        with transaction(folder, create=True) as connection:
+            staged = workflow.stage(connection, folder, draft_path, source_dir)
+    except (ValueError, TypeError) as error:
+        raise ValueError(plain_profile_error(error, draft)) from None
+    return {**staged, "tier": tier, "next": "Review the file, then: ja candidate confirm --digest"}
+
+
+def manual_profile(folder: Path, body) -> dict:
+    """Stage a profile from one role and one achievement typed by hand
+    (Bit 59) — the recovery path when documents or the writer fail.
+    The typed words are saved as their own source document, so the
+    profile is checked exactly like a writer draft, then shown for
+    confirmation the same way."""
+    body = body if isinstance(body, dict) else {}
+    answers = _answers_data(folder)
+
+    def given(key, fallback=""):
+        value = body.get(key)
+        return " ".join(value.split()) if isinstance(value, str) \
+            and value.strip() else fallback
+
+    title = given("title") or given("role")
+    company = given("company")
+    achievement = given("achievement") or given("bullet")
+    if not title:
+        raise ValueError("Write your job title, for example Project Manager.")
+    if not company:
+        raise ValueError("Write the company or organisation you worked at.")
+    if not achievement:
+        raise ValueError(
+            "Write one thing you achieved in that job, for example "
+            "“Cut reporting time by 24% by automating the weekly report”.")
+    if len(achievement) > 340:
+        raise ValueError("Keep the achievement to one or two short "
+                         "sentences (340 characters at most).")
+    city = given("city", str(answers.get("city") or ""))
+    if not city:
+        raise ValueError("Write the city where that job was based.")
+    start = _month_value(given("start"))
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", start):
+        raise ValueError("Write when the job started, like 2021-06.")
+    end_raw = given("end")
+    end = None if end_raw.casefold() in ("", "present", "current", "now") \
+        else _month_value(end_raw)
+    if end is not None and (not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", end)
+                            or end < start):
+        raise ValueError("Write when the job ended, like 2023-04, or "
+                         "leave it empty if you still work there.")
+    name = given("name", str(answers.get("name") or ""))
+    email = given("email", str(answers.get("email") or ""))
+    if not name:
+        raise ValueError("Write your name first.")
+    if not email:
+        raise ValueError("Write your email first.")
+    skills_raw = body.get("skills")
+    if isinstance(skills_raw, str):
+        skills_raw = re.split(r"[,;\n]", skills_raw)
+    skills = list(dict.fromkeys(
+        " ".join(s.split())[:100] for s in skills_raw
+        if isinstance(s, str) and s.strip()))[:8] \
+        if isinstance(skills_raw, list) else []
+    if not skills:
+        skills = ["Professional experience"]
+    source_dir = workspace(folder)
+    source_name = "manual-profile.txt"
+    (source_dir / source_name).write_text(
+        f"{name}\n{title} at {company}, {city}, {start} to "
+        f"{end or 'present'}.\n- {achievement}\nSkills: "
+        f"{', '.join(skills)}\n", "utf-8")
+    contact = list(dict.fromkeys(
+        c for c in (city, email, given("phone", str(answers.get("phone") or "")),
+                    given("linkedin", str(answers.get("linkedin") or "")))
+        if c))[:5]
+    draft = {
+        "name": name[:100], "contact": contact, "city": city[:100],
+        "evidence": [
+            {"id": "EV-ROLE-001", "type": "role", "title": title[:100],
+             "company": company[:100], "city": city[:100], "start": start,
+             "end": end,
+             "description": f"{title} at {company} in {city}."[:350],
+             "source": source_name, "source_span": "Typed by hand"},
+            {"id": "EV-ACH-001", "type": "achievement",
+             "parent_id": "EV-ROLE-001", "description": achievement,
+             "bullet": achievement, "skills": skills,
+             "source": source_name, "source_span": "Typed by hand"}],
+        "positionings": [{
+            "id": "POS-1", "titles": [title[:100]],
+            "summaries": [{"id": "SUM-1",
+                           "text": given("summary")[:400]
+                           or f"{title} at {company}.",
+                           "evidence_ids": ["EV-ROLE-001", "EV-ACH-001"]}]}],
+        "synonyms": {}}
+    if isinstance(answers.get("languages"), dict) and answers["languages"]:
+        try:
+            draft["languages"] = language_levels(answers["languages"],
+                                                 "Languages")
+        except (TypeError, ValueError):
+            pass  # a bad saved level never blocks the typed profile
+    try:
+        compile_profile(draft, source_dir.resolve())
+    except (ValueError, TypeError):
+        # a summary whose numbers are not in the achievement: fall back
+        # to the plain title line rather than refusing the whole profile
+        draft["positionings"][0]["summaries"][0]["text"] = \
+            f"{title} at {company}."
+        try:
+            compile_profile(draft, source_dir.resolve())
+        except (ValueError, TypeError) as error:
+            raise ValueError(plain_profile_error(error, draft)) from None
+    draft_path = folder / "onboarding" / "profile-draft.json"
+    draft_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    draft_path.write_text(json.dumps(draft, ensure_ascii=False, indent=2) + "\n",
+                          "utf-8")
     with transaction(folder, create=True) as connection:
         staged = workflow.stage(connection, folder, draft_path, source_dir)
-    return {**staged, "tier": tier, "next": "Review the file, then: ja candidate confirm --digest"}
+    (folder / "onboarding" / "staged.json").write_text(
+        json.dumps({"digest": staged["digest"]}), "utf-8")
+    return {**staged, "manual": True}
 
 
 def readiness(folder: Path) -> dict:

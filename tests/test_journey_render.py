@@ -64,6 +64,7 @@ class FreshJourneyTests(unittest.TestCase):
     def assertPlain(self, page):
         body = page.inner_text("body")
         self.assertNotIn("[object Object]", body)
+        self.assertNotIn("TASK_FAILED", body)
         self.assertNotIn("undefined", body.split("Visaly")[0][-200:])
 
     def test_fresh_journey_details_continue_and_plain_errors(self):
@@ -104,7 +105,9 @@ class FreshJourneyTests(unittest.TestCase):
                 page.get_by_label("Full name, as on your CV").fill("Alex Example")
                 page.get_by_label("Email address you apply with").fill(
                     "alex@example.com")
-                page.get_by_role("button", name="Continue", exact=True).click()
+                # Continue names the next section (Bit 59).
+                page.get_by_role(
+                    "button", name="Continue to Documents").click()
                 page.wait_for_selector(
                     "text=Write the email address you apply with.",
                     timeout=10000)
@@ -112,17 +115,73 @@ class FreshJourneyTests(unittest.TestCase):
                 page.unroute("**/api/setup/start")
 
                 # Real Continue: name/email saves and moves to Documents.
-                page.get_by_role("button", name="Continue", exact=True).click()
+                page.get_by_role(
+                    "button", name="Continue to Documents").click()
                 page.wait_for_selector("text=Your documents", timeout=15000)
                 shot("documents")
 
-                # Upload a CV and continue to Goals.
+                # Four optional slots, each with its own proof; the
+                # summary says what is missing and what it costs, and
+                # Continue is available even with nothing uploaded.
+                for slot in ("Your CV", "Cover letters", "Certificates",
+                             "Other documents"):
+                    self.assertTrue(page.get_by_role(
+                        "heading", name=slot, exact=True).is_visible(), slot)
+                self.assertIn("No CV yet", page.inner_text("body"))
+                cont = page.get_by_role(
+                    "button", name="Continue to Goals without a CV")
+                self.assertTrue(cont.is_enabled())
+                # One sticky footer: Back bottom-left, Continue
+                # bottom-right, on every Your-details screen.
+                geo = page.evaluate("""() => {
+                  const footer = document.querySelector('.setup-footer');
+                  const btns = [...footer.querySelectorAll('button')]
+                    .map(b => { const r = b.getBoundingClientRect();
+                      return {t: b.innerText, x: r.x, right: r.right}; });
+                  return {btns, right: footer.getBoundingClientRect().right,
+                    pos: getComputedStyle(footer).position}; }""")
+                self.assertEqual(geo["pos"], "sticky")
+                self.assertIn("Back to You", geo["btns"][0]["t"])
+                self.assertLess(geo["btns"][0]["x"], geo["btns"][-1]["x"])
+                self.assertLess(abs(geo["btns"][-1]["right"]
+                                    - geo["right"]), 24)
+                page.get_by_role(
+                    "button", name="Skip Cover letters").click()
+                page.wait_for_selector("text=Skipped for now",
+                                       timeout=10000)
+
+                # The live failure: only a certificate uploaded. It
+                # lands in its own slot with proof, the summary still
+                # says the CV is missing, and Continue stays honest.
+                cert = Path(self.data) / "course-certificate.txt"
+                cert.write_text("Certificate: project delivery course, "
+                                "completed with distinction.\n",
+                                encoding="utf-8")
+                page.get_by_label(
+                    "Upload files for Certificates").set_input_files(
+                        str(cert))
+                page.wait_for_function(
+                    "() => document.querySelector("
+                    "\"section[aria-label='Certificates']\")"
+                    "?.innerText.includes('course-certificate.txt')",
+                    timeout=15000)
+                cert_slot = page.locator(
+                    "section[aria-label='Certificates']").inner_text()
+                self.assertIn("course-certificate.txt", cert_slot)
+                self.assertIn("1 received", cert_slot)
+                self.assertIn("No CV yet", page.inner_text("body"))
+                shot("documents-certificate-only")
+
+                # Upload a CV into its slot and continue to Goals.
                 cv = Path(self.data) / "cv.txt"
                 cv.write_text("Alex Example\nDelivery manager, 6 years.\n",
                               encoding="utf-8")
-                page.locator("input[type=file]").first.set_input_files(str(cv))
-                page.wait_for_selector("text=cv.txt", timeout=15000)
-                page.get_by_role("button", name="Continue", exact=True).click()
+                page.get_by_label(
+                    "Upload files for Your CV").set_input_files(str(cv))
+                page.wait_for_selector(
+                    "text=Your CV: 1 file received", timeout=15000)
+                page.get_by_role(
+                    "button", name="Continue to Goals").click()
                 page.wait_for_selector("text=Your goals", timeout=20000)
                 shot("goals")
 
@@ -131,8 +190,27 @@ class FreshJourneyTests(unittest.TestCase):
                 page.get_by_role("button", name="United Kingdom").click()
                 page.get_by_label(
                     "Project delivery and coordination").check()
-                page.get_by_role("button", name="Continue", exact=True).last.click()
-                page.wait_for_selector("text=Writer", timeout=20000)
+
+                # Salary estimate failure: plain words and a retry,
+                # never the raw TASK_FAILED code (Bit 59).
+                page.route("**/api/fill/salary", lambda route: route.fulfill(
+                    status=500, content_type="application/json",
+                    body=json.dumps(
+                        {"detail": "TASK_FAILED:salary_estimate: boom"})))
+                page.get_by_role(
+                    "button", name="Estimate from market pay").click()
+                page.wait_for_selector(
+                    "text=could not estimate market pay", timeout=10000)
+                self.assertNotIn("TASK_FAILED", page.inner_text("body"))
+                self.assertTrue(page.get_by_role(
+                    "button", name="Try the estimate again")
+                    .first.is_visible())
+                shot("salary-plain-error")
+                page.unroute("**/api/fill/salary")
+
+                page.get_by_role(
+                    "button", name="Continue to Writer").click()
+                page.wait_for_selector("text=Your writer", timeout=20000)
                 shot("writer")
 
                 # Mocked extension hello: pairing code from the app,
@@ -157,8 +235,50 @@ class FreshJourneyTests(unittest.TestCase):
                 page.get_by_role("button", name="Summary", exact=True).click()
                 page.wait_for_timeout(800)
                 shot("summary")
+
+                # Profile compile failure: plain recovery with manual
+                # role-and-achievement entry and a way back to
+                # Documents, never raw TASK_FAILED (Bit 59).
+                status = _api("/api/setup")
+                status.update({
+                    "step": "profile", "done": False, "skipped": False,
+                    "draft": None,
+                    "build": {"state": "error",
+                              "error": "TASK_FAILED:compile_profile: boom"},
+                    "steps": {"documents": True, "answers": True,
+                              "writer": True, "profile": False,
+                              "knowledge": False, "sending": False}})
+                page.route("**/api/setup", lambda route: route.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps(status)))
+                page.reload()
+                page.wait_for_selector("text=Welcome to Visaly",
+                                       timeout=20000)
+                page.get_by_role(
+                    "button", name="Your details", exact=True).click()
+                page.wait_for_selector(
+                    "text=Your profile could not be built", timeout=15000)
+                self.assertNotIn("TASK_FAILED", page.inner_text("body"))
+                page.locator("textarea").first.fill(
+                    "Delivery manager at a software agency, 2021 to now.\n"
+                    "Led a team of six and shipped 30 products.")
+                self.assertTrue(page.get_by_role(
+                    "button",
+                    name="Save these words and build my profile")
+                    .is_enabled())
+                self.assertTrue(page.get_by_role(
+                    "button", name="Try building again").is_visible())
+                shot("profile-recovery")
+                page.get_by_role(
+                    "button", name="Check my documents").click()
+                page.wait_for_selector(
+                    "h2:text-is(\"Your documents\")", timeout=10000)
+                self.assertIn("Your CV: 1 file received",
+                              page.inner_text("body"))
+                page.unroute("**/api/setup")
                 real_errors = [e for e in errors
-                               if "favicon" not in e and "422" not in e]
+                               if "favicon" not in e and "422" not in e
+                               and "500" not in e]
                 self.assertEqual(real_errors, [])
             finally:
                 browser.close()
@@ -182,13 +302,13 @@ class FreshJourneyTests(unittest.TestCase):
             "chosen_profile": {"directory": "Profile 2", "name": "You"},
             "needs_profile_choice": False, "developer_mode": True,
             "paired": False, "paired_ever": True, "paired_fresh": False,
-            "paired_at": "2026-12-01T00:00:00Z", "paired_build": "bit58-1",
+            "paired_at": "2026-12-01T00:00:00Z", "paired_build": "bit59-1",
             "permission_state": None, "system": "mac", "store_url": None,
             "staged_folder": "/tmp/Visaly-extension", "chrome_found": True,
             "honest_limit": "", "folder_ready": True,
             "folder_name": "Visaly-extension", "folder_where": "Downloads",
-            "expected_build": "bit58-1", "seen_build": "bit58-1",
-            "server_build": "bit58-1", "build_mismatch": False,
+            "expected_build": "bit59-1", "seen_build": "bit59-1",
+            "server_build": "bit59-1", "build_mismatch": False,
             "repair_needed": False, "staged_builds": [],
             "guide": {"current": "pair", "complete": False, "steps": []},
             "pairing": {"port": PORT, "code": test_code},
@@ -255,7 +375,7 @@ class FreshJourneyTests(unittest.TestCase):
                           : {ok:false, tone:'failure', title:'That code did not work.', detail:'', next:'Copy again.'});
                       } else {
                         cb({paired: window.__paired, reachable: window.__paired,
-                            port: 8765, build: 'bit58-1',
+                            port: 8765, build: 'bit59-1',
                             serverLabel: window.__paired ? 'Visaly is answering.' : 'No code saved yet.',
                             permission: {state:'not-asked', https:false, tabs:false,
                               canAutoFill:false, label:'Allow is not on yet.', detail:''},

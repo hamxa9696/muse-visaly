@@ -491,8 +491,18 @@ def build_profile(*, runner=threading.Thread, invoker=None):
     return status()
 
 
+def mark_profile_built():
+    """A draft now exists (writer or manual): any earlier build error is
+    history and must not sit beside the new draft (Bit 59)."""
+    with _lock:
+        _build.update(state="done", error=None)
+
+
 def _plain(error):
     text = str(error)
+    # defence in depth (Bit 59): a machine code must never reach the screen
+    if text.startswith("TASK_FAILED:"):
+        text = text.split(":", 2)[-1].strip()
     if isinstance(error, hosts.HostLimit):
         return "Your writer's plan has reached its limit. Try again later or pick the other writer."
     if isinstance(error, hosts.HostError) and ("login" in text.lower() or "auth" in text.lower()):

@@ -966,9 +966,24 @@ def fill(name: str, body: dict = Body(default={})):
 
     if name not in autofill.TASKS:
         fail("Unknown.", 404)
-    payload = {"countries": [str(c).upper()[:2] for c in body.get("countries") or []]} if name == "salary" else {}
-    if name == "salary" and not payload["countries"]:
-        payload = {}
+    if name != "salary":
+        return autofill.start(name, {})
+    # Countries/roles in whatever shape the page sent (a list, "GB, IE",
+    # full names, UK/UAE): normalised here, never letter-by-letter (Bit 59).
+    countries = autofill.normalize_countries(body.get("countries"))
+    if not countries:  # fall back to the goals, and say so now if neither
+        try:
+            countries = autofill.normalize_countries(
+                firstrun._answers(state.folder()).get("target_countries"))
+        except Exception:  # noqa: BLE001 - no candidate folder yet
+            countries = []
+    if not countries:
+        fail("Pick the countries you want to work in first (Goals), then "
+             "estimate from market pay.")
+    payload = {"countries": countries}
+    roles = body.get("roles") or body.get("role_families")
+    if autofill.normalize_roles(roles):
+        payload["roles"] = roles
     return autofill.start(name, payload)
 
 
@@ -2034,6 +2049,24 @@ def setup_answers(body: dict = Body(...)):
 @app.post("/api/setup/profile")
 def setup_profile():
     return firstrun.build_profile()
+
+
+@app.post("/api/setup/profile/manual")
+def setup_profile_manual(body: dict = Body(default={})):
+    """One role and one achievement typed by hand (Bit 59): the recovery
+    path when documents or the writer could not build the profile. The
+    draft is staged for the same check-and-confirm step as a writer one."""
+    from .. import onboard  # noqa: PLC0415
+
+    _candidate, folder = firstrun.current()
+    if not folder:
+        fail("Start with your name and email.")
+    try:
+        onboard.manual_profile(folder, body if isinstance(body, dict) else {})
+        firstrun.mark_profile_built()
+    except ValueError as error:
+        fail(str(error))
+    return firstrun.status()
 
 
 @app.post("/api/setup/confirm")

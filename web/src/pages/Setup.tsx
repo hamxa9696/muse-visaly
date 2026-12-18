@@ -496,13 +496,29 @@ function DetailsScreen({ status, reload, go }:
   const step = picked ?? current;
   const at = step ? STEPS.findIndex((s) => s.key === step) : STEPS.length;
   const reduce = useReducedMotion();
+  // One navigation contract for every section: Back bottom-left, the
+  // primary Continue bottom-right naming the next section. Advance is
+  // local as well as saved, so a section the person chose to skip
+  // (Documents is all-optional) never pins them in place; when the
+  // saved step moves on by itself, the effect above clears the pick
+  // and both agree on the same next section.
+  const nextStep = STEPS[at + 1];
+  const nav: DetailsNav = {
+    backLabel: at > 0 ? `← Back to ${STEPS[at - 1].label}` : "← Back to welcome",
+    onBack: () => at > 0 ? setPicked(STEPS[at - 1].key) : go({ kind: "welcome" }, -1),
+    nextLabel: nextStep ? `Continue to ${nextStep.label} →`
+      : status.steps?.documents === false
+        ? "Finish — Documents still to add →" : "Finish →",
+    advance: () => setPicked(nextStep ? nextStep.key : null),
+    goTo: (key) => setPicked(key),
+  };
   return (
     <section aria-label="Your details" className="mt-6">
       <p className="text-xs font-semibold uppercase tracking-wide text-muted">
         Your details · fill these in any time · saved as you go — you can leave and come back</p>
       <ol className="mb-4 mt-3 flex flex-wrap gap-2 text-xs" aria-label="Your details progress">
         {STEPS.map((s, i) => {
-          const reachable = i <= currentAt;
+          const reachable = i <= Math.max(currentAt, at);
           return (
           <li key={s.key}>
             <button type="button" disabled={!reachable}
@@ -523,29 +539,27 @@ function DetailsScreen({ status, reload, go }:
           exit={reduce ? undefined : { opacity: 0, x: -28 }}
           transition={{ duration: reduce ? 0 : 0.28, ease: "easeOut" }}
           className="card p-6">
-          {step === "start" && <Start status={status} reload={reload} />}
-          {step === "documents" && <Documents reload={reload} />}
-          {step === "answers" && <><Answers status={status} reload={reload} /><InferenceCards /></>}
-          {step === "writer" && <Writer status={status} reload={reload} />}
-          {step === "profile" && <ProfileStep status={status} reload={reload} />}
-          {step === "knowledge" && <KnowledgeStep status={status} reload={reload} />}
-          {step === "sending" && <Sending status={status} reload={reload} />}
+          {step === "start" && <Start status={status} reload={reload} nav={nav} />}
+          {step === "documents" && <Documents reload={reload} nav={nav} />}
+          {step === "answers" && <><Answers status={status} reload={reload} nav={nav} /><InferenceCards /></>}
+          {step === "writer" && <Writer status={status} reload={reload} nav={nav} />}
+          {step === "profile" && <ProfileStep status={status} reload={reload} nav={nav} />}
+          {step === "knowledge" && <KnowledgeStep status={status} reload={reload} nav={nav} />}
+          {step === "sending" && <Sending status={status} reload={reload} nav={nav} />}
           {!step && (
             <>
               <h2 className="text-lg font-semibold">Your details are saved</h2>
               <p className="mt-1 text-sm text-muted">Every section above is done. Pick a section to check it, or see the set-up proof.</p>
+              <StepFooter nav={nav} primaryLabel="See set-up proof →"
+                onPrimary={() => go({ kind: "summary" })} />
             </>)}
         </motion.div>
       </AnimatePresence>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button className="btn btn-ghost" onClick={() => go({ kind: "welcome" }, -1)}>
-          ← Back to the welcome map</button>
-        <button className="btn btn-ghost" onClick={() => go({ kind: "summary" }, -1)}>
-          See set-up proof</button>
-      </div>
       <p className="mt-3 text-xs text-muted">
-        Each section is saved when you press Continue. If something is
-        missing, Visaly says so in plain words on that screen.</p>
+        Back is always at the bottom left. Continue is always at the
+        bottom right and names the next section. Each section is saved
+        when you press it; if something is missing, Visaly says so in
+        plain words on that screen.</p>
     </section>
   );
 }
@@ -586,7 +600,7 @@ function InferenceCards() {
       <h2 className="text-lg font-semibold">Tell Visaly a few facts — it works out the rest</h2>
       {loading
         ? <p className="mt-2 flex items-center gap-2 text-sm text-muted" role="status"><Spinner className="size-4" />Loading what Visaly can work out…</p>
-        : <p className="mt-2 text-sm text-rose-700" role="alert">Visaly could not load this: {error || "no answer."}{" "}
+        : <p className="mt-2 text-sm text-rose-700" role="alert">Visaly could not load this: {plainSetupError(error, "Visaly did not answer.")}{" "}
             <button type="button" className="font-semibold underline" onClick={reload}>Try again</button></p>}
     </section>);
   const saveFacts = async () => {
@@ -605,14 +619,14 @@ function InferenceCards() {
         no_permits_elsewhere: noPermits,
       });
       reload(); toast("Saved. Visaly worked out what it safely can.", "ok");
-    } catch (e) { toast((e as Error).message, "error"); }
+    } catch (e) { toast(plainSetupError(e, "Those facts could not be saved. Try again."), "error"); }
     finally { setBusy(""); }
   };
   const confirm = async (keys: string[]) => {
     if (busy) return;
     setBusy(keys.join(","));
     try { await api("/setup/inference/confirm", { keys }); reload(); }
-    catch (e) { toast((e as Error).message, "error"); }
+    catch (e) { toast(plainSetupError(e, "That could not be saved. Try again."), "error"); }
     finally { setBusy(""); }
   };
   const pending = data.inferences.filter((i) => i.needs_confirmation);
@@ -746,17 +760,68 @@ function Field({ label, hint, error, children, group = false }:
 }
 const input = "w-full rounded-xl border border-line bg-white px-3 py-2 text-sm";
 
+/** Any error the journey can meet — a writer limit, a sign-in that
+ * lapsed, a raw TASK_FAILED from the task runner, a stack-flavoured
+ * string — as one plain sentence with a way forward. Raw codes are
+ * never shown to the person; already-plain backend words pass through. */
+function plainSetupError(raw: unknown, fallback: string): string {
+  const text = String((raw as Error)?.message ?? raw ?? "").trim();
+  if (!text) return fallback;
+  const low = text.toLowerCase();
+  if (/quota|too many requests|rate.?limit|(plan|usage).{0,20}limit|limit.{0,20}(reached|exceeded)/.test(low))
+    return "Your writer's plan has reached its limit. Try again later, or pick the other writer in the Writer section.";
+  if (/not signed in|sign in|log ?in|auth|unauthori[sz]ed|\b401\b/.test(low))
+    return "Your writer is not signed in. Sign in to it once (the Writer section shows how), then try again.";
+  if (/timed? ?out|took too long/.test(low))
+    return "That took too long and Visaly stopped waiting. Nothing is lost — try again.";
+  if (/task_failed|traceback|exception|exit code|\.py\b|stack trace/.test(low)
+      || /^[A-Z][A-Z0-9_]+(:|\s|$)/.test(text)
+      || text.includes("{") || text.length > 300)
+    return fallback;
+  return text;
+}
+
+/** How a Your-details section moves: Back (bottom left) and the one
+ * primary Continue (bottom right, naming the next section) are the
+ * same on every screen, so the way forward is never hunted for. */
+type DetailsNav = {
+  backLabel: string; onBack: () => void; nextLabel: string;
+  advance: () => void; goTo: (key: string) => void;
+};
+
+function StepFooter({ nav, primaryLabel, onPrimary, primaryType = "button",
+  primaryDisabled = false, secondary }:
+  { nav: DetailsNav; primaryLabel: string; onPrimary?: () => void;
+    primaryType?: "button" | "submit"; primaryDisabled?: boolean;
+    secondary?: ReactNode }) {
+  return (
+    <nav aria-label="Section navigation" className="setup-footer">
+      <button type="button" className="btn btn-ghost !whitespace-normal text-left"
+        onClick={nav.onBack}>{nav.backLabel}</button>
+      {secondary}
+      <button type={primaryType} disabled={primaryDisabled} onClick={onPrimary}
+        className="btn btn-primary setup-footer-primary !whitespace-normal">
+        {primaryLabel}</button>
+    </nav>
+  );
+}
+
 function useSave(reload: () => void) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const save = async (path: string, body: unknown) => {
+  const save = async (path: string, body: unknown): Promise<boolean> => {
     setBusy(true);
-    try { await api(path, body); } catch (e) { toast((e as Error).message, "error"); } finally { reload(); setBusy(false); }
+    try { await api(path, body); return true; }
+    catch (e) {
+      toast(plainSetupError(e, "That could not be saved. Try again."), "error");
+      return false;
+    } finally { reload(); setBusy(false); }
   };
   return { busy, save };
 }
 
-function Start({ status, reload }: { status: SetupStatus; reload: () => void }) {
+function Start({ status, reload, nav }:
+  { status: SetupStatus; reload: () => void; nav: DetailsNav }) {
   const [name, setName] = useState(status.answers?.name ?? "");
   const [email, setEmail] = useState(status.answers?.email ?? "");
   const [touched, setTouched] = useState(false);
@@ -764,9 +829,11 @@ function Start({ status, reload }: { status: SetupStatus; reload: () => void }) 
   const nameError = name.trim().length < 2 ? "Write your full name as it is on your CV." : "";
   const emailError = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? "" : "Write the email address you apply with.";
   return (
-    <form noValidate onSubmit={(e) => {
+    <form noValidate onSubmit={async (e) => {
       e.preventDefault(); setTouched(true);
-      if (!nameError && !emailError) save("/setup/start", { name: name.trim(), email: email.trim() });
+      if (!nameError && !emailError
+          && await save("/setup/start", { name: name.trim(), email: email.trim() }))
+        nav.advance();
     }}>
       <h2 className="mb-4 text-lg font-semibold">Who are you?</h2>
       <Field label="Full name, as on your CV" error={touched ? nameError : ""}>
@@ -778,80 +845,217 @@ function Start({ status, reload }: { status: SetupStatus; reload: () => void }) 
         <input className={input} type="email" value={email} autoComplete="email"
           inputMode="email" aria-invalid={touched && !!emailError} disabled={busy}
           onChange={(e) => setEmail(e.target.value)} /></Field>
-      <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Continue"}</button>
+      <StepFooter nav={nav} primaryType="submit" primaryDisabled={busy}
+        primaryLabel={busy ? "Saving…" : nav.nextLabel} />
     </form>
   );
 }
 
-function Documents({ reload }: { reload: () => void }) {
+/** One slot per kind of document, each optional. The slot is tagged
+ * through the upload API's existing `folder` field (files.ts sends
+ * {name, folder, data}; the backend stores the folder and reads
+ * "Certificates/…" as a certificate when the file name alone does
+ * not say). No backend change: a file whose name itself says another
+ * kind (a "cv.pdf" put in Certificates) is still classified by its
+ * name on the Documents page, but this screen groups by the slot it
+ * was given in, which is the proof the person needs here. */
+const DOC_SLOTS = [
+  { key: "cv", title: "Your CV", folder: "CV",
+    hint: "The main one: your roles, dates and achievements. PDF, Word or text.",
+    missing: "No CV yet — Visaly cannot learn your roles and achievements, so building your profile will probably fail, and applications cannot be prepared until you add one. You can add it here later, or on the Documents page." },
+  { key: "letter", title: "Cover letters", folder: "Cover letters",
+    hint: "Letters you have sent before. Visaly learns your voice from them.",
+    missing: "No cover letter — Visaly will write letters from your profile, without your own past letters to learn your voice from." },
+  { key: "certificate", title: "Certificates", folder: "Certificates",
+    hint: "Course, degree and award certificates. Save photos of them as PDF first.",
+    missing: "No certificates — qualifications you mention will not be backed by certificate proof." },
+  { key: "other", title: "Other documents", folder: "Other documents",
+    hint: "References, a LinkedIn export, or notes about your work.",
+    missing: "No other documents — nothing is lost; add references or notes any time." },
+] as const;
+type DocSlotKey = typeof DOC_SLOTS[number]["key"];
+type DocRow = { name: string; kind?: string; folder?: string | null;
+  readable?: boolean };
+
+function slotOf(doc: DocRow): DocSlotKey {
+  const given = (doc.folder ?? "").split("/")[0];
+  const byFolder = DOC_SLOTS.find((s) => s.folder === given);
+  if (byFolder) return byFolder.key;
+  if (doc.kind === "cv" || doc.kind === "letter" || doc.kind === "certificate")
+    return doc.kind;
+  return "other";
+}
+
+function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
   const toast = useToast();
   const [busy, setBusy] = useState("");
-  const [added, setAdded] = useState<string[]>([]);
-  const [stuck, setStuck] = useState("");
-  const [checking, setChecking] = useState(false);
-  // Continue must move or say why not: ask Visaly whether the
-  // documents step is actually done instead of reloading blindly
-  // and leaving the person on the same screen with no words.
-  const continueOn = async () => {
-    if (checking) return;
-    setChecking(true); setStuck("");
-    try {
-      const now = await api<SetupStatus>("/setup");
-      if (now.step === "documents") {
-        setStuck("Visaly has your files, but could not read any of them yet. "
-          + "Add your CV as a PDF, Word or text file, then press Continue again.");
-      }
-      reload();
-    } catch (e) { setStuck((e as Error).message); }
-    finally { setChecking(false); }
-  };
-  // Documents from an earlier visit count too: reload the list
-  // instead of demanding a fresh upload to enable Continue.
-  const existing = useApi<{ documents: { name: string }[] }>("/documents");
-  const already = (existing.data?.documents ?? []).map((d) => d.name);
-  const have = [...new Set([...already, ...added])];
-  const pick = useRef<HTMLInputElement>(null);
-  const pickFolder = useRef<HTMLInputElement>(null);
-  const [drag, setDrag] = useState(false);
-  async function upload(picked: Picked[]) {
+  const [added, setAdded] = useState<{ slot: DocSlotKey; name: string }[]>([]);
+  const [skipped, setSkipped] = useState<DocSlotKey[]>([]);
+  const [slotNote, setSlotNote] = useState<Partial<Record<DocSlotKey, string>>>({});
+  const [dragSlot, setDragSlot] = useState<DocSlotKey | null>(null);
+  const fileInputs = useRef<Partial<Record<DocSlotKey, HTMLInputElement | null>>>({});
+  const folderInputs = useRef<Partial<Record<DocSlotKey, HTMLInputElement | null>>>({});
+  // Documents from an earlier visit count too, grouped into the slot
+  // they were given in (or the kind Visaly read from them).
+  const existing = useApi<{ documents: DocRow[] }>("/documents");
+  const grouped = new Map<DocSlotKey, DocRow[]>(
+    DOC_SLOTS.map((s) => [s.key, []]));
+  for (const doc of existing.data?.documents ?? [])
+    grouped.get(slotOf(doc))!.push(doc);
+  const known = new Set((existing.data?.documents ?? []).map((d) => d.name));
+  for (const a of added)
+    if (!known.has(a.name)) grouped.get(a.slot)!.push({ name: a.name });
+  const missing = DOC_SLOTS.filter((s) => grouped.get(s.key)!.length === 0);
+  const all = DOC_SLOTS.flatMap((s) => grouped.get(s.key)!);
+  const noneReadable = all.length > 0 && all.every((d) => d.readable === false);
+
+  async function upload(slot: typeof DOC_SLOTS[number], picked: Picked[]) {
     if (busy || !picked.length) return;
-    const sent = await send(picked, setBusy);
-    setAdded((a) => [...a, ...sent.added, ...sent.same]);
+    setSlotNote((n) => ({ ...n, [slot.key]: undefined }));
+    // Tag the slot through the existing folder field, keeping any
+    // folder the files came from inside it: "Certificates/2024".
+    const tagged = picked.map((p) => ({
+      ...p, folder: p.folder ? `${slot.folder}/${p.folder}` : slot.folder }));
+    const sent = await send(tagged, setBusy);
+    setAdded((a) => [...a,
+      ...[...sent.added, ...sent.same]
+        .filter((name) => !a.some((x) => x.slot === slot.key && x.name === name))
+        .map((name) => ({ slot: slot.key, name }))]);
+    if (sent.added.length || sent.same.length)
+      setSkipped((s) => s.filter((k) => k !== slot.key));
+    const notes: string[] = [];
+    if (sent.skipped.length)
+      notes.push(`${sent.skipped.length} ${sent.skipped.length === 1 ? "file was" : "files were"} left out — Visaly reads PDF, Word and text. Save photos or scans as PDF first, then add them again.`);
+    notes.push(...sent.failed, ...sent.warnings);
+    if (notes.length) setSlotNote((n) => ({ ...n, [slot.key]: notes.join(" ") }));
     existing.reload();
     toast(summary(sent), sent.failed.length || sent.warnings.length ? "error" : undefined);
-    sent.failed.concat(sent.warnings).slice(0, 3).forEach((line) => toast(line, "error"));
   }
+
   return (
     <>
       <h2 className="text-lg font-semibold">Your documents</h2>
-      <p className="mb-4 mt-1 text-sm text-muted">Your CV, past cover letters, certificates, references or notes about your work (PDF, Word, text). Give whole folders if your documents are already sorted: Visaly reads every file inside, learns your facts and stories from them, and asks you about anything they leave out. Every CV and letter Visaly writes uses only facts from these.</p>
-      <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-        onDrop={async (e) => { e.preventDefault(); setDrag(false); upload(await fromDrop(e.dataTransfer)); }}
-        className={`flex flex-wrap items-center gap-2 rounded-2xl border-2 border-dashed p-4 ${drag ? "border-teal bg-teal-50/60" : "border-line"}`}>
-        <button className="btn btn-primary" onClick={() => pick.current?.click()} disabled={!!busy}><FileUp className="size-4" />Upload files</button>
-        <button className="btn btn-ghost" onClick={() => pickFolder.current?.click()} disabled={!!busy}><FolderUp className="size-4" />Upload folder</button>
-        <span className="text-sm text-muted">{busy || "or drop files and folders here"}</span>
+      <p className="mb-4 mt-1 text-sm text-muted">
+        Four slots, every one optional. Add files or a whole folder to
+        the slot they belong in — Visaly reads them, learns your facts
+        and stories, and writes only from what they say. Skip any slot
+        you do not have; you can add documents later on the Documents
+        page.</p>
+      {existing.loading && !existing.data && <p className="mb-3 flex items-center gap-2 text-sm text-muted" role="status"><Spinner className="size-4" />Checking documents you already gave Visaly…</p>}
+      {existing.error && !existing.data && <p className="mb-3 text-sm text-rose-700" role="alert">Visaly could not check your documents: {plainSetupError(existing.error, "Visaly did not answer.")} <button type="button" className="font-semibold underline" onClick={existing.reload}>Try again</button></p>}
+      <div className="space-y-3">
+        {DOC_SLOTS.map((slot) => {
+          const docs = grouped.get(slot.key)!;
+          const isSkipped = skipped.includes(slot.key) && docs.length === 0;
+          return (
+            <section key={slot.key} aria-label={slot.title}
+              onDragOver={(e) => { e.preventDefault(); setDragSlot(slot.key); }}
+              onDragLeave={() => setDragSlot(null)}
+              onDrop={async (e) => { e.preventDefault(); setDragSlot(null);
+                upload(slot, await fromDrop(e.dataTransfer)); }}
+              className={`rounded-2xl border-2 border-dashed p-4 ${dragSlot === slot.key ? "border-teal bg-teal-50/60" : "border-line"}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-semibold">{slot.title}</h3>
+                <span className="chip bg-canvas text-muted">Optional</span>
+                {docs.length > 0 && (
+                  <span className="chip bg-emerald-50 text-emerald-700">
+                    <Check className="size-3" aria-hidden />
+                    {docs.length} received</span>)}
+                {isSkipped && <span className="chip bg-amber-50 text-amber-800">Skipped for now</span>}
+              </div>
+              <p className="mt-1 text-sm text-muted">{slot.hint}</p>
+              {docs.length > 0 ? (
+                <ul className="mt-2 space-y-1 text-sm" aria-label={`${slot.title} received`}>
+                  {docs.map((d) => (
+                    <li key={d.name}>
+                      <Check className="mr-1 inline size-3.5 text-emerald-600" aria-hidden />
+                      {d.name}
+                      {d.readable === false && (
+                        <span className="block pl-5 text-xs text-amber-800">
+                          Visaly could read almost no text from this — a
+                          scanned image? Save it as a PDF with real text.</span>)}
+                    </li>))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-sm text-muted" role="status">
+                  {isSkipped
+                    ? "Skipped — nothing received in this slot. You can add it later."
+                    : "Nothing received in this slot yet."}</p>
+              )}
+              {slotNote[slot.key] && (
+                <p className="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+                  {slotNote[slot.key]}</p>)}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button type="button" className="btn btn-ghost h-9" disabled={!!busy}
+                  onClick={() => fileInputs.current[slot.key]?.click()}>
+                  <FileUp className="size-4" />Add files to {slot.title}</button>
+                <button type="button" className="btn btn-ghost h-9" disabled={!!busy}
+                  onClick={() => folderInputs.current[slot.key]?.click()}>
+                  <FolderUp className="size-4" />Add a folder</button>
+                {docs.length === 0 && !isSkipped && (
+                  <button type="button" className="btn btn-quiet h-9" disabled={!!busy}
+                    onClick={() => setSkipped((s) => [...s, slot.key])}>
+                    Skip {slot.title}</button>)}
+                {isSkipped && (
+                  <button type="button" className="btn btn-quiet h-9" disabled={!!busy}
+                    onClick={() => setSkipped((s) => s.filter((k) => k !== slot.key))}>
+                    Add instead</button>)}
+                <span className="text-xs text-muted">or drop files here</span>
+              </div>
+              <input ref={(el) => { fileInputs.current[slot.key] = el; }}
+                type="file" multiple accept=".pdf,.docx,.txt,.md" className="hidden"
+                aria-label={`Upload files for ${slot.title}`}
+                onChange={(e) => { upload(slot, fromInput(e.target.files)); e.target.value = ""; }} />
+              <input ref={(el) => { folderInputs.current[slot.key] = el; }}
+                type="file" className="hidden"
+                aria-label={`Upload a folder for ${slot.title}`}
+                {...{ webkitdirectory: "", directory: "" }}
+                onChange={(e) => { upload(slot, fromInput(e.target.files)); e.target.value = ""; }} />
+            </section>
+          );
+        })}
       </div>
-      <input ref={pick} type="file" multiple accept=".pdf,.docx,.txt,.md" className="hidden" onChange={(e) => { upload(fromInput(e.target.files)); e.target.value = ""; }} />
-      <input ref={pickFolder} type="file" className="hidden" {...{ webkitdirectory: "", directory: "" }} onChange={(e) => { upload(fromInput(e.target.files)); e.target.value = ""; }} />
-      {existing.loading && !existing.data && <p className="mt-3 flex items-center gap-2 text-sm text-muted" role="status"><Spinner className="size-4" />Checking documents you already gave Visaly…</p>}
-      {existing.error && !existing.data && <p className="mt-3 text-sm text-rose-700" role="alert">Visaly could not check your documents: {existing.error} <button type="button" className="font-semibold underline" onClick={existing.reload}>Try again</button></p>}
-      {have.length > 0 && <ul className="mt-3 space-y-1 text-sm">{have.map((n) => <li key={n}><Check className="mr-1 inline size-3.5 text-emerald-600" aria-hidden />{n}</li>)}</ul>}
-      {stuck && <p className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">{stuck}</p>}
-      <div className="mt-5 flex flex-wrap items-center gap-3">
-        <button className="btn btn-primary" disabled={!!busy || checking || have.length === 0} onClick={continueOn}
-          title={have.length === 0 ? "Add at least your CV first." : undefined}>{checking ? "Checking…" : "Continue"}</button>
-        {have.length === 0 && !existing.loading && <span className="text-sm text-muted">Add at least your CV first — then Continue opens.</span>}
-        {!!busy && <span className="text-sm text-muted" role="status">{busy}</span>}
+      <div className={`mt-4 rounded-2xl p-4 text-sm ring-1 ring-inset ${missing.some((s) => s.key === "cv") || noneReadable ? "bg-amber-50 ring-amber-200" : "bg-canvas ring-line"}`}
+        role="status" aria-label="What Visaly has and what is missing">
+        <h3 className="font-semibold">Before you continue</h3>
+        {existing.loading && !existing.data ? (
+          <p className="mt-1">Checking documents you already gave Visaly…</p>
+        ) : (<>
+        {noneReadable && (
+          <p className="mt-1">Visaly has your files, but could not read any of them yet. Add your CV as a PDF, Word or text file with real text — or continue and add it later.</p>)}
+        <ul className="mt-2 space-y-1">
+          {DOC_SLOTS.map((slot) => {
+            const docs = grouped.get(slot.key)!;
+            return docs.length > 0 ? (
+              <li key={slot.key}>
+                <Check className="mr-1 inline size-3.5 text-emerald-600" aria-hidden />
+                {slot.title}: {docs.length} {docs.length === 1 ? "file" : "files"} received.</li>
+            ) : (
+              <li key={slot.key}>{slot.missing}
+                {skipped.includes(slot.key) ? " (You skipped this slot for now.)" : ""}</li>
+            );
+          })}
+        </ul>
+        <p className="mt-2 text-muted">
+          Every slot is optional, so Continue always works. Anything
+          missing can be added later — but a profile and applications
+          are only as strong as the documents behind them.</p>
+        </>)}
       </div>
+      {!!busy && <p className="mt-3 text-sm text-muted" role="status">{busy}</p>}
+      <StepFooter nav={nav} primaryDisabled={!!busy}
+        primaryLabel={busy ? "Uploading…"
+          : missing.some((s) => s.key === "cv")
+            ? "Continue to Goals without a CV →" : nav.nextLabel}
+        onPrimary={() => { reload(); nav.advance(); }} />
     </>
   );
 }
 
-function Answers({ status, reload }: { status: SetupStatus; reload: () => void }) {
+function Answers({ status, reload, nav }:
+  { status: SetupStatus; reload: () => void; nav: DetailsNav }) {
   const a = status.answers ?? {};
   const found = status.details?.found ?? {};
-  const toast = useToast();
   const reading = busyJob(status.fill?.details);
   const pricing = busyJob(status.fill?.salary);
   const [tried, setTried] = useState(false);
@@ -898,10 +1102,24 @@ function Answers({ status, reload }: { status: SetupStatus; reload: () => void }
   const shown = [...main, ...form.target_countries.filter((c) => !main.includes(c))];
   const name = (c: string) => all.find(([k]) => k === c)?.[1] ?? c;
   const currencies = [...new Set([...form.target_countries.map(currencyOf), "USD"])];
+  const [salaryError, setSalaryError] = useState("");
   const estimate = async () => {
-    if (!form.target_countries.length) { toast("Pick your countries first", "error"); return; }
-    try { await api("/fill/salary", { countries: form.target_countries }); reload(); } catch (e) { toast((e as Error).message, "error"); }
+    if (!form.target_countries.length) {
+      setSalaryError("Pick your countries first, then try the estimate again.");
+      return;
+    }
+    setSalaryError("");
+    try { await api("/fill/salary", { countries: form.target_countries }); reload(); }
+    catch (e) {
+      setSalaryError(plainSetupError(e,
+        "Visaly could not estimate market pay just now."));
+    }
   };
+  const salaryFailed = status.fill?.salary?.state === "failed";
+  const salaryProblem = salaryError || (salaryFailed
+    ? plainSetupError(status.fill?.salary?.error,
+        "Visaly could not estimate market pay just now.")
+    : "");
   const fromCv = Object.keys(found).length > 0;
 
   return (
@@ -957,9 +1175,17 @@ function Answers({ status, reload }: { status: SetupStatus; reload: () => void }
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button type="button" className="btn btn-ghost h-9" disabled={pricing} onClick={estimate}>
-            {pricing ? <><Spinner className="size-3.5" />Looking up market pay…</> : <><Sparkles className="size-4" />{status.salary ? "Estimate again" : "Estimate from market pay"}</>}</button>
-          {status.fill?.salary?.state === "failed" && <span className="text-xs text-rose-700">{status.fill.salary.error}</span>}
+            {pricing ? <><Spinner className="size-3.5" />Looking up market pay…</> : <><Sparkles className="size-4" />{status.salary ? "Estimate again" : salaryFailed || salaryError ? "Try the estimate again" : "Estimate from market pay"}</>}</button>
         </div>
+        {salaryProblem && !pricing && (
+          <div className="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">
+            <p>{salaryProblem}</p>
+            <p className="mt-1">The estimate is optional: type your own
+              figures above and continue, or try the estimate again.</p>
+            <button type="button" className="btn btn-ghost mt-2 min-h-10"
+              onClick={estimate}>
+              <RefreshCw className="size-4" />Try the estimate again</button>
+          </div>)}
         {status.salary && !pricing && (
           <div className="mt-3 rounded-xl bg-canvas p-3 text-xs">
             <ul className="space-y-1">{status.salary.estimates.map((s) => (
@@ -975,56 +1201,150 @@ function Answers({ status, reload }: { status: SetupStatus; reload: () => void }
         <p className="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">
           A few answers above still need you — each one is marked in red.
           Fill those in, then press Continue again. Nothing you typed is lost.</p>)}
-      <button className="btn btn-primary" disabled={busy} onClick={() => {
-        setTried(true);
-        if (!form.city.trim() || !form.target_countries.length
-          || !form.role_families.length
-          || !form.languages.some((l) => /^[A-Za-z]{2}$/.test(l.code.trim()))) return;
-        save("/setup/answers", { ...form, salary_floor: Object.fromEntries(Object.entries(form.salary).filter(([, v]) => String(v).trim())) });
-      }}>{busy ? "Saving…" : "Continue"}</button>
+      <StepFooter nav={nav} primaryDisabled={busy}
+        primaryLabel={busy ? "Saving…" : nav.nextLabel}
+        onPrimary={async () => {
+          setTried(true);
+          if (!form.city.trim() || !form.target_countries.length
+            || !form.role_families.length
+            || !form.languages.some((l) => /^[A-Za-z]{2}$/.test(l.code.trim()))) return;
+          if (await save("/setup/answers", { ...form, salary_floor: Object.fromEntries(Object.entries(form.salary).filter(([, v]) => String(v).trim())) }))
+            nav.advance();
+        }} />
     </>
   );
 }
 
-function Writer({ reload }: { status: SetupStatus; reload: () => void }) {
+function Writer({ reload, nav }:
+  { status: SetupStatus; reload: () => void; nav: DetailsNav }) {
+  const [checking, setChecking] = useState(false);
+  const [stuck, setStuck] = useState("");
+  // Continue moves only when a writer really is ready, and says in
+  // plain words why not instead of reloading in silence.
+  const continueOn = async () => {
+    if (checking) return;
+    setChecking(true); setStuck("");
+    try {
+      const now = await api<SetupStatus>("/setup");
+      const at = now.step ? STEPS.findIndex((s) => s.key === now.step) : STEPS.length;
+      if (now.steps?.writer || at > STEPS.findIndex((s) => s.key === "writer")) {
+        reload(); nav.advance();
+      } else {
+        reload();
+        setStuck("No writer is ready yet. Pick one above that says Ready "
+          + "— sign in to it if it asks — then press Continue again. "
+          + "Visaly needs a writer to build your profile and write applications.");
+      }
+    } catch (e) {
+      setStuck(plainSetupError(e, "Visaly could not check your writer just now. Try again."));
+    } finally { setChecking(false); }
+  };
   return (
     <>
       <h2 className="text-lg font-semibold">Your writer</h2>
       <p className="mb-4 mt-1 text-sm text-muted">Visaly writes with Codex (your ChatGPT plan) or Claude (your Claude plan): no API key, and your computer needs little memory. If one reaches its plan limit, Visaly uses the other, and the writer on this computer is the free backup. Pick one that says Ready; the others show what they need.</p>
       <WriterPicker onPicked={reload} />
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button className="btn btn-primary" onClick={reload}>Continue</button>
-        <span className="text-sm text-muted">Pick a writer that says Ready, then press Continue. If you just signed in, Continue checks again.</span>
-      </div>
+      {stuck && <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="alert">{stuck}</p>}
+      <StepFooter nav={nav} primaryDisabled={checking}
+        primaryLabel={checking ? "Checking…" : nav.nextLabel}
+        onPrimary={continueOn} />
     </>
   );
 }
 
-function ProfileStep({ status, reload }: { status: SetupStatus; reload: () => void }) {
+function ProfileStep({ status, reload, nav }:
+  { status: SetupStatus; reload: () => void; nav: DetailsNav }) {
   const { busy, save } = useSave(reload);
+  const toast = useToast();
+  const [manual, setManual] = useState("");
+  const [savingManual, setSavingManual] = useState(false);
   const running = status.build.state === "running";
   useEffect(() => { if (!running) return; const t = setInterval(reload, 3000); return () => clearInterval(t); }, [running, reload]);
   const d = status.draft;
+  const failed = status.build.state === "error";
+  const problem = failed ? plainSetupError(status.build.error,
+    "Your writer could not finish building your profile.") : "";
+  // Manual recovery the existing API supports: the person's own words
+  // saved as a document (the same /documents upload, tagged Other
+  // documents), then the profile is built again from everything
+  // Visaly has. There is no API to type a profile in directly.
+  const saveManualAndBuild = async () => {
+    if (savingManual || manual.trim().length < 20) return;
+    setSavingManual(true);
+    try {
+      const file = new File(
+        [`My role and achievements\n\n${manual.trim()}\n`],
+        "My role and achievements.txt", { type: "text/plain" });
+      const sent = await send([{ file, folder: "Other documents" }], () => undefined);
+      if (!sent.added.length && !sent.same.length) {
+        toast(plainSetupError(sent.failed[0],
+          "Those words could not be saved. Try again."), "error");
+        return;
+      }
+      toast("Saved as a document. Building your profile from it now.", "ok");
+      await save("/setup/profile", {});
+    } finally { setSavingManual(false); }
+  };
+  const manualEntry = (
+    <div className="mt-5 rounded-2xl bg-canvas p-4">
+      <Field label="Or write it yourself: your main role and achievements"
+        hint="Your job title, where you worked, and what you achieved — one achievement per line. Visaly saves these words as a document and builds from them, exactly as it would from a CV.">
+        <textarea className={input} rows={5} value={manual}
+          disabled={savingManual || busy}
+          placeholder={"Delivery manager at a software agency, 2021 to now.\nLed a team of six and shipped 30 products.\nCut client onboarding time by half."}
+          onChange={(e) => setManual(e.target.value)} /></Field>
+      <button type="button" className="btn btn-ghost" disabled={savingManual || busy || manual.trim().length < 20}
+        onClick={saveManualAndBuild}>
+        {savingManual ? "Saving…" : "Save these words and build my profile"}</button>
+      {manual.trim().length > 0 && manual.trim().length < 20 && (
+        <p className="mt-2 text-xs text-muted">Write a little more — your role and at least one achievement.</p>)}
+    </div>
+  );
   if (running) return (
     <>
       <h2 className="text-lg font-semibold">Your profile</h2>
       <p className="mt-2 flex items-center gap-3 text-sm" role="status"><Spinner label="Drafting your profile" />Your writer is reading your documents and drafting your profile. This takes a minute or two.</p>
+      <StepFooter nav={nav} primaryDisabled
+        primaryLabel="Building your profile…" />
     </>);
   if (!d) return (
     <>
       <h2 className="text-lg font-semibold">Your profile</h2>
       <p className="mb-4 mt-1 text-sm text-muted">Your writer reads your documents once and lists your roles and achievements. You check it; nothing is claimed that is not in your documents.</p>
-      {status.build.state === "error" && <p className="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">{status.build.error}</p>}
-      <button className="btn btn-primary" disabled={busy} onClick={() => save("/setup/profile", {})}><Sparkles className="size-4" />Build my profile</button>
+      {failed && (
+        <div className="mb-3 rounded-xl bg-rose-50 p-4 text-sm text-rose-800" role="alert">
+          <p className="font-semibold">Your profile could not be built.</p>
+          <p className="mt-1">{problem}</p>
+          <p className="mt-1">Nothing is lost. Try building again below.
+            If it fails again, check that your CV is in Documents as a
+            readable PDF, Word or text file, and that your writer is
+            signed in — or write your main role and achievements
+            yourself and Visaly will build from your words.</p>
+        </div>)}
+      {manualEntry}
+      <StepFooter nav={nav} primaryDisabled={busy || savingManual}
+        primaryLabel={busy ? "Starting…"
+          : failed ? "Try building again →" : "Build my profile →"}
+        onPrimary={() => save("/setup/profile", {})}
+        secondary={(
+          <button type="button" className="btn btn-ghost !whitespace-normal text-left"
+            onClick={() => nav.goTo("documents")}>Check my documents</button>)} />
     </>
   );
   return (
     <>
       <h2 className="text-lg font-semibold">Is this you?</h2>
       <p className="mb-4 mt-1 text-sm text-muted">Every CV and letter is built only from this. If something is wrong or missing, add a document that says it right and build it again.</p>
-      {status.build.state === "error" && <p className="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">{status.build.error} The draft below is still here.</p>}
+      {failed && (
+        <div className="mb-3 rounded-xl bg-rose-50 p-4 text-sm text-rose-800" role="alert">
+          <p>{problem} The draft below is still here — you can use it,
+            or build again.</p>
+        </div>)}
       <p className="font-medium">{d.name} · {d.city}</p>
-      {!d.roles.length && <p className="mt-3 text-sm text-muted">No roles found yet. Add a document that lists your work, then build it again.</p>}
+      {!d.roles.length && (
+        <p className="mt-3 text-sm text-muted">No roles found yet. Add a
+          document that lists your work, or write your role yourself
+          below, then build it again.</p>)}
       {d.titles.length > 0 && <p className="mt-1 text-sm text-muted">Applying as: {d.titles.join(", ")}</p>}
       <div className="mt-4 space-y-3">{d.roles.map((r, i) => (
         <div key={i} className="rounded-xl bg-canvas p-3 text-sm">
@@ -1032,10 +1352,21 @@ function ProfileStep({ status, reload }: { status: SetupStatus; reload: () => vo
           <ul className="mt-1 list-disc pl-5 text-ink/80">{r.achievements.map((x, j) => <li key={j}>{x}</li>)}</ul>
         </div>))}</div>
       {d.other.length > 0 && <ul className="mt-3 list-disc pl-5 text-sm text-ink/80">{d.other.map((x, i) => <li key={i}>{x}</li>)}</ul>}
-      <div className="mt-5 flex flex-wrap gap-2">
-        <button className="btn btn-primary" disabled={busy} onClick={() => save("/setup/confirm", { digest: d.digest })}>Yes, this is right</button>
-        <button className="btn btn-ghost" disabled={busy} onClick={() => save("/setup/profile", {})}>Build it again</button>
-      </div>
+      {!d.roles.length && manualEntry}
+      <StepFooter nav={nav} primaryDisabled={busy}
+        primaryLabel={busy ? "Saving…"
+          : `Yes, this is right — ${nav.nextLabel.replace(/^Continue/, "continue")}`}
+        onPrimary={async () => {
+          if (await save("/setup/confirm", { digest: d.digest })) nav.advance();
+        }}
+        secondary={(
+          <>
+            <button type="button" className="btn btn-ghost !whitespace-normal text-left"
+              disabled={busy} onClick={() => save("/setup/profile", {})}>
+              Build it again</button>
+            <button type="button" className="btn btn-ghost !whitespace-normal text-left"
+              onClick={() => nav.goTo("documents")}>Check my documents</button>
+          </>)} />
     </>
   );
 }
@@ -1050,7 +1381,8 @@ type Known = {
 
 /** Every CV and letter is written only from what the candidate confirmed here: the facts,
  *  stories and conclusions Visaly drew from their documents. */
-function KnowledgeStep({ status, reload }: { status: SetupStatus; reload: () => void }) {
+function KnowledgeStep({ status, reload, nav }:
+  { status: SetupStatus; reload: () => void; nav: DetailsNav }) {
   const toast = useToast();
   const { data: known, error: knownError, reload: again } = useApi<Known>("/knowledge");
   const { data: tasks, error: tasksError, reload: reloadTasks } = useApi<Task[]>("/tasks", 3000);
@@ -1064,29 +1396,58 @@ function KnowledgeStep({ status, reload }: { status: SetupStatus; reload: () => 
     if (building) return;
     setBuilding(true);
     try { await api("/knowledge/rebuild", {}); reloadTasks(); }
-    catch (e) { toast((e as Error).message, "error"); }
+    catch (e) {
+      toast(plainSetupError(e,
+        "Visaly could not start organising your documents. Try again."), "error");
+    }
     finally { setBuilding(false); }
   };
   // organised automatically once the profile is confirmed; started here if that did not happen
   useEffect(() => { if (known && !known.built && tasks && !job) build(); }, [known?.built, tasks === undefined]); // eslint-disable-line
 
-  if (!known || running || !known.built) return (
+  if (!known || running || !known.built) {
+    const loadFailed = (knownError || tasksError) && !known;
+    const jobFailed = job?.status === "failed";
+    return (
     <>
       <h2 className="text-lg font-semibold">What Visaly knows about you</h2>
       <p className="mt-1 text-sm text-muted">Your writer is organising your documents into facts and stories: your results, the problems you solved, what you are good at. It takes a few minutes, once.</p>
-      {(knownError || tasksError) && !known
-        ? <div className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">
-            Visaly could not load this: {knownError || tasksError}
-            <button className="btn btn-ghost mt-2 min-h-10" onClick={() => { again(); reloadTasks(); }}>Try again</button></div>
-        : job?.status === "failed"
-        ? <div className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">{job.error}<button className="btn btn-ghost mt-2 min-h-10" disabled={building} onClick={build}>{building ? "Starting…" : "Try again"}</button></div>
+      {loadFailed
+        ? <div className="mt-4 rounded-xl bg-rose-50 p-4 text-sm text-rose-800" role="alert">
+            Visaly could not load this. {plainSetupError(knownError || tasksError, "Visaly did not answer.")}
+            </div>
+        : jobFailed
+        ? <div className="mt-4 rounded-xl bg-rose-50 p-4 text-sm text-rose-800" role="alert">
+            <p className="font-semibold">Visaly could not organise your documents.</p>
+            <p className="mt-1">{plainSetupError(job?.error,
+              "Your writer could not finish organising your documents.")}</p>
+            <p className="mt-1">Nothing is lost. Try again below, or go
+              back to Documents and check your CV is there as a readable
+              PDF, Word or text file.</p>
+            </div>
         : <p className="mt-4 flex items-center gap-2 text-sm text-teal-800" role="status"><Spinner className="size-4" label="Organising your documents" />{job?.progress || "Organising your documents…"}</p>}
+      <StepFooter nav={nav}
+        primaryDisabled={!loadFailed && !jobFailed || building}
+        primaryLabel={building ? "Starting…"
+          : loadFailed || jobFailed ? "Try again →" : "Organising…"}
+        onPrimary={loadFailed
+          ? () => { again(); reloadTasks(); } : build}
+        secondary={jobFailed ? (
+          <button type="button" className="btn btn-ghost !whitespace-normal text-left"
+            onClick={() => nav.goTo("documents")}>Check my documents</button>
+        ) : undefined} />
     </>
-  );
+    );
+  }
   const facts = Object.values(known.facts ?? {}).flat();
   const confirm = async () => {
     setBusy(true);
-    try { await api("/knowledge/confirm", {}); reload(); } catch (e) { toast((e as Error).message, "error"); } finally { setBusy(false); }
+    try {
+      await api("/knowledge/confirm", {});
+      reload(); nav.advance();
+    } catch (e) {
+      toast(plainSetupError(e, "That could not be saved. Try again."), "error");
+    } finally { setBusy(false); }
   };
   return (
     <>
@@ -1106,26 +1467,43 @@ function KnowledgeStep({ status, reload }: { status: SetupStatus; reload: () => 
           <h3 className="text-sm font-semibold">What Visaly concludes about you</h3>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink/85">{known.inferences.slice(0, 8).map((x, i) => <li key={i}>{x.shown_as || x.claim}</li>)}</ul>
         </div>)}
-      <div className="mt-5 flex flex-wrap gap-2">
-        <button className="btn btn-primary" disabled={busy} onClick={confirm}>{busy ? "Saving…" : "Yes, use this"}</button>
-        <button className="btn btn-ghost" disabled={busy || building} onClick={build}>{building ? "Starting…" : "Organise it again"}</button>
-      </div>
       {status.knowledge === "unconfirmed" && known.confirmed === false && known.unconfirmed ? <p className="mt-2 text-xs text-muted">{known.unconfirmed} items are new since you last looked.</p> : null}
+      <StepFooter nav={nav} primaryDisabled={busy}
+        primaryLabel={busy ? "Saving…"
+          : `Yes, use this — ${nav.nextLabel.replace(/^Continue/, "continue")}`}
+        onPrimary={confirm}
+        secondary={(
+          <button type="button" className="btn btn-ghost !whitespace-normal text-left"
+            disabled={busy || building} onClick={build}>
+            {building ? "Starting…" : "Organise it again"}</button>)} />
     </>
   );
 }
 
-function Sending({ status, reload }: { status: SetupStatus; reload: () => void }) {
+function Sending({ status, reload, nav }:
+  { status: SetupStatus; reload: () => void; nav: DetailsNav }) {
   const { busy, save } = useSave(reload);
+  const choose = async (auto: boolean) => {
+    if (await save("/setup/sending", { auto })) nav.advance();
+  };
   return (
     <>
       <h2 className="text-lg font-semibold">Sending applications</h2>
       <p className="mb-3 mt-1 text-sm text-muted">Visaly can send applications for you when every check passes, or prepare them for you to look at first. You can change this any time in Settings.</p>
       <blockquote className="mb-4 rounded-xl bg-canvas p-3 text-sm">{status.consent_text}</blockquote>
-      <div className="flex flex-wrap gap-2">
-        <button className="btn btn-primary" disabled={busy} onClick={() => save("/setup/sending", { auto: true })}>I agree: send for me</button>
-        <button className="btn btn-ghost" disabled={busy} onClick={() => save("/setup/sending", { auto: false })}>Let me review first</button>
-      </div>
+      {status.steps?.documents === false && (
+        <p className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="status">
+          Your documents are still missing, so Visaly cannot prepare or
+          send applications yet. Finishing takes you back to Documents
+          to add them.</p>)}
+      <StepFooter nav={nav} primaryDisabled={busy}
+        primaryLabel={busy ? "Saving…"
+          : `I agree: send for me — ${nav.nextLabel.toLowerCase()}`}
+        onPrimary={() => choose(true)}
+        secondary={(
+          <button type="button" className="btn btn-ghost !whitespace-normal text-left"
+            disabled={busy} onClick={() => choose(false)}>
+            {`Let me review first — ${nav.nextLabel.toLowerCase()}`}</button>)} />
     </>
   );
 }

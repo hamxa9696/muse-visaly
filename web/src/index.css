@@ -208,6 +208,25 @@ h2[tabindex="-1"]:focus { outline: none; }
   50% { transform: translate(-50%, -50%) scale(0.9); }
 }
 
+/* Your-details navigation (Bit 59): one bar on every section, stuck
+   to the bottom of the screen while the section scrolls — Back at
+   the bottom left, the primary Continue at the bottom right naming
+   the next section. Same place, every screen, so the way forward
+   is never hunted for in the middle of the page. */
+.setup-footer {
+  position: sticky; bottom: .75rem; z-index: 20;
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+  margin-top: 1.5rem; padding: .75rem;
+  border-radius: 1rem; background: rgb(255 255 255 / .95);
+  border: 1px solid rgb(6 40 58 / .1);
+  box-shadow: 0 12px 32px -12px rgb(6 40 58 / .35);
+  backdrop-filter: blur(6px);
+}
+.setup-footer-primary { margin-left: auto; }
+@media (max-width: 480px) {
+  .setup-footer { bottom: .5rem; padding: .625rem; }
+}
+
 /* Touch targets + readable disabled controls (accessibility pass). */
 summary { min-height: 2.5rem; }
 input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; opacity: .75; }
