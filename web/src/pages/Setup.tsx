@@ -152,8 +152,9 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
 }
 
 /** Progress header on every screen: Welcome, the 7 set-up steps, Summary,
- * Your details. Done and current steps are clickable; the person can
- * always see where they are and jump back to proof. */
+ * Your details. Only the later set-up steps are locked (they open in
+ * order): Summary can be viewed any time and Your details can be filled
+ * in any time, so both stay clickable whatever step is current. */
 function SetupStepper({ guide, screen, go }:
   { guide: Guide | null | undefined; screen: Screen; go: (s: Screen, d?: number) => void }) {
   const steps = guide?.steps ?? [];
@@ -180,10 +181,14 @@ function SetupStepper({ guide, screen, go }:
             () => go({ kind: "setup", index: i }, screen.kind === "setup" && i < screen.index ? -1 : 1),
             s.state === "done" ? <Check className="size-3 text-emerald-600" aria-hidden />
               : s.state === "needs_you" ? <CircleAlert className="size-3 text-amber-600" aria-hidden /> : undefined,
-            locked, locked ? `Finish "${steps[firstOpen].title}" first.` : "");
+            locked, locked
+              ? `Locked for now. Finish "${steps[firstOpen].title}" first. Summary and Your details stay open.`
+              : "");
         })}
-        {item("Summary", screen.kind === "summary", () => go({ kind: "summary" }))}
-        {item("Your details", screen.kind === "details", () => go({ kind: "details" }))}
+        {item("Summary", screen.kind === "summary", () => go({ kind: "summary" }),
+          undefined, false, "You can view the summary any time.")}
+        {item("Your details", screen.kind === "details", () => go({ kind: "details" }),
+          undefined, false, "You can fill in your details any time.")}
       </ol>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-white ring-1 ring-inset ring-line"
         role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
@@ -194,7 +199,10 @@ function SetupStepper({ guide, screen, go }:
       </div>
       {firstOpen !== -1 && steps.length > firstOpen + 1 && (
         <p className="mt-2 text-xs text-muted">
-          Steps after “{steps[firstOpen].title}” are locked until it is done — finish it first, then they open.</p>)}
+          Only the later set-up steps are locked: steps after
+          “{steps[firstOpen].title}” open once it is done. Summary can be
+          viewed any time, and Your details can be filled in any time —
+          neither of those waits.</p>)}
       {guide && <p className="mt-2 text-xs text-muted" role="status">
         {guide.done_count} of {guide.total} set-up steps done
         {guide.needs_you_count ? ` · ${guide.needs_you_count} need you` : ""}
@@ -258,7 +266,8 @@ function SetupWelcome({ guide, go, startIndex }:
               transition={{ delay: reduce ? 0 : i * 0.05, duration: 0.3 }}>
               <button type="button" disabled={!data.ready && i > startIndex}
                 title={!data.ready && i > startIndex
-                  ? `Finish "${data.steps[startIndex].title}" first.` : undefined}
+                  ? `Locked for now. Finish "${data.steps[startIndex].title}" first. Summary and Your details stay open.`
+                  : undefined}
                 onClick={() => go({ kind: "setup", index: i })}
                 className="flex w-full items-center gap-3 rounded-2xl bg-white/80 p-3 text-left ring-1 ring-inset ring-line transition hover:ring-teal-400 disabled:cursor-not-allowed disabled:opacity-60">
                 <StepMark state={step.state} />
@@ -267,7 +276,7 @@ function SetupWelcome({ guide, go, startIndex }:
                   <span className="block break-words text-sm text-muted">{step.plain}</span>
                   {!data.ready && i > startIndex && (
                     <span className="block text-xs font-medium text-amber-800">
-                      Locked — finish “{data.steps[startIndex].title}” first.</span>)}
+                      Locked for now — finish “{data.steps[startIndex].title}” first.</span>)}
                 </span>
                 <span className={`chip ${STATE_STYLE[step.state]}`}>{step.status_label}</span>
               </button>
@@ -282,6 +291,11 @@ function SetupWelcome({ guide, go, startIndex }:
           <button className="btn btn-ghost" onClick={() => go({ kind: "details" })}>
             Go to your details</button>
         </div>
+        {!data.ready && (
+          <p className="mt-3 text-xs text-muted">
+            Only the later set-up steps are locked, and they open in order.
+            You can view the Summary any time, and fill in Your details any
+            time — neither waits for the steps above.</p>)}
         {!extensionDone && (
           <div className="mt-5">
             <button className="btn btn-quiet !whitespace-normal text-left font-semibold text-teal-800 underline underline-offset-4"
@@ -425,7 +439,7 @@ function SetupSummary({ guide, go }:
         <p className="mt-2 text-sm text-muted" role="status">
           {data.ready
             ? "Every check passed. Here is the proof, step by step."
-            : `${data.done_count} of ${data.total} steps are done. The steps that still need you are marked below.`}
+            : `${data.done_count} of ${data.total} steps are done. The steps that still need you are marked below. You can view this summary any time, and fill in your details any time.`}
         </p>
         <ol className="mt-5 space-y-3">
           {data.steps.map((step, i) => (
@@ -485,7 +499,7 @@ function DetailsScreen({ status, reload, go }:
   return (
     <section aria-label="Your details" className="mt-6">
       <p className="text-xs font-semibold uppercase tracking-wide text-muted">
-        Your details · saved as you go — you can leave and come back</p>
+        Your details · fill these in any time · saved as you go — you can leave and come back</p>
       <ol className="mb-4 mt-3 flex flex-wrap gap-2 text-xs" aria-label="Your details progress">
         {STEPS.map((s, i) => {
           const reachable = i <= currentAt;

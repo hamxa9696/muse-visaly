@@ -1,6 +1,7 @@
 import { Loader2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { plainError } from "../api";
 
 const TIER_STYLE: Record<number, string> = {
   1: "bg-emerald-50 text-emerald-800 ring-emerald-200",
@@ -69,13 +70,13 @@ export function Spinner({ className = "size-4", label = "Loading" }: { className
 /** A load that failed: plain words and a retry, never an endless spinner
  *  or a misleading empty state. Stale data, when shown, is named as such. */
 export function LoadError({ title = "Visaly could not load this", error, onRetry, stale = false }:
-  { title?: string; error?: string | null; onRetry?: () => void; stale?: boolean }) {
+  { title?: string; error?: unknown; onRetry?: () => void; stale?: boolean }) {
   return (
     <div role="alert" className="card px-6 py-10 text-center">
       <h2 className="text-[17px] font-semibold">{title}</h2>
       <p className="mx-auto mt-1.5 max-w-md text-sm text-muted">
         {stale ? "What is below may be out of date. " : ""}
-        {error || "Visaly did not answer."} Check Visaly is open on this computer, then try again.
+        {plainError(error, "Visaly did not answer.")} Check Visaly is open on this computer, then try again.
       </p>
       {onRetry && <button type="button" className="btn btn-primary mt-5" onClick={onRetry}>Try again</button>}
     </div>
@@ -210,7 +211,10 @@ export function Stat({ label, value, hint }: { label: string; value: ReactNode; 
 }
 
 type Toast = { id: number; text: string; tone: "ok" | "error" };
-const ToastCtx = createContext<(text: string, tone?: "ok" | "error") => void>(() => {});
+/** Toast text is unknown on purpose: callers pass result.error and
+ *  caught errors whose shape is not guaranteed, and the provider
+ *  coerces every value to plain words before it is shown. */
+const ToastCtx = createContext<(text: unknown, tone?: "ok" | "error") => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
@@ -233,8 +237,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     if (timer) clearTimeout(timer);
     timers.current.delete(id);
   };
-  const push = useCallback((text: string, tone: "ok" | "error" = "ok") => {
-    const item = { id: Date.now() + Math.random(), text, tone };
+  const push = useCallback((text: unknown, tone: "ok" | "error" = "ok") => {
+    const item = { id: Date.now() + Math.random(), tone,
+      text: plainError(text, tone === "error" ? "Something went wrong. Try again." : "Done.") };
     setItems((x) => [...x.slice(-3), item]);
     arm(item);
   }, [arm]);

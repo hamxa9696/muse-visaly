@@ -337,7 +337,7 @@ class DesktopLaunch(FolderCase):
     def test_8_newer_server_is_current_not_stale(self):
         def fetch(url, timeout=1.5):
             return 200, json.dumps({"app": "Visaly", "pairing_protocol": 2,
-                                    "extension_build": "bit56-1"})
+                                    "extension_build": "bit57-1"})
         seen = desktop_launch.probe_server(
             "http://127.0.0.1:8765", fetch=fetch, expected="bit53-1")
         self.assertEqual("current", seen["state"])

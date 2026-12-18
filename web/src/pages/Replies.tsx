@@ -1,7 +1,7 @@
 import { ArrowRight, CalendarCheck, CircleSlash, ClipboardCheck, Inbox, MailCheck, PartyPopper } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ago, api, useApi } from "../api";
+import { ago, api, plainError, useApi } from "../api";
 import { CountUp, Rise, Stagger } from "../components/motion";
 import { Empty, LoadError, PageHeader, Spinner, flag, useToast } from "../components/ui";
 
@@ -82,8 +82,8 @@ function MailBar({ box, reload }: { box: Mailbox; reload: () => void }) {
   const check = async () => {
     setBusy(true);
     try {
-      const out = await api<{ result: { status: string; error?: string; recorded?: unknown[]; fetched?: number } }>("/replies/check", {});
-      if (out.result.status === "error") toast(out.result.error ?? "The inbox could not be read", "error");
+      const out = await api<{ result: { status: string; error?: unknown; recorded?: unknown[]; fetched?: number } }>("/replies/check", {});
+      if (out.result.status === "error") toast(plainError(out.result.error, "The inbox could not be read."), "error");
       else toast(`Read ${out.result.fetched ?? 0} new emails, ${out.result.recorded?.length ?? 0} replies recorded`);
       reload();
     } catch (e) { toast((e as Error).message, "error"); } finally { setBusy(false); }

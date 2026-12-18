@@ -1,7 +1,7 @@
 import { Check, Chrome, Copy, FolderOpen, Puzzle } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, useApi } from "../api";
+import { api, plainError, useApi } from "../api";
 import { Spinner, useToast } from "./ui";
 
 type Profile = { directory: string; name: string };
@@ -30,7 +30,7 @@ type Placed = { mode: "store" | "unpacked" | "choose-profile";
   opened: boolean; already_open?: boolean; steps?: string[];
   staged_folder?: string; path_copied?: boolean; honest_limit?: string;
   folder_ready?: boolean; folder_name?: string; folder_where?: string;
-  error?: string; expected_build?: string;
+  error?: unknown; expected_build?: string;
   chosen_profile?: Profile | null; chrome_profiles?: Profile[];
   pairing?: { port: number; code: string } };
 
@@ -145,11 +145,11 @@ export default function ExtensionInstall({ onChange, onContinue }:
         <button className="btn btn-ghost h-12 px-5 text-base"
           onClick={async () => {
             try {
-              const result = await api<{ opened: boolean; already_open?: boolean; error?: string }>(
+              const result = await api<{ opened: boolean; already_open?: boolean; error?: unknown }>(
                 "/setup/extension/open", { explicit_open: true });
               toast(result.opened
                 ? "Chrome is open. Do the next step."
-                : result.error ?? "Chrome did not open. Try again.",
+                : plainError(result.error, "Chrome did not open. Try again."),
                 result.opened || result.already_open ? "ok" : "error");
               onChange?.(); await reload();
             } catch (e) { toast((e as Error).message, "error"); }
@@ -207,14 +207,14 @@ export default function ExtensionInstall({ onChange, onContinue }:
     if (busy === "opening") return;
     setBusy("opening"); setOpenError(null);
     try {
-      const result = await api<{ opened: boolean; already_open?: boolean; error?: string }>(
+      const result = await api<{ opened: boolean; already_open?: boolean; error?: unknown }>(
         "/setup/extension/open", { explicit_open: true });
       if (!result.opened && !result.already_open) {
-        setOpenError(result.error ?? "Chrome did not open. Try again.");
+        setOpenError(plainError(result.error, "Chrome did not open. Try again."));
       }
       toast(result.opened || result.already_open
         ? "Chrome is open. Do the next step."
-        : result.error ?? "Chrome did not open. Try again.",
+        : plainError(result.error, "Chrome did not open. Try again."),
         result.opened || result.already_open ? "ok" : "error");
       onChange?.(); await reload();
     } catch (e) {
@@ -258,8 +258,8 @@ export default function ExtensionInstall({ onChange, onContinue }:
           ...result }));
         toast("✓ Your folder is ready.", "ok");
       } else {
-        setPrepareError(result.error
-          ?? "Visaly could not make the folder. Try again.");
+        setPrepareError(plainError(result.error,
+          "Visaly could not make the folder. Try again."));
       }
       onChange?.(); await reload();
     } catch (e) {
@@ -275,11 +275,11 @@ export default function ExtensionInstall({ onChange, onContinue }:
     if (busy) return;
     setBusy("show-folder");
     try {
-      const result = await api<{ opened: boolean; error?: string }>(
+      const result = await api<{ opened: boolean; error?: unknown }>(
         "/setup/extension/show-folder", { explicit_show: true });
       toast(result.opened
         ? "Look — Visaly-extension is highlighted."
-        : result.error ?? "The folder window did not open.",
+        : plainError(result.error, "The folder window did not open."),
         result.opened ? "ok" : "error");
       await reload();
     } catch (e) { toast((e as Error).message, "error"); }
@@ -298,7 +298,7 @@ export default function ExtensionInstall({ onChange, onContinue }:
       setRepairSteps(result.steps ?? null);
       toast(result.opened
         ? "Chrome is open. Do the repair clicks below."
-        : result.error ?? "Do the repair clicks below.",
+        : plainError(result.error, "Do the repair clicks below."),
         result.opened || result.already_open ? "ok" : "error");
       onChange?.(); await reload();
     } catch (e) { toast((e as Error).message, "error"); }

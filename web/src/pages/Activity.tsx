@@ -1,12 +1,12 @@
 import { X } from "lucide-react";
-import { ago, api, useApi, type Task } from "../api";
+import { ago, api, plainError as plainShape, useApi, type Task } from "../api";
 import { Empty, LoadError, PageHeader, Spinner } from "../components/ui";
 import { taskLabel } from "./Today";
 
 function summary(t: Task) {
   const r = t.result;
   if (!r) return null;
-  if (t.kind === "search") return Object.entries(r).map(([k, v]: [string, any]) => v.error ? `${k}: ${v.error}` : `${k}: ${v.found} found, ${v.new} new`).join(" · ");
+  if (t.kind === "search") return Object.entries(r).map(([k, v]: [string, any]) => v.error ? `${k}: ${plainError(v.error)}` : `${k}: ${v.found} found, ${v.new} new`).join(" · ");
   if (t.kind === "careers") return `${r.found} postings found, ${r.new} new`;
   if (t.kind === "prepare") return "Job ad read; application prepared";
   if (t.kind === "write" || t.kind === "write_ahead") return r.seconds ? `Written in ${Math.round(r.seconds / 60) || 1} min` : "Written";
@@ -16,8 +16,8 @@ function summary(t: Task) {
 }
 
 /** What went wrong, in words the candidate can act on; the technical text stays in the log. */
-export function plainError(error: string | null | undefined) {
-  const e = String(error || "");
+export function plainError(error: unknown) {
+  const e = plainShape(error, "It didn't finish.");
   if (/figures not in the candidate's facts/i.test(e)) return "The letter mentioned numbers that aren't in your record, so it was not used. Nothing was sent.";
   if (/failed the checks/i.test(e)) return "The CV or letter didn't pass Visaly's checks, so nothing was sent.";
   if (/usage limit|rate limit/i.test(e)) return "The writer's plan limit was reached. It is tried again later.";
@@ -42,7 +42,7 @@ export default function Activity() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">{taskLabel(t)}</div>
-                  <div title={t.status === "failed" ? t.error ?? "" : undefined} className={`truncate text-xs ${t.status === "failed" ? "text-rose-600" : "text-muted"}`}>
+                  <div title={t.status === "failed" ? plainError(t.error) : undefined} className={`truncate text-xs ${t.status === "failed" ? "text-rose-600" : "text-muted"}`}>
                     {t.status === "running" ? t.progress : t.status === "failed" ? plainError(t.error) : t.status === "queued" ? "Waiting its turn" : summary(t) || (t.status === "done" ? "Done" : t.status === "cancelled" ? "Cancelled" : t.status)}
                   </div>
                 </div>

@@ -92,7 +92,7 @@ class SetupFlow(unittest.TestCase):
         src = read("web/src/pages/Setup.tsx")
         self.assertIn("Stay here", src)
         self.assertIn("onPointerDownCapture={pauseAdvance}", src)
-        self.assertIn("Locked — finish", src)      # visible locked reason
+        self.assertIn("Locked for now. Finish", src)      # visible locked reason
 
     def test_polling_stops_when_done(self):
         ext = read("web/src/components/ExtensionInstall.tsx")

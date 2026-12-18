@@ -17,7 +17,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import (desktop, discovery, keystore, library, naming, policy, run, sponsors,
                 structure, tracking)
@@ -59,11 +61,89 @@ async def lifespan(_app):
 
 app = FastAPI(title="Visaly", lifespan=lifespan, docs_url=None, redoc_url=None)
 
+# --- shared error contract ---------------------------------------------------------------
+# Every error response, from every path (handlers, validation, the
+# middleware, unexpected crashes), is {"detail": "<plain words>"}: the
+# detail is ALWAYS a plain string the dashboard can show as-is. It is
+# never FastAPI's default validation list, never a dict, never empty,
+# and an unexpected crash never leaks its message, type or paths.
+PLAIN_ERROR = ("Something went wrong in Visaly. Try again. "
+               "If it keeps happening, restart Visaly.")
+PLAIN_BAD_REQUEST = "That could not be read. Check it and try again."
+
+
+def _plain_detail(detail, fallback=PLAIN_BAD_REQUEST):
+    """Coerce any error detail to one plain string (see contract above)."""
+    if isinstance(detail, str):
+        return detail if detail.strip() else fallback
+    if isinstance(detail, (list, tuple)):
+        parts = [part for part in
+                 (_plain_detail(item, "") for item in detail) if part]
+        return "; ".join(parts) or fallback
+    if isinstance(detail, dict):
+        for key in ("msg", "message", "detail", "error"):
+            if key in detail:
+                text = _plain_detail(detail[key], "")
+                if text:
+                    return text
+        return fallback
+    if detail is None:
+        return fallback
+    return str(detail).strip() or fallback
+
+
+def _error_response(status, detail, fallback=PLAIN_BAD_REQUEST,
+                    headers=None, **extra):
+    body = {"detail": _plain_detail(detail, fallback), **extra}
+    return JSONResponse(body, status_code=status,
+                        headers={**SECURITY_HEADERS, **(headers or {})})
+
 
 @app.exception_handler(tasks.SetupNeeded)
 def setup_needed(_request, error):
     """Applying before set-up is finished: say what is still needed (searching never asks)."""
-    return JSONResponse({"detail": str(error), "setup_needed": True}, status_code=409)
+    return _error_response(409, str(error), setup_needed=True)
+
+
+@app.exception_handler(RequestValidationError)
+def validation_error(_request, error):
+    """A request Visaly could not read (wrong shape, bad JSON, ...).
+
+    FastAPI's default detail is a list echoing the input back; the
+    dashboard toast can only show plain words, so name the fields to
+    check and nothing the person sent."""
+    fields = []
+    for item in error.errors():
+        loc = [part for part in item.get("loc", ())
+               if isinstance(part, str)
+               and part not in ("body", "query", "path", "header", "cookie")]
+        if loc and loc[-1] not in fields:
+            fields.append(loc[-1])
+    if fields:
+        detail = ("Check " + ", ".join(f"“{name}”" for name in fields[:3])
+                  + " and try again.")
+    else:
+        detail = PLAIN_BAD_REQUEST
+    return _error_response(422, detail)
+
+
+@app.exception_handler(StarletteHTTPException)
+def http_error(_request, error):
+    detail = error.detail
+    if error.status_code == 404 and detail in (None, "Not Found"):
+        detail = "Not found."
+    elif error.status_code == 405 and detail in (None, "Method Not Allowed"):
+        detail = "That way of asking is not used here. Reload Visaly and try again."
+    return _error_response(error.status_code, detail,
+                           headers=getattr(error, "headers", None))
+
+
+@app.exception_handler(Exception)
+def unexpected_error(_request, _error):
+    """An unexpected crash: plain words only. The real error stays in
+    the server log (Starlette re-raises after this response); its
+    message, type and file paths never reach the dashboard."""
+    return _error_response(500, PLAIN_ERROR, fallback=PLAIN_ERROR)
 
 
 MAX_BODY = 32_000_000  # a 20 MB document, base64-encoded, with headroom (Bit 27)
@@ -126,28 +206,27 @@ def _extension_pairing_request(request):
 @app.middleware("http")
 async def local_only(request: Request, call_next):
     if request.headers.get("host") not in LOCAL_HOSTS:
-        return JSONResponse({"detail": "Visaly only answers on this computer."}, 403)
+        return _error_response(403, "Visaly only answers on this computer.")
     try:
         length = int(request.headers.get("content-length") or 0)
     except ValueError:
         length = MAX_BODY + 1
     if length < 0 or length > MAX_BODY:
-        return JSONResponse({"detail": "That request is too large."}, 413,
-                            headers=SECURITY_HEADERS)
+        return _error_response(413, "That request is too large.")
     path = request.url.path
     filler = _filler_request(request) or _extension_pairing_request(request)
     origin = request.headers.get("origin")
     if origin and origin.split("//", 1)[-1] not in LOCAL_HOSTS and not filler:
-        return JSONResponse({"detail": "Cross-site request refused."}, 403)
+        return _error_response(403, "Cross-site request refused.")
     if request.headers.get("sec-fetch-site") == "cross-site" and not filler:
-        return JSONResponse({"detail": "Cross-site request refused."}, 403)
+        return _error_response(403, "Cross-site request refused.")
     # CSRF defence (Bit 27): every dashboard API call carries a custom header a
     # cross-site page cannot set without a CORS preflight we never grant. This
     # also covers requests with no Origin at all, which the old check let by.
     if path.startswith("/api/") and not filler \
             and not (request.method == "GET" and path.startswith(FILE_GETS)) \
             and request.headers.get("x-visaly-app") != "1":
-        return JSONResponse({"detail": "Cross-site request refused."}, 403)
+        return _error_response(403, "Cross-site request refused.")
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         # The declared length is not the cap: a chunked body (or a lying
         # header) is counted as it streams, and refused past the cap
@@ -156,25 +235,49 @@ async def local_only(request: Request, call_next):
         async for chunk in request.stream():
             body.extend(chunk)
             if len(body) > MAX_BODY:
-                return JSONResponse({"detail": "That request is too large."}, 413,
-                                    headers=SECURITY_HEADERS)
+                return _error_response(413, "That request is too large.")
         counted = bytes(body)
 
         async def replay():
             return {"type": "http.request", "body": counted, "more_body": False}
 
         request._receive = replay  # noqa: SLF001 - Starlette's body channel
+        # Starlette's _CachedRequest replays only a body cached via
+        # body(); a body consumed via stream() is handed downstream as
+        # EMPTY, so every handler saw {} — the explicit_open flag (and
+        # every other POST value) never arrived, whatever the bundle
+        # sent. Cache the counted body where wrapped_receive looks.
+        request._body = counted  # noqa: SLF001 - Starlette's body cache
     try:
         response = await call_next(request)
     except ValueError as error:
-        return JSONResponse({"detail": str(error)}, 400)
+        # ValueError is this codebase's plain-words domain error; an
+        # empty one still owes the dashboard a readable string.
+        return _error_response(400, str(error))
     for name, value in SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
     return response
 
 
 def fail(message, code=400):
-    raise HTTPException(code, message)
+    # Coerced through the shared contract: a list/dict/None message
+    # from some helper still reaches the dashboard as plain words.
+    raise HTTPException(code, _plain_detail(message))
+
+
+def _explicit_click(body, flag, message):
+    """Guard for the three explicit-click extension endpoints.
+
+    A current bundle sends {flag: true}; an older (stale) bundle
+    already open in the person's Chrome sends {} — that click is
+    still theirs, and the middleware has already required the
+    dashboard's own CSRF header, which a cross-site page cannot set,
+    so a missing flag is accepted instead of surfacing the guard
+    toast. A flag sent as anything but true, or any truly unknown
+    key, is still refused: no request value reaches a command/path."""
+    if not isinstance(body, dict) or set(body) - {flag} \
+            or (flag in body and body[flag] is not True):
+        fail(message)
 
 
 # --- overview ------------------------------------------------------------------------------
@@ -1846,9 +1949,9 @@ def setup_extension_show_folder(body: dict = Body(default={})):
     Visaly-extension folder in Finder/File Explorer, selected."""
     from .. import extension_place
 
-    if set(body) - {"explicit_show"} or body.get("explicit_show") is not True:
-        fail("The folder window opens only from the "
-             "“Show me the folder” button.")
+    _explicit_click(body, "explicit_show",
+                    "The folder window opens only from the "
+                    "“Show me the folder” button.")
     _, folder = firstrun.current()
     return extension_place.show_folder(folder, explicit=True)
 
@@ -1858,13 +1961,15 @@ def setup_extension_open(body: dict = Body(default={})):
     """The one explicit button: "Open Manage extensions in my Chrome".
 
     This is the only endpoint that launches Chrome, once per click,
-    into the already-chosen profile. It refuses to run without the
-    explicit flag that only that button sends."""
+    into the already-chosen profile. A current bundle sends the
+    explicit flag; a stale bundle's click sends none and is still
+    honoured (see _explicit_click) — the dashboard CSRF header the
+    middleware requires is the proof this came from Visaly itself."""
     from .. import extension_place
 
-    if set(body) - {"explicit_open"} or body.get("explicit_open") is not True:
-        fail("Chrome opens only from the “Open Manage extensions in my "
-             "Chrome” button.")
+    _explicit_click(body, "explicit_open",
+                    "Chrome opens only from the “Open Manage extensions in my "
+                    "Chrome” button.")
     _, folder = firstrun.current()
     return extension_place.open_manage_extensions(folder, explicit=True)
 
@@ -1877,9 +1982,9 @@ def setup_extension_repair(body: dict = Body(default={})):
     unpacked clicks. No request value reaches a command or a path."""
     from .. import extension_place
 
-    if set(body) - {"explicit_repair"} or body.get("explicit_repair") is not True:
-        fail("Repair starts only from the "
-             "“Repair Visaly in Chrome” button.")
+    _explicit_click(body, "explicit_repair",
+                    "Repair starts only from the "
+                    "“Repair Visaly in Chrome” button.")
     _, folder = firstrun.current()
     return extension_place.repair(folder, explicit=True)
 
@@ -2014,8 +2119,8 @@ def spa(path: str):
         fail("Not found.", 404)
     index = STATIC / "index.html"
     if not index.is_file():
-        return JSONResponse({"detail": "The web app isn't built yet: run `npm run build` in "
-                                       "web/."}, 503)
+        return _error_response(503, "The web app isn't built yet: run `npm run build` in "
+                                    "web/.")
     return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
