@@ -4651,7 +4651,7 @@ async (data) => {
   }
   report(filled, attached, left, result.reasons,
     {waiting: result.waiting, needsCv: needsCv, slow: timing.slow});
-  return {ok: true, timing: timing, filled: filled, filled_labels: (result.seen || []).filter(function (x) { return !x.left; }).map(function (x) { return x.label; }), attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
+  return {ok: true, timing: timing, filled: filled, filled_labels: (result.seen || []).filter(function (x) { return !x.left && left.indexOf(x.label) < 0 && !(result.reasons || {})[x.label] && !declarationKind(x.label) && !neverField(x.label, x); }).map(function (x) { return x.label; }), attached: attached, left: left, reasons: result.reasons || {}, ai: aiNow(),
           ledger: result.ledger || null, inventories: result.inventories || null,
           needs_cv: needsCv, driven: navigator.webdriver === true, host: location.hostname, opened: openedWith,
           consent: consentOutcome, cmp: consentCmp, steps: stepGraph,

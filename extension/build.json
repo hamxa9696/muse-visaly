@@ -1,8 +1,8 @@
 {
- "build": "bit59-1",
+ "build": "bit60-1",
  "sources": {
   "agent.js": "0c014acf7d4164b43bc38d21f0a241d1221e60ab05427d61618d5bbf3f5cd2d8",
-  "fill.js": "e1b8a8268bc5d88054180c4cbc79a1cf67d6de66c03e32e1c18b79c14259acdd",
+  "fill.js": "56dad65566fb3297bb61442fa4212ef479157d48507a8640011d274e341e1dca",
   "panel.html": "36da9b98ca87b09bd9cd031e2f08de58182ca6c63ee76031db565ad8d28d48f1",
   "panel.js": "265c8c4058904d2e246e61352935847942c2d6d1f00e4a289aea53de09bd3721"
  }
