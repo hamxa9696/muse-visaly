@@ -9,7 +9,9 @@ type Status = {
   installed: boolean; installed_in_chosen: boolean; profiles: string[];
   chrome_profiles: Profile[]; chosen_profile: Profile | null;
   needs_profile_choice: boolean; developer_mode: boolean | null;
-  paired: boolean; permission_state: string | null;
+  paired: boolean; paired_ever?: boolean; paired_fresh?: boolean;
+  paired_at?: string | null; paired_build?: string | null;
+  permission_state: string | null;
   system: "mac" | "windows" | "other"; store_url: string | null;
   staged_folder: string; chrome_found: boolean; honest_limit: string;
   folder_ready?: boolean; folder_name?: string; folder_where?: string;
@@ -79,7 +81,8 @@ export default function ExtensionInstall({ onChange, onContinue }:
   const installed = data?.chosen_profile
     ? Boolean(data.installed_in_chosen) : installedAny;
   const wrongProfile = Boolean(data?.chosen_profile && installedAny && !installed);
-  const paired = Boolean(data?.paired);
+  const paired = Boolean(data?.paired_fresh ?? data?.paired);
+  const pairedEver = Boolean(data?.paired_ever ?? data?.paired);
   const perm = data?.permission_state;
   const granted = perm === "granted";
   const permDecided = ["granted", "partial-https", "partial-tabs",
@@ -108,6 +111,56 @@ export default function ExtensionInstall({ onChange, onContinue }:
       : !paired ? "pair" : "allow");
   }, [data, picture, store, folderReady, developerOn, installed, paired]);
 
+  const pairingCode = (data?.pairing ?? placed?.pairing)?.code?.trim() ?? "";
+  const copyCode = async () => {
+    const code = pairingCode;
+    if (!code) {
+      toast("No code to copy yet. Click “Show my code” first.", "error");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(code);
+      // Prove the clipboard holds the code (length only in words,
+      // never the code in a log). Read-back can be refused by the
+      // browser; then say so plainly and select the code instead
+      // of claiming a success we cannot prove.
+      let readBack: string | null = null;
+      try { readBack = await navigator.clipboard.readText(); }
+      catch { readBack = null; }
+      if (readBack !== null && readBack.trim() !== code) {
+        setCodeCopied(false);
+        toast("Copy did not stick — the clipboard holds something else. Select the code above and copy it yourself.", "error");
+        return;
+      }
+      if (readBack === null) {
+        setCodeCopied(false);
+        toast("Visaly could not prove the copy. The code is shown above — select it, copy it, then paste it in the extension.", "error");
+        return;
+      }
+      setCodeCopied(true);
+      toast("Code copied and checked. Paste it in the extension page in Chrome.", "ok");
+    } catch {
+      setCodeCopied(false);
+      toast("Copy did not work. Select the code above and copy it yourself.", "error");
+    }
+  };
+  const codeBox = pairingCode ? (
+    <span className="block">
+      <span className="mb-1 block text-base font-semibold">
+        Your code — from the Visaly app</span>
+      <span className="flex flex-wrap items-center gap-3">
+        <code data-pairing-code className="select-all rounded-xl bg-teal-50 px-4 py-2 text-xl font-bold tracking-wide ring-2 ring-teal-500">
+          {pairingCode}</code>
+        <button className="btn btn-ghost h-11 px-5 text-base" onClick={copyCode}>
+          <Copy className="size-4" />{codeCopied ? "Copied — copy again" : "Copy the code"}</button>
+      </span>
+      <span className="mt-1 block text-sm text-muted">
+        If the extension box is empty, paste this code there and
+        click “Check and save code” — even if this step says Done.</span>
+    </span>) : (
+    <button className="btn btn-ghost h-11 px-5 text-base" disabled={!!busy}
+      onClick={() => prepare({})}>Show my code</button>);
+
   if (!data) return (
     <section aria-label="Add Visaly to Chrome" className="card mb-4 p-6">
       <h2 className="text-2xl font-bold">Add Visaly to Chrome</h2>
@@ -134,6 +187,7 @@ export default function ExtensionInstall({ onChange, onContinue }:
         <p className="mt-1 text-base text-muted" role="status">
           ✓ Visaly app build {data.server_build} is answering
           on this computer.</p>)}
+      <div className="mt-4">{codeBox}</div>
       <div className="mt-4 flex flex-wrap gap-2">
         {onContinue && (
           <button className="btn btn-primary h-12 px-6 text-base"
@@ -453,35 +507,18 @@ export default function ExtensionInstall({ onChange, onContinue }:
 
   push({ key: "pair",
     title: "Copy the code from the Visaly app. Paste it in the extension.",
-    line: paired ? "✓ Done. Your code worked."
+    line: paired ? "✓ Done. Your code worked. The code stays below in case the extension box is empty."
+      : pairedEver ? "Your code worked before, but that proof is old — the extension may have been reinstalled with an empty box. Paste the code below again."
       : "Your code is below. Paste it in the extension page, then click “Check and save code”.",
     lines: paired ? undefined : [
+      ...(pairedEver ? ["Your code worked before, but that proof is old — the extension may have been reinstalled with an empty box. Paste the code below again."] : []),
       "The Visaly app shows you a code here on this screen.",
       "The code is in the box below.",
       "Click “Copy the code”.",
       "Go to the extension page. Chrome opened it for you.",
       "Paste the code in the box there. Click “Check and save code”."],
     done: paired,
-    action: paired ? undefined : (placed?.pairing ?? data.pairing) ? (
-      <span className="block">
-        <span className="mb-1 block text-base font-semibold">
-          Your code — from the Visaly app</span>
-        <span className="flex flex-wrap items-center gap-3">
-          <code className="select-all rounded-xl bg-teal-50 px-4 py-2 text-xl font-bold tracking-wide ring-2 ring-teal-500">
-            {(placed?.pairing ?? data.pairing)!.code}</code>
-          <button className="btn btn-ghost h-11 px-5 text-base"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText((placed?.pairing ?? data.pairing)!.code);
-                setCodeCopied(true);
-                toast("Code copied. Paste it in the extension page in Chrome.", "ok");
-              } catch { toast("Copy did not work. Type the code in the extension page.", "error"); }
-            }}>
-            <Copy className="size-4" />{codeCopied ? "Copied — copy again" : "Copy the code"}</button>
-        </span>
-      </span>) : (
-      <button className="btn btn-ghost h-11 px-5 text-base" disabled={!!busy}
-        onClick={() => prepare({})}>Show my code</button>) });
+    action: codeBox });
 
   push({ key: "allow", title: "Click “Allow Visaly on employer sites”",
     line: granted ? "✓ Done. Visaly can work on employer sites (secure sites)."

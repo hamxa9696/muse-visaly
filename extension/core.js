@@ -424,8 +424,10 @@ globalThis.VisalyExtCore = (() => {
       "no-code": {ok: false, tone: "failure",
         title: "No code yet.",
         detail: "The code box is empty, so there was nothing to check.",
-        next: "Paste the code in the box above, then click “Check " +
-              "and save code”."},
+        next: "In the Visaly app, on the ‘Add Visaly to Chrome’ " +
+              "screen, click “Copy the code” — it is shown there " +
+              "even if that step says Done. Paste it above, then " +
+              "click “Check and save code”."},
       "wrong-code": {ok: false, tone: "failure",
         title: "That code did not work.",
         detail: "Visaly is open on this computer, but it said no to " +

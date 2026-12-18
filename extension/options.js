@@ -10,7 +10,7 @@
 // comes from core.js so popup, options and the worker never disagree.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit57-1";
+const BUILD = "bit58-1";
 // Script-alive proof, set before anything else can fail: if this line
 // never replaces "starting…", Chrome is running an old/broken copy and
 // the app's Repair button is the next click.
@@ -227,6 +227,11 @@ const refresh = async (autoAdvance) => {
           "it as it opens."
         : "Next click: “Allow Visaly on employer sites” below, " +
           "then click Allow.");
+  } else if (status && !status.paired) {
+    showBanner("result", "info",
+      "No code saved in this extension yet.",
+      "This extension copy has an empty code box — for example after reinstalling it. That is normal; nothing is broken.",
+      "Next click: in the Visaly app, on the ‘Add Visaly to Chrome’ screen, click “Copy the code” — the code is shown there even if that step says Done. Paste it above, then click “Check and save code”.");
   } else if (status && status.paired) {
     showBanner("result", "failure", status.serverLabel, "",
       "Next click: “Check and save code” — leave the box empty to " +

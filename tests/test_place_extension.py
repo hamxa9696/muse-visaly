@@ -626,7 +626,7 @@ class GuidedPlace(unittest.TestCase):
                 ("scripts/place_extension.py", "script: place_extension.py")):
             self.assertIn(caller, (ROOT / rel).read_text("utf-8"), rel)
 
-    def test_prepare_folder_stages_verifies_copies_and_failure_is_plain(self):
+    def test_prepare_folder_stages_verifies_no_clipboard_and_failure_is_plain(self):
         from ja import extension_place
         helper = self._fake_helper(
             [{"directory": "Default", "name": "Personal"}])
@@ -639,8 +639,9 @@ class GuidedPlace(unittest.TestCase):
             helper.folder_ready.assert_called_once()
             # str(Path(...)) uses backslashes on Windows; the staged
             # folder value is the same either way.
-            helper.copy_to_clipboard.assert_called_once_with(
-                str(Path("/tmp/Visaly-extension")))
+            # Bit 58: preparing must not overwrite a copied code.
+            helper.copy_to_clipboard.assert_not_called()
+            self.assertFalse(result["path_copied"])
             helper.open_extensions_page.assert_not_called()
             # Failure: one short line, no traceback, nothing opened.
             helper.stage.side_effect = OSError("disk full at /home/x")

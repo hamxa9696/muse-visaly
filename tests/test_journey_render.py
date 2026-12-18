@@ -138,7 +138,7 @@ class FreshJourneyTests(unittest.TestCase):
                 # Mocked extension hello: pairing code from the app,
                 # hello as the extension would send it.
                 ext = _api("/api/setup/extension")
-                code = ext.get("pairing_code") or ext.get("code")
+                code = (ext.get("pairing") or {}).get("code")
                 if code:
                     hello = _api("/api/filler/hello",
                                  {"build": ext.get("server_build"),
@@ -160,6 +160,128 @@ class FreshJourneyTests(unittest.TestCase):
                 real_errors = [e for e in errors
                                if "favicon" not in e and "422" not in e]
                 self.assertEqual(real_errors, [])
+            finally:
+                browser.close()
+
+    def test_pairing_code_old_hello_empty_extension_and_copy(self):
+        """Exact live screenshots: guide paired-before, extension empty.
+
+        Code must stay visible/copyable, clipboard read-back must
+        equal it (asserted by length/hash, never printed), and the
+        extension empty state must name the next click then accept
+        the pasted code.
+        """
+        import hashlib
+        from playwright.sync_api import sync_playwright
+
+        test_code = "test-code-58-not-a-secret"
+        status = {
+            "installed": True, "installed_in_chosen": True,
+            "profiles": ["Profile 2"],
+            "chrome_profiles": [{"directory": "Profile 2", "name": "You"}],
+            "chosen_profile": {"directory": "Profile 2", "name": "You"},
+            "needs_profile_choice": False, "developer_mode": True,
+            "paired": False, "paired_ever": True, "paired_fresh": False,
+            "paired_at": "2026-12-01T00:00:00Z", "paired_build": "bit58-1",
+            "permission_state": None, "system": "mac", "store_url": None,
+            "staged_folder": "/tmp/Visaly-extension", "chrome_found": True,
+            "honest_limit": "", "folder_ready": True,
+            "folder_name": "Visaly-extension", "folder_where": "Downloads",
+            "expected_build": "bit58-1", "seen_build": "bit58-1",
+            "server_build": "bit58-1", "build_mismatch": False,
+            "repair_needed": False, "staged_builds": [],
+            "guide": {"current": "pair", "complete": False, "steps": []},
+            "pairing": {"port": PORT, "code": test_code},
+            "readiness": {"state": "needs-pair", "ready": False,
+                          "forward": True, "warning": False,
+                          "next_action": "Paste the code in the extension"},
+        }
+        shots = Path(os.environ.get(
+            "JA_JOURNEY_SHOTS", "/tmp/visaly-journey-shots"))
+        shots.mkdir(parents=True, exist_ok=True)
+        with sync_playwright() as play:
+            browser = play.chromium.launch(headless=True)
+            context = browser.new_context()
+            context.grant_permissions(
+                ["clipboard-read", "clipboard-write"], origin=BASE)
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            try:
+                page.route("**/api/setup/extension", lambda route: route.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps(status)))
+                page.goto(BASE + "/")
+                page.wait_for_selector("text=Welcome to Visaly", timeout=20000)
+                page.get_by_role(
+                    "button", name="Or jump to: Add Visaly to Chrome").click()
+                page.wait_for_selector(
+                    "text=Your code worked before", timeout=15000)
+                self.assertTrue(page.locator("[data-pairing-code]").is_visible())
+                page.screenshot(path=str(shots / "08-old-hello-code-visible.png"))
+                page.get_by_role("button", name="Copy the code").click()
+                page.wait_for_selector(
+                    "text=Code copied and checked", timeout=10000)
+                clipped = page.evaluate("navigator.clipboard.readText()")
+                self.assertEqual(len(clipped), len(test_code))
+                self.assertEqual(
+                    hashlib.sha256(clipped.encode()).hexdigest(),
+                    hashlib.sha256(test_code.encode()).hexdigest())
+
+                # Returning fresh-paired: code still visible/copyable.
+                status.update({"paired": True, "paired_fresh": True,
+                               "permission_state": "granted",
+                               "readiness": {"state": "ready", "ready": True,
+                                             "forward": True,
+                                             "warning": False,
+                                             "next_action": "Continue"}})
+                page.reload()
+                page.wait_for_selector("text=Welcome to Visaly", timeout=20000)
+                page.get_by_role(
+                    "button", name="Or jump to: Add Visaly to Chrome").click()
+                page.wait_for_selector("[data-pairing-code]", timeout=15000)
+                page.screenshot(path=str(shots / "09-fresh-paired-code-visible.png"))
+
+                # Extension storage cleared: empty state + paste success.
+                ext_page = context.new_page()
+                ext_page.add_init_script("""
+                  window.__paired = false;
+                  window.chrome = {
+                    runtime: {lastError: null, sendMessage: (msg, cb) => {
+                      if (msg.op === 'pair') {
+                        window.__paired = msg.code === 'test-code-58-not-a-secret';
+                        cb(window.__paired
+                          ? {ok:true, tone:'success', title:'✓ Code saved. Visaly is answering.', detail:'Checked.', next:'Next click: Allow below.', port:8765}
+                          : {ok:false, tone:'failure', title:'That code did not work.', detail:'', next:'Copy again.'});
+                      } else {
+                        cb({paired: window.__paired, reachable: window.__paired,
+                            port: 8765, build: 'bit58-1',
+                            serverLabel: window.__paired ? 'Visaly is answering.' : 'No code saved yet.',
+                            permission: {state:'not-asked', https:false, tabs:false,
+                              canAutoFill:false, label:'Allow is not on yet.', detail:''},
+                            lastInjectFailure: null});
+                      }
+                    }},
+                    storage: {local: {get: async () => ({})}},
+                    permissions: {
+                      contains: (want, cb) => cb(false),
+                      request: async () => false,
+                      onAdded: {addListener: () => {}},
+                      onRemoved: {addListener: () => {}}},
+                  };
+                """)
+                ext_page.goto((ROOT / "extension" / "options.html").as_uri())
+                ext_page.wait_for_selector(
+                    "text=No code saved in this extension yet", timeout=10000)
+                ext_page.screenshot(
+                    path=str(shots / "10-extension-empty-code.png"))
+                ext_page.locator("#token").fill(clipped)
+                ext_page.locator("#save").click()
+                ext_page.wait_for_selector(
+                    "text=Code saved. Visaly is answering", timeout=10000)
+                ext_page.screenshot(
+                    path=str(shots / "11-extension-code-saved.png"))
+                self.assertEqual(errors, [])
             finally:
                 browser.close()
 

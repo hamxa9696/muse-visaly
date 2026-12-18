@@ -38,13 +38,13 @@ class SetupReadyChoices(unittest.TestCase):
         self.assertEqual(ext_step(view)["state"], "needs_you")
 
     def test_stale_pairing_hello_warns_not_traps(self):
-        # Bit 56: installed-in-Chrome (current filesystem proof) +
-        # a hello ever + permission decided is Done; staleness is a
-        # warning line, never a stuck guide with no forward action.
+        # Bit 58: old hello is history, not Done — extension may
+        # have been reinstalled empty. Guide shows code again and
+        # forward stays open; it never traps.
         data = checks()
         data["extension"]["seen"]["at"] = "2026-11-01T11:59:00Z"
         view = setupchecks.derive(data)
-        self.assertEqual(ext_step(view)["state"], "done")
+        self.assertEqual(ext_step(view)["state"], "needs_you")
         self.assertIn("hello", " ".join(ext_step(view)["proof"]))
 
     def test_build_mismatch_hello_warns_not_traps(self):
@@ -54,7 +54,7 @@ class SetupReadyChoices(unittest.TestCase):
                                  build_mismatch=True)
         data["extension"]["seen"]["build"] = "bit51-1"
         view = setupchecks.derive(data)
-        self.assertEqual(ext_step(view)["state"], "done")
+        self.assertEqual(ext_step(view)["state"], "needs_you")
 
     def test_wrong_profile_install_is_not_done(self):
         data = checks()

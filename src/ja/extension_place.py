@@ -566,6 +566,24 @@ PERM_DECIDED = ("granted", "partial-https", "partial-tabs",
                 "declined", "revoked")
 
 
+def _paired_fresh(seen, expected, now=None):
+    """Current pairing proof: recent hello from expected build."""
+    import datetime as _dt
+    at = (seen or {}).get("at")
+    if not at:
+        return False
+    if expected and str((seen or {}).get("build") or "") != str(expected):
+        return False
+    try:
+        when = _dt.datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=_dt.timezone.utc)
+    except ValueError:
+        return False
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    return -3600 <= (now - when).total_seconds() <= 7 * 24 * 3600
+
+
 def readiness(value):
     """ONE readiness state machine for guide, setup step, summary.
 
@@ -581,7 +599,10 @@ def readiness(value):
     installed_here = bool(value.get("installed_in_chosen")) if chosen \
         else bool(value.get("installed"))
     wrong = bool(chosen and value.get("installed") and not installed_here)
-    paired = bool(value.get("paired"))
+    # Fresh hello is current proof; an old hello is history. The
+    # extension may have been removed/reinstalled (storage cleared)
+    # since, so it must not hide the code or claim Done forever.
+    paired = bool(value.get("paired_fresh", value.get("paired")))
     perm = value.get("permission_state")
     perm_decided = perm in PERM_DECIDED
     disabled = bool(value.get("installed_disabled")) and installed_here
@@ -600,7 +621,9 @@ def readiness(value):
         state, nxt = "ready", "Continue — tell Visaly about you"
     return {"state": state, "ready": ready,
             "installed_here": installed_here, "wrong_profile": wrong,
-            "paired": paired, "permission_decided": perm_decided,
+            "paired": paired,
+            "paired_ever": bool(value.get("paired_ever", paired)),
+            "permission_decided": perm_decided,
             "disabled": disabled,
             "warning": bool(value.get("repair_needed")
                             or value.get("build_mismatch")),
@@ -656,6 +679,10 @@ def status(folder=None):
     value["installed_disabled"] = bool(chosen_hits) and all(
         h.get("state") == 0 for h in chosen_hits)
     value.update(_build_state(helper, hits, seen))
+    value["paired_ever"] = bool(seen.get("at"))
+    value["paired_at"] = seen.get("at") or None
+    value["paired_build"] = seen.get("build") or None
+    value["paired_fresh"] = _paired_fresh(seen, value.get("expected_build"))
     value["readiness"] = readiness(value)
     # The code lives in status too: a page reload must not lose it
     # behind a gated "Show my code" button.
@@ -700,7 +727,7 @@ def guide_state(value, manual=()):
                      or "developer" in manual,
         "load": store or installed or "load" in manual,
         "folder": store or installed,
-        "pair": bool(value.get("paired")),
+        "pair": bool(value.get("paired_fresh", value.get("paired"))),
         "allow": value.get("permission_state") in (
             "granted", "partial-https", "partial-tabs", "declined", "revoked"),
     }
@@ -798,7 +825,7 @@ def prepare(folder, profile_directory=None):
                           "Then click Allow."],
                 "pairing": _pairing(folder)}
     staged = helper.stage()
-    copied = helper.copy_to_clipboard(str(staged))
+    copied = False  # never overwrite a copied pairing code silently
     system = helper.system_name()
     return {
         "mode": "unpacked", "opened": False,
@@ -908,7 +935,6 @@ def open_manage_extensions(folder, opener=None, explicit=False,
                      if hasattr(helper, "folder_ready") else False)
             if not ready:
                 staged = helper.stage()
-                helper.copy_to_clipboard(str(staged))
         except BaseException:  # stage() raises SystemExit on failure
             return {"opened": False, "chosen_profile": chosen,
                     "chrome_profiles": profiles,
@@ -987,7 +1013,7 @@ def prepare_folder(folder=None, helper=None):
         return {"folder_ready": False, "opened": False,
                 "error": "Visaly could not make the folder. "
                          "Try again, or copy the help report."}
-    copied = helper.copy_to_clipboard(str(staged))
+    copied = False  # explicit Copy-for-paste only; protect code clipboard
     builds = helper.staged_builds() \
         if hasattr(helper, "staged_builds") else []
     if not isinstance(builds, list):
@@ -1029,7 +1055,7 @@ def repair(folder=None, explicit=False, opener=None, helper=None):
         return {"opened": False, "folder_ready": False,
                 "error": "Visaly could not make the folder. "
                          "Try again, or copy the help report."}
-    copied = helper.copy_to_clipboard(str(staged))
+    copied = False  # explicit Copy-for-paste only; protect code clipboard
     system = helper.system_name()
     select = "Select" if system == "mac" else "Select Folder"
     expected = helper.expected_build() \
