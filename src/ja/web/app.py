@@ -1845,6 +1845,64 @@ def settings_discovery(body: dict = Body(...)):
 
 # --- learned form structure (Bit 9): structure only, sharing opt-in and file-based ---
 
+# --- self-update (Bit 67): check on launch + periodically, opt-in auto-apply ---
+
+@app.get("/api/update")
+def update_status():
+    from .. import selfupdate
+    return selfupdate.status(check_if_stale=True)
+
+
+@app.post("/api/update/check")
+def update_check():
+    from .. import selfupdate
+    return selfupdate.check()
+
+
+@app.post("/api/update/mode")
+def update_mode(body: dict = Body(...)):
+    from .. import selfupdate
+    try:
+        selfupdate.set_mode(str(body.get("mode") or ""))
+    except ValueError as error:
+        fail(str(error))
+    return selfupdate.status()
+
+
+@app.post("/api/update/apply")
+def update_apply():
+    """Start applying in a detached helper: the refresh restarts this
+    server, so the request cannot wait for its own answer. The UI
+    polls /api/update for applying -> last_result proof."""
+    import subprocess
+    from .. import selfupdate
+    current = selfupdate.status()
+    if current.get("applying"):
+        return {"ok": True, "applying": True,
+                "message": "An update is already being applied."}
+    if not current.get("can_apply"):
+        checked = selfupdate.check()
+        if not checked.get("can_apply"):
+            fail(checked.get("message")
+                 or "No update can be applied right now.")
+    root = selfupdate.repo_root()
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(root / "src")
+    kwargs = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(
+        [sys.executable, "-m", "ja.selfupdate", "apply"],
+        cwd=str(root), env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
+    return {"ok": True, "applying": True,
+            "message": "Updating Visaly. It restarts itself and "
+                       "proves the new build; your data is backed "
+                       "up first and untouched."}
+
+
 @app.get("/api/settings/structure")
 def settings_structure():
     return structure.summary(state.folder())

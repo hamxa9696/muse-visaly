@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { KeyRound, PenLine, ShieldCheck, Shapes } from "lucide-react";
+import { KeyRound, PenLine, RefreshCw, ShieldCheck, Shapes } from "lucide-react";
 import { api, useApi } from "../api";
 import { LoadError, PageHeader, Spinner, useToast } from "../components/ui";
 import ExtensionInstall from "../components/ExtensionInstall";
@@ -192,6 +192,98 @@ function StructureLearning() {
   );
 }
 
+type UpdateStatus = {
+  mode: "notify" | "auto" | "off"; state: string; available: boolean;
+  can_apply: boolean; current_build?: string; remote_build?: string;
+  behind?: number; checked_at?: string; applying?: boolean;
+  message?: string;
+  last_result?: { ok: boolean; message: string; build?: string } | null;
+};
+
+function Updates() {
+  const { data, error, reload } = useApi<UpdateStatus>("/update", 5000);
+  const toast = useToast();
+  const [busy, setBusy] = useState("");
+  const run = async (name: string, fn: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(name);
+    try { await fn(); }
+    catch (e) { toast((e as Error).message, "error"); }
+    finally { setBusy(""); reload(); }
+  };
+  return (
+    <section className="card mb-4 p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-semibold">
+        <RefreshCw className="size-4 text-teal" aria-hidden />Updates
+      </h2>
+      {!data ? (
+        <p className="text-sm text-muted" role="status">
+          {error ? `Visaly could not check update status: ${error}` : "Checking update status…"}
+        </p>
+      ) : (<>
+        <p className="text-sm text-muted">
+          This Visaly: <strong className="text-ink">{data.current_build || "current build"}</strong>
+          {data.remote_build && data.remote_build !== data.current_build
+            && <> · Latest: <strong className="text-ink">{data.remote_build}</strong></>}
+          {data.checked_at && <> · Checked {new Date(data.checked_at).toLocaleString()}</>}
+        </p>
+        <p className="mt-1 text-sm" role="status">
+          {data.applying
+            ? "Updating Visaly… it restarts itself and proves the new build. Your data is backed up first and untouched."
+            : data.message || "Visaly checks for updates when it opens."}
+        </p>
+        {data.last_result && !data.applying && (
+          <p className={`mt-1 text-sm ${data.last_result.ok ? "text-emerald-700" : "text-rose-700"}`} role="status">
+            {data.last_result.message}
+          </p>
+        )}
+        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Update mode">
+          {([["notify", "Tell me, I click Update"],
+             ["auto", "Update automatically on open"],
+             ["off", "Never check"]] as const).map(([value, label]) => (
+            <button key={value} type="button" aria-pressed={data.mode === value}
+              disabled={!!busy || data.applying}
+              onClick={() => run("mode", async () => {
+                await api("/update/mode", { mode: value });
+                toast(value === "auto"
+                  ? "Visaly will update itself when it opens"
+                  : value === "off" ? "Update checks are off"
+                  : "Visaly will tell you when an update is ready");
+              })}
+              className={`btn min-h-10 ${data.mode === value ? "btn-primary" : ""}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" className="btn min-h-10"
+            disabled={!!busy || data.applying || data.mode === "off"}
+            title={data.mode === "off" ? "Update checks are off." : undefined}
+            onClick={() => run("check", async () => { await api("/update/check", {}); })}>
+            {busy === "check" ? "Checking…" : "Check for updates now"}
+          </button>
+          {data.can_apply && (
+            <button type="button" className="btn btn-primary min-h-10"
+              disabled={!!busy || data.applying}
+              onClick={() => run("apply", async () => {
+                const done = await api<{ message: string }>("/update/apply", {});
+                toast(done.message);
+              })}>
+              {data.applying ? "Updating…" : "Update now"}
+            </button>
+          )}
+        </div>
+        <p className="mt-2 text-xs text-faint">
+          Updates come only from the Visaly repository, fast-forward only.
+          Local changes are never overwritten, your data is backed up first,
+          and a failed update is put back exactly as it was. After updating,
+          reload the extension in Chrome so its pill shows the new build.
+        </p>
+      </>)}
+    </section>
+  );
+}
+
 export default function SettingsPage() {
   const { data, error, reload } = useApi<Settings>("/settings");
   const { data: email, error: emailError, reload: reloadEmail, setData: setEmail } = useApi<{ on: boolean; consent_at?: string }>("/email-auto");
@@ -212,6 +304,7 @@ export default function SettingsPage() {
     <div className="max-w-3xl">
       <PageHeader title="Settings" sub="How Visaly searches and applies" />
       {error && <p role="alert" className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">Visaly could not refresh just now, so Settings may be out of date. <button type="button" className="font-semibold underline" onClick={reload}>Try again</button></p>}
+      <Updates />
       <ExtensionInstall />
       <section className="card mb-4 p-5">
         <h2 className="mb-1 flex items-center gap-2 font-semibold"><ShieldCheck className="size-4 text-teal" />Applying</h2>

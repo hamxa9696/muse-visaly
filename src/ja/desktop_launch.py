@@ -974,6 +974,15 @@ def main(answering=None, starter=None, opener=None, helper=None,
     log_file = Path(log_file) if log_file else log_path()
     started = False
     ensured = None
+    if answering is None and not environ.get("VISALY_NO_UPDATE_CHECK"):
+        # Bit 67: check for an update on launch (offline-safe, never
+        # blocks opening); apply before the server starts only when
+        # the person opted into automatic updates in Settings.
+        try:
+            from . import selfupdate
+            selfupdate.maybe_update_on_launch()
+        except Exception:
+            pass
     if answering is None:
         # Bit 51: identity proof, stale own server restarted. The
         # injected-answering path below stays for older tests.

@@ -43,6 +43,48 @@ function SetupBanner() {
   );
 }
 
+/** Bit 67: an available update, visible anywhere, one click to apply. */
+function UpdateBanner() {
+  const { data, reload } = useApi<{
+    available: boolean; can_apply: boolean; applying?: boolean;
+    remote_build?: string; message?: string;
+    last_result?: { ok: boolean; message: string } | null;
+  }>("/update", 30000);
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (data?.applying) return (
+    <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-teal-50 px-4 py-3 text-sm ring-1 ring-inset ring-teal-200/70" role="status">
+      <p className="min-w-[220px] flex-1 text-ink/80">
+        <b className="font-semibold">Updating Visaly…</b> It restarts itself and proves the new build. Your data is backed up first and untouched.
+      </p>
+    </div>
+  );
+  if (!data?.available) return null;
+  return (
+    <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-teal-50 px-4 py-3 text-sm ring-1 ring-inset ring-teal-200/70">
+      <p className="min-w-[220px] flex-1 text-ink/80">
+        <b className="font-semibold">Update available{data.remote_build ? `: ${data.remote_build}` : ""}.</b>{" "}
+        {data.can_apply
+          ? "Your data is backed up first and untouched; a failed update is put back exactly as it was."
+          : data.message}
+      </p>
+      {data.can_apply ? (
+        <button disabled={busy} className="btn btn-primary h-9" onClick={async () => {
+          if (busy) return;
+          setBusy(true);
+          try {
+            const done = await api<{ message: string }>("/update/apply", {});
+            toast(done.message); reload();
+          } catch (e) { toast((e as Error).message, "error"); }
+          finally { setBusy(false); }
+        }}>{busy ? "Starting update…" : "Update now"}</button>
+      ) : (
+        <NavLink to="/settings" className="btn btn-primary h-9">See why in Settings</NavLink>
+      )}
+    </div>
+  );
+}
+
 const NAV = [
   { to: "/", label: "Today", icon: Sun },
   { to: "/jobs", label: "Jobs", icon: Compass },
@@ -169,6 +211,7 @@ export default function Layout() {
           </NavLink>
         )}
         <div key={location.pathname} className="fade-in mx-auto max-w-[1180px] px-5 pb-24 pt-8 md:px-10">
+          <UpdateBanner />
           <SetupBanner />
           <Outlet />
         </div>
