@@ -493,15 +493,45 @@ def parse_json(raw):
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
     if fenced:
         text = fenced.group(1)
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
+    # Balanced-object scan (Bit 73): prose with braces or two objects
+    # must not sink the answer; try each balanced {...} in order.
+    candidates, depth, start, in_str, esc = [], 0, None, False, False
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}" and depth:
+            depth -= 1
+            if depth == 0 and start is not None:
+                candidates.append(text[start:i + 1])
+    if not candidates:
         raise ValueError("The model did not return a JSON object.")
-    try:
-        value = json.loads(text[start : end + 1], strict=False)
-    except json.JSONDecodeError:
-        # salvage the common malformations: trailing commas
-        cleaned = re.sub(r",\s*([}\]])", r"\1", text[start : end + 1])
-        value = json.loads(cleaned, strict=False)
+    value = None
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate, strict=False)
+            break
+        except json.JSONDecodeError:
+            try:  # trailing commas, but never inside string values
+                cleaned = re.sub(r',\s*([}\]])(?=(?:[^"]*"[^"]*")*[^"]*$)',
+                                 r"\1", candidate)
+                value = json.loads(cleaned, strict=False)
+                break
+            except json.JSONDecodeError:
+                continue
+    if value is None:
+        raise ValueError("The model did not return a JSON object.")
     if not isinstance(value, dict):
         raise TypeError("The model did not return a JSON object.")
     return value
@@ -891,7 +921,8 @@ def budget_guard(host, prompt, config=None):
                 for line in path.read_text("utf-8").splitlines():
                     try:
                         at, tokens = json.loads(line)
-                    except ValueError:
+                        at, tokens = float(at), int(tokens)
+                    except (ValueError, TypeError):
                         continue
                     if now - float(at) < 86400:
                         used += int(tokens)
@@ -908,8 +939,42 @@ def budget_guard(host, prompt, config=None):
     return est
 
 
-def _cache_path(prompt):
-    return _calls() / ("cache-" + hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:24] + ".json")
+def _cache_path(prompt, config=None):
+    # Key on routing/model settings too (Bit 73): a cached answer
+    # from a different model/tier config is not reused forever.
+    try:
+        cfg = json.dumps((config or routing()).get("hosts") or {},
+                         sort_keys=True)
+    except (OSError, ValueError, TypeError):
+        cfg = ""
+    digest = hashlib.sha256((cfg + "\0" + prompt).encode("utf-8")).hexdigest()[:24]
+    return _calls() / ("cache-" + digest + ".json")
+
+
+def probe(host, timeout=10):
+    """Free writer health check (Bit 73): --version only, no model
+    call, no tokens. Returns (ok, code, words, version)."""
+    path = binary(host)
+    if not path:
+        return (False, "VIS-WRITER-START",
+                f"{host} is not installed on this computer.", "")
+    try:
+        done = _run([*launcher(path), "--version"], timeout=timeout,
+                    cwd=tempfile.gettempdir(), env=plan_environment())
+    except subprocess.TimeoutExpired:
+        return (False, "VIS-WRITER-TIMEOUT",
+                f"{host} did not answer --version in time.", "")
+    except OSError as error:
+        code, words = classify_error(
+            HostError(f"{host} could not be started: {error}"))
+        return (False, code, words, "")
+    version = (done.stdout or done.stderr or "").strip().splitlines()
+    version = version[0][:80] if version else ""
+    if done.returncode:
+        code, words = classify_error(
+            HostError((done.stderr or done.stdout or "")[:300]))
+        return (False, code, words, version)
+    return (True, "VIS-WRITER-OK", f"{host} runs ({version}).", version)
 
 
 def invoke(host, tier, prompt, config=None):
@@ -1299,7 +1364,7 @@ def ask(kind, payload, validate, *, host, ref=None, log=None, invoker=invoke, co
         cached = None
         if errors is None and invoker is invoke:
             try:
-                cached = json.loads(_cache_path(prompt).read_text("utf-8"))["answer"]
+                cached = json.loads(_cache_path(prompt, config).read_text("utf-8"))["answer"]
             except (OSError, ValueError, KeyError, TypeError):
                 cached = None
         if cached is not None:
@@ -1321,7 +1386,7 @@ def ask(kind, payload, validate, *, host, ref=None, log=None, invoker=invoke, co
                     estimate(answer), "ok")
         if cached is None and invoker is invoke:
             try:
-                _cache_path(prompt).write_text(json.dumps({"answer": answer}), "utf-8")
+                _cache_path(prompt, config).write_text(json.dumps({"answer": answer}), "utf-8")
             except OSError:
                 pass
         return value, tier

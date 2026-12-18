@@ -31,8 +31,12 @@ def report():
             run = f'"{item["path"]}"' if item["bundled"] else SIGN_IN[name]
             lines.append(f"  {label}: installed, not signed in. Sign in once:  {run}")
         else:
-            ready.append(name)
-            lines.append(f"  {label}: ready ({item['path']})")
+            ok, code, words, version = hosts.probe(name)
+            if ok:
+                ready.append(name)
+                lines.append(f"  {label}: ready ({item['path']}, {version})")
+            else:
+                lines.append(f"  {label}: installed but does not run — {words} ({code})")
     return status, ready, lines
 
 

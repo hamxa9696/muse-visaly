@@ -294,5 +294,5 @@ in any of them (or an old hello) and shows **Repair Visaly in Chrome**:
 one click restages everything and opens Manage extensions; the person
 then clicks Remove → Load unpacked → Downloads/Visaly-extension.
 Success is proven by the extension page header reading
-"Build bit72-1 · buttons ready ✓" (a dead script leaves "starting…")
+"Build bit73-1 · buttons ready ✓" (a dead script leaves "starting…")
 and by the new build's hello — never assumed.
