@@ -2116,14 +2116,26 @@ def _open_filled(app_id, say, caller):
     fillsession.start(state.folder(), app_id, data["url"], answers=data.get("answers"),
                       portal=data.get("platform") or "")
     fillsession.transition(state.folder(), app_id, "filling")
-    home, name = "window", "Visaly's browser"
+    # Real Chrome first: when the packaged extension is ready in the
+    # candidate's chosen profile, the form opens there. Visaly's own
+    # browser (walker) is only an explicit, announced fallback.
+    from .. import extension_place as _ep
+    _ext = _ep.status(state.folder())
+    _ready = (_ext.get("readiness") or {}).get("ready") and _ext.get("chosen_profile")
+    home = "extension" if _ready else "window"
+    name = (f"your Chrome ({_ext['chosen_profile']['name']} profile)" if _ready
+            else "Visaly's browser")
+    if not _ready:
+        say("Your Chrome extension is not ready yet, so this form opens in "
+            "Visaly's own browser instead. Finish Add Visaly to Chrome to "
+            "open forms in your real Chrome.")
     try:
-        folder, build = helper(home)
+        folder, build = helper(home) if home == "window" else (None, None)
         try:
             tidy()
         except (OSError, ValueError):
             pass
-        if _main_pid(browser_binary(), profile()):
+        if home == "window" and _main_pid(browser_binary(), profile()):
             try:
                 running = _started_with().read_text("utf-8").strip()
             except OSError:
@@ -2132,7 +2144,7 @@ def _open_filled(app_id, say, caller):
                 raise ValueError(
                     f"Visaly was updated. Close Visaly's browser once ({close_hint()}) "
                     "and press Open the filled form again. Your sign-ins there are kept.")
-        else:
+        elif home == "window":
             _write(_started_with(), build)
     except Exception as error:
         # Nothing opened: park honestly instead of leaving the session
@@ -2147,7 +2159,9 @@ def _open_filled(app_id, say, caller):
     say(f"Opening the employer's form in {name}")
     started, again = time.time(), False
     try:
-        if launch(home, data["url"], folder, caller=caller) is False:
+        _opened = (_ep.open_url(state.folder(), data["url"], caller=caller).get("opened")
+                   if home == "extension" else launch(home, data["url"], folder, caller=caller))
+        if _opened is False:
             fillsession.transition(
                 state.folder(), app_id, "parked",
                 reason="The form window was already opening, so Visaly "
@@ -2166,8 +2180,11 @@ def _open_filled(app_id, say, caller):
                 # nobody picked the page up: a browser that has just started (or updated its
                 # helper) can miss its first page. Open it once more; it is filled there.
                 again = True
-                launch(home, data["url"], folder,
-                       caller="walker: retry, form not picked up")
+                if home == "extension":
+                    _ep.open_url(state.folder(), data["url"], caller="retry, form not picked up")
+                else:
+                    launch(home, data["url"], folder,
+                           caller="walker: retry, form not picked up")
             if _stale.get(home, 0) > started and waited > 4:
                 raise ValueError(
                     f"Visaly was updated. Close Visaly's browser once ({close_hint()}) "
@@ -2230,5 +2247,6 @@ def _open_filled(app_id, say, caller):
         # its later pages are on the site where the form was (never the job board it came from)
         _follow(app_id, data, [result.get("host") or urlsplit(data["url"]).hostname])
     _resume_others((urlsplit(data["url"]).hostname or "").lower(), app_id)
-    _front(browser_binary(), profile())
+    if home == "window":
+        _front(browser_binary(), profile())
     return {**result, "home": home}

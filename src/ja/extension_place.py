@@ -1131,3 +1131,36 @@ def show_folder(folder=None, explicit=False, runner=None, helper=None):
         system=system)
     return {"opened": True, "folder_ready": True,
             "staged_folder": str(staged), "launch": launch}
+
+
+def open_url(folder, url, caller="open filled form"):
+    """Open a job form in the candidate's real Chrome, chosen profile.
+
+    Only when readiness is proven (installed there, paired fresh,
+    permission decided). Returns opened dict or a plain reason; never
+    launches bare Chrome and never falls back silently — the caller
+    decides and must say so."""
+    value = status(folder)
+    ready = (value.get("readiness") or {}).get("ready")
+    chosen = value.get("chosen_profile")
+    if not ready or not chosen:
+        return {"opened": False, "readiness": value.get("readiness"),
+                "error": "The extension is not ready in your Chrome yet."}
+    helper = _helper()
+    chrome = helper.find_chrome()
+    if not chrome:
+        return {"opened": False, "error": "Chrome is not on this computer yet."}
+    directory = chosen["directory"]
+    args = helper.launch_command(chrome, directory, url)
+    try:
+        proc = helper.open_extensions_page(chrome, directory, url=url)
+        proof_error = _spawn_proof(proc)
+    except BaseException as exc:
+        proof_error = str(exc) or exc.__class__.__name__
+    if proof_error:
+        record_launch_failure(folder, caller, f"Chrome open failed: {proof_error}")
+        return {"opened": False, "error": f"Chrome did not open ({proof_error})."}
+    record_launch(folder, caller, args[1:], url=url,
+                  profile_directory=directory, profile_name=chosen.get("name"),
+                  system=helper.system_name())
+    return {"opened": True, "chosen_profile": chosen, "url": url}

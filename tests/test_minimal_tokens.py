@@ -41,3 +41,17 @@ class DeskRecoveryTest(unittest.TestCase):
             self.assertTrue(campaign._step_item(data, item))
         self.assertEqual(item["task_id"], 42)
         add.assert_called_once_with("prepare", "V1")
+
+class RealChromeRoutingTest(unittest.TestCase):
+    def test_open_url_refuses_when_extension_not_ready(self):
+        from ja import extension_place
+        with mock.patch.object(extension_place, "status",
+                               return_value={"readiness": {"ready": False}}):
+            got = extension_place.open_url(".", "https://example.com/job")
+        self.assertFalse(got["opened"])
+    def test_handoff_prefers_real_chrome(self):
+        import inspect
+        from ja.web import handoff
+        src = inspect.getsource(handoff._open_filled)
+        self.assertIn('home = "extension" if _ready else "window"', src)
+        self.assertIn("opens in ", src)
