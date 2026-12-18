@@ -54,7 +54,7 @@ HOMES = {"window", "extension"}  # + the packaged extension in the candidate's o
 # running after an update) is named plainly instead of failing as a generic
 # "something went wrong". Bump both together: here, extension/service-worker.js,
 # extension/build.py and extension/manifest.json.
-EXTENSION_BUILD = "bit55-1"
+EXTENSION_BUILD = "bit56-1"
 PAIRING_PROTOCOL = 2
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
@@ -636,6 +636,14 @@ def hello(home, given, build=None, permission=None):
             # An empty hello (no build, no permission state) refreshes
             # the time only: it must not erase the build/permission
             # proof a fuller hello already gave.
+            # An "unknown"/missing permission check never overwrites
+            # a decided state a fuller hello already proved.
+            if str(perm.get("state") or "") in ("", "unknown") \
+                    and kept_perm.get("state") not in ("", "unknown", None):
+                perm = {"state": kept_perm.get("state"),
+                        "https": kept_perm.get("https"),
+                        "tabs": kept_perm.get("tabs"),
+                        "canAutoFill": kept_perm.get("can_auto_fill")}
             record = {
                 "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "build": str(build or kept.get("build") or "")[:40],

@@ -115,7 +115,11 @@ def _extension(folder):
             seen = handoff.extension_seen(folder) or {}
         except Exception:
             seen = {}
-    return {**status, "paired": pairing_proof(status, seen),
+    # One definition (Bit 56): paired = a hello ever reached this
+    # app; freshness/build are warnings in readiness, not gates.
+    return {**status, "paired": bool(seen.get("at"))
+            or bool(status.get("paired")),
+            "paired_fresh": pairing_proof(status, seen),
             "seen": seen}
 
 
@@ -250,14 +254,15 @@ def derive(checks):
             checked_at = checked_at.replace(tzinfo=UTC)
     except ValueError:
         checked_at = None
-    paired = pairing_proof(ext, seen, now=checked_at) if seen.get("at") \
-        else bool(ext.get("paired")) and not ext.get("build_mismatch")
+    paired = bool(seen.get("at")) or bool(ext.get("paired"))
     perm_state = permission.get("state") or ext.get("permission_state")
     # Partial and declined are valid choices, not failures: the
     # person decided, and "Fill this tab" still works.
     perm_decided = perm_state in ("granted", "partial-https",
                                   "partial-tabs", "declined", "revoked")
-    extension_done = installed_here and paired and perm_decided
+    _ready = (ext.get("readiness") or {}).get("ready")
+    extension_done = bool(_ready) if _ready is not None else \
+        (installed_here and paired and perm_decided)
     if db.get("opted_out"):
         formdb_line = ("✓ Done. You chose not to use Visaly's form "
                        "lessons; that choice is saved.")
@@ -322,7 +327,7 @@ def derive(checks):
                 "Visaly is in a different Chrome profile, not the one "
                 "you picked. Add it in the profile you picked."
                 if wrong_profile else "Visaly is not in Chrome yet."),
-               ("✓ Done. Visaly in Chrome said hello on the current build."
+               ("✓ Done. Visaly in Chrome said hello; your code worked."
                 if paired else
                 "Visaly in Chrome said hello before, but that proof is "
                 "old or from an old copy. Open Chrome so it can say "

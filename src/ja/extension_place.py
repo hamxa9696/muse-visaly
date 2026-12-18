@@ -386,6 +386,10 @@ def record_launch_failure(folder, caller, detail, log_name=None):
 
 
 OPEN_COOLDOWN_SECONDS = 20
+# An explicit portal click is a person asking again: only a true
+# double-click is deduped. The old 20s refusal made "Open Chrome"
+# look dead when the first window opened behind this one.
+EXPLICIT_OPEN_DEDUPE_SECONDS = 2
 
 
 class _FileLock:
@@ -558,12 +562,69 @@ def _build_state(helper, hits, seen):
     }
 
 
+PERM_DECIDED = ("granted", "partial-https", "partial-tabs",
+                "declined", "revoked")
+
+
+def readiness(value):
+    """ONE readiness state machine for guide, setup step, summary.
+
+    Bit 56: three Done definitions disagreed, so a detected install
+    could sit on the guide forever with no forward action. Rules:
+    installed in the chosen profile + a hello ever + a permission
+    decision = ready. A stale folder copy elsewhere, an old hello
+    or a build mismatch is a WARNING, never a trap (Bit 52: hello
+    is authoritative, mismatch warns). `forward` says the person
+    may always move on to their details once Visaly is in Chrome;
+    the step stays honestly not-done until `ready`."""
+    chosen = value.get("chosen_profile")
+    installed_here = bool(value.get("installed_in_chosen")) if chosen \
+        else bool(value.get("installed"))
+    wrong = bool(chosen and value.get("installed") and not installed_here)
+    paired = bool(value.get("paired"))
+    perm = value.get("permission_state")
+    perm_decided = perm in PERM_DECIDED
+    disabled = bool(value.get("installed_disabled")) and installed_here
+    ready = installed_here and paired and perm_decided and not disabled
+    if disabled:
+        state, nxt = "disabled", "Turn Visaly ON in Manage extensions"
+    elif wrong:
+        state, nxt = "wrong-profile", "Add Visaly in your picked profile"
+    elif not installed_here:
+        state, nxt = "not-installed", "Add Visaly to Chrome"
+    elif not paired:
+        state, nxt = "needs-pair", "Paste the code in the extension"
+    elif not perm_decided:
+        state, nxt = "needs-permission", "Allow, or choose Fill this tab"
+    else:
+        state, nxt = "ready", "Continue — tell Visaly about you"
+    return {"state": state, "ready": ready,
+            "installed_here": installed_here, "wrong_profile": wrong,
+            "paired": paired, "permission_decided": perm_decided,
+            "disabled": disabled,
+            "warning": bool(value.get("repair_needed")
+                            or value.get("build_mismatch")),
+            "forward": installed_here,
+            "next_action": nxt}
+
+
 def status(folder=None):
     helper = _helper()
     staged = _staged(helper)
     profiles = helper.chrome_profiles()
     chosen = choose_profile(folder, profiles)
     hits = helper.installed_in_chrome(staged)
+    # Installed directly from the folder, before any profile pick:
+    # adopt the one profile Chrome proves it lives in, so detection
+    # and the picker agree and pairing is never gated behind a
+    # profile question the install already answered.
+    if chosen is None and hits:
+        dirs = {h["profile"] for h in hits}
+        if len(dirs) == 1:
+            adopted = helper.validate_profile(dirs.pop(), profiles)
+            if adopted:
+                chosen = adopted
+                remember_profile(folder, chosen)
     chosen_hits = [h for h in hits if chosen
                    and h["profile"] == chosen["directory"]]
     seen = _seen(folder)
@@ -592,7 +653,13 @@ def status(folder=None):
         "honest_limit": "Chrome makes you click these yourself. "
                         "Visaly does everything else.",
     }
+    value["installed_disabled"] = bool(chosen_hits) and all(
+        h.get("state") == 0 for h in chosen_hits)
     value.update(_build_state(helper, hits, seen))
+    value["readiness"] = readiness(value)
+    # The code lives in status too: a page reload must not lose it
+    # behind a gated "Show my code" button.
+    value["pairing"] = _pairing(folder)
     # Bit 51: this screen is served by the answering server itself,
     # so its build is proof, shown on the Add-to-Chrome screen.
     value["server_build"] = value.get("expected_build") or None
@@ -637,7 +704,7 @@ def guide_state(value, manual=()):
         "allow": value.get("permission_state") in (
             "granted", "partial-https", "partial-tabs", "declined", "revoked"),
     }
-    done["done"] = installed and done["pair"] and done["allow"]
+    done["done"] = readiness(value)["ready"]
     steps = []
     current = None
     for key in GUIDE_STEPS:
@@ -650,7 +717,8 @@ def guide_state(value, manual=()):
             state = "todo"
         steps.append({"key": key, "state": state})
     return {"steps": steps, "current": current,
-            "complete": done["done"]}
+            "complete": done["done"],
+            "readiness": readiness(value)}
 
 
 def _pairing(folder):
@@ -848,7 +916,9 @@ def open_manage_extensions(folder, opener=None, explicit=False,
                              "so Chrome was not opened. Click “Get "
                              "the folder ready”, then try again."}
     claim_key = f"manage-extensions:{chosen['directory']}"
-    allowed, _why = claim_browser_open(folder, caller, claim_key)
+    allowed, _why = claim_browser_open(
+        folder, caller, claim_key,
+        cooldown=EXPLICIT_OPEN_DEDUPE_SECONDS)
     if not allowed:
         return {"opened": False, "already_open": True,
                 "chosen_profile": chosen,

@@ -21,6 +21,10 @@ type Status = {
     build: string; current: boolean }[];
   guide: { current: string | null; complete: boolean;
     steps: { key: string; state: string }[] };
+  pairing?: { port: number; code: string } | null;
+  installed_disabled?: boolean;
+  readiness?: { state: string; ready: boolean; forward: boolean;
+    warning: boolean; next_action: string };
 };
 type Placed = { mode: "store" | "unpacked" | "choose-profile";
   opened: boolean; already_open?: boolean; steps?: string[];
@@ -82,8 +86,15 @@ export default function ExtensionInstall({ onChange, onContinue }:
     "declined", "revoked"].includes(perm ?? "");
   const developerOn = data?.developer_mode === true || installed;
   const folderReady = Boolean(data?.folder_ready) || installed;
-  const allDone = installed && paired && permDecided && !data?.repair_needed;
-  useEffect(() => { if (allDone) setFinished(true); }, [allDone]);
+  // ONE readiness definition from the backend (Bit 56): a stale
+  // folder copy or build mismatch warns, it never traps the person
+  // on this page with no Continue.
+  const allDone = data?.readiness ? data.readiness.ready
+    : installed && paired && permDecided;
+  const forward = data?.readiness ? data.readiness.forward : installed;
+  useEffect(() => { if (allDone && !showGuide) setFinished(true); },
+    [allDone, showGuide]);
+  useEffect(() => { if (allDone) onChange?.(); }, [allDone]);
 
   // Default picture chosen ONCE when data first arrives. After that,
   // only the person's own tab clicks change it — proof arriving while
@@ -146,9 +157,14 @@ export default function ExtensionInstall({ onChange, onContinue }:
           <Chrome className="size-5" />Open Manage extensions in my Chrome</button>
         {data.chrome_profiles.length > 1 && (
           <button className="btn btn-ghost h-12 px-5 text-base"
-            onClick={() => setShowGuide(true)}>
+            onClick={() => { setFinished(false); setShowGuide(true); }}>
             Change Chrome profile</button>)}
       </div>
+      {data.repair_needed && (
+        <p role="status" className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-base text-amber-900 ring-1 ring-inset ring-amber-200">
+          One older Visaly-extension folder copy is still on this
+          computer. Visaly works; repair it when you can from
+          “Change Chrome profile” below. It does not block you.</p>)}
       {openError && <p role="alert" className="mt-3 rounded-xl bg-rose-50 px-4 py-3 text-base text-rose-800 ring-1 ring-inset ring-rose-200">{openError}</p>}
     </section>
   );
@@ -188,17 +204,15 @@ export default function ExtensionInstall({ onChange, onContinue }:
 
   // The ONE explicit button that opens Chrome, once per click.
   const openChrome = async () => {
-    if (busy) return;
-    setBusy("working"); setOpenError(null);
+    if (busy === "opening") return;
+    setBusy("opening"); setOpenError(null);
     try {
       const result = await api<{ opened: boolean; already_open?: boolean; error?: string }>(
         "/setup/extension/open", { explicit_open: true });
-      if (!result.opened) {
-        // Persistent inline words, not only a vanishing toast: why
-        // Chrome did not open and what to do next stays on screen.
+      if (!result.opened && !result.already_open) {
         setOpenError(result.error ?? "Chrome did not open. Try again.");
       }
-      toast(result.opened
+      toast(result.opened || result.already_open
         ? "Chrome is open. Do the next step."
         : result.error ?? "Chrome did not open. Try again.",
         result.opened || result.already_open ? "ok" : "error");
@@ -391,7 +405,9 @@ export default function ExtensionInstall({ onChange, onContinue }:
   push({ key: "open",
     title: store ? "Click “Open Visaly in the Chrome Web Store”"
       : "Click “Open Manage extensions in my Chrome”",
-    line: installed ? `✓ Chrome proof: Visaly is in ${profileName ? `your “${profileName}” profile` : "Chrome"}.`
+    line: data.installed_disabled
+      ? "Visaly is in Chrome but turned OFF there. Open Manage extensions and turn Visaly ON."
+      : installed ? `✓ Chrome proof: Visaly is in ${profileName ? `your “${profileName}” profile` : "Chrome"}.`
       : wrongProfile ? `Visaly is in a different Chrome profile, not “${profileName}”. Open this profile and add it here.`
       : developerOn ? "✓ Chrome proof: Developer mode is on in this profile."
       : profileName ? `Your “${profileName}” profile opens.`
@@ -446,17 +462,17 @@ export default function ExtensionInstall({ onChange, onContinue }:
       "Go to the extension page. Chrome opened it for you.",
       "Paste the code in the box there. Click “Check and save code”."],
     done: paired,
-    action: paired ? undefined : placed?.pairing ? (
+    action: paired ? undefined : (placed?.pairing ?? data.pairing) ? (
       <span className="block">
         <span className="mb-1 block text-base font-semibold">
           Your code — from the Visaly app</span>
         <span className="flex flex-wrap items-center gap-3">
           <code className="select-all rounded-xl bg-teal-50 px-4 py-2 text-xl font-bold tracking-wide ring-2 ring-teal-500">
-            {placed.pairing.code}</code>
+            {(placed?.pairing ?? data.pairing)!.code}</code>
           <button className="btn btn-ghost h-11 px-5 text-base"
             onClick={async () => {
               try {
-                await navigator.clipboard.writeText(placed.pairing!.code);
+                await navigator.clipboard.writeText((placed?.pairing ?? data.pairing)!.code);
                 setCodeCopied(true);
                 toast("Code copied. Paste it in the extension page in Chrome.", "ok");
               } catch { toast("Copy did not work. Type the code in the extension page.", "error"); }
@@ -472,7 +488,13 @@ export default function ExtensionInstall({ onChange, onContinue }:
       : perm === "partial-https" ? "✓ Done. Visaly can work on secure employer sites. Tab names are off, which is fine."
       : permDecided ? "✓ Done. You chose “Fill this tab” instead of Allow. That works, one form at a time."
       : "Then click Allow. Or choose “Fill this tab” in the extension — that is a valid choice too.",
-    done: permDecided });
+    done: permDecided,
+    action: permDecided ? undefined : (
+      <button className="btn btn-primary h-12 px-6 text-base"
+        disabled={busy === "opening"} onClick={openChrome}>
+        {busy === "opening" ? <Spinner className="size-5" />
+          : <Chrome className="size-5" />}
+        Open Chrome to Allow</button>) });
 
   const shown = picture ?? "developer";
 
@@ -483,6 +505,25 @@ export default function ExtensionInstall({ onChange, onContinue }:
         <Puzzle className="size-6 text-teal" />Add Visaly to Chrome</h2>
       <p className="mt-1 text-lg">Do these in order.
         Visaly ticks each one when it is done.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn btn-ghost h-11 px-5 text-base"
+          disabled={busy === "opening"} onClick={openChrome}>
+          {busy === "opening" ? <Spinner className="size-4" />
+            : <Chrome className="size-4" />}Open Chrome</button>
+        {forward && onContinue && (
+          <button className="btn btn-primary h-11 px-5 text-base"
+            onClick={onContinue}>
+            Continue — tell Visaly about you →</button>)}
+        {allDone && showGuide && (
+          <button className="btn btn-ghost h-11 px-5 text-base"
+            onClick={() => setShowGuide(false)}>
+            Back to Done</button>)}
+      </div>
+      {forward && !allDone && (
+        <p className="mt-2 text-base text-muted" role="status">
+          Visaly is in Chrome. You may continue to your details now
+          and finish the ticked steps above any time — nothing here
+          can trap you on this page.</p>)}
       {data.server_build && (
         <p className="mt-1 text-base text-muted" role="status">
           ✓ Visaly app build {data.server_build} is answering
@@ -543,7 +584,7 @@ export default function ExtensionInstall({ onChange, onContinue }:
                   : <p className="mt-0.5 text-base">{row.line}</p>}
                 {row.help && <p className="mt-0.5 text-sm text-muted">{row.help}</p>}
                 {row.action && (row.state === "todo"
-                  && !["profile", "open"].includes(row.key)
+                  && !["profile", "open", "pair", "allow"].includes(row.key)
                   ? <fieldset disabled className="mt-3">
                       <legend className="mb-2 text-sm font-medium text-muted">Do the step above first — this opens after it.</legend>
                       {row.action}

@@ -16,7 +16,7 @@
 // detect granted/partial/revoked, never grant it silently.
 importScripts("core.js");
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit55-1";
+const BUILD = "bit56-1";
 const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
@@ -412,6 +412,8 @@ chrome.permissions.onAdded.addListener(async (added) => {
                                       : "Tab-title access granted.");
   }
   if (origins.includes(core.HTTPS)) injectOpenTabs();  // forms already open fill now
+  hello();  // setup proof must learn of the grant at once, even if
+            // the options page is already closed (Bit 56 stuck guide)
 });
 chrome.permissions.onRemoved.addListener(async (removed) => {
   const origins = (removed && removed.origins) || [];

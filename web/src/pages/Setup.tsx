@@ -324,7 +324,13 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
       <div className="mt-6">
         <ExtensionInstall onChange={guide.reload}
           onContinue={() => go({ kind: "details" })} />
-        <button className="btn btn-ghost" onClick={back}>← Back to set-up steps</button>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-ghost" onClick={back}>← Back to set-up steps</button>
+          <button className="btn btn-ghost" onClick={next}>Skip to next step →</button>
+          <button className="btn btn-ghost"
+            onClick={() => go({ kind: "details" })}>
+            Continue to your details →</button>
+        </div>
       </div>
     );
   }
