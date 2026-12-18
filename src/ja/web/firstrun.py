@@ -503,7 +503,7 @@ def build_profile(*, runner=threading.Thread, invoker=None):
                                     "Nothing was changed — build again when ready.")
                 return
             _write(folder / "onboarding" / "staged.json", {"digest": staged["digest"]})
-            _build.update(state="done", error=None, stage=None)
+            _build.update(state="done", error=staged.get("notice"), stage=None)
         except Exception as error:  # noqa: BLE001 - shown to the candidate, who can try again
             _build.update(state="error", stage=None, error=_plain(error))
 

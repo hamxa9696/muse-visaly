@@ -1409,10 +1409,9 @@ function ProfileStep({ status, reload, nav }:
     <>
       <h2 className="text-lg font-semibold">Is this you?</h2>
       <p className="mb-4 mt-1 text-sm text-muted">Every CV and letter is built only from this. If something is wrong or missing, add a document that says it right and build it again.</p>
-      {failed && (
-        <div className="mb-3 rounded-xl bg-rose-50 p-4 text-sm text-rose-800" role="alert">
-          <p>{problem} The draft below is still here — you can use it,
-            or build again.</p>
+      {status.build.error && (
+        <div className="mb-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-900" role="alert">
+          <p>{plainSetupError(status.build.error, "Check this draft carefully.")}</p>
         </div>)}
       <p className="font-medium">{d.name} · {d.city}</p>
       {!d.roles.length && (

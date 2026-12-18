@@ -485,6 +485,34 @@ def salvage_draft(draft, folder, answers=None):
     import copy  # noqa: PLC0415
 
     draft = copy.deepcopy(draft)
+    # Overflow cleaning (Bit 72): common model excesses are trimmed/
+    # deduped in code, never a reason to lose the whole profile.
+    for field, cap in (("name", 100), ("city", 100)):
+        if isinstance(draft.get(field), str):
+            draft[field] = draft[field].strip()[:cap]
+    if isinstance(draft.get("contact"), list):
+        draft["contact"] = list(dict.fromkeys(
+            str(c).strip()[:200] for c in draft["contact"]
+            if str(c).strip()))[:5]
+    if isinstance(draft.get("evidence"), list):
+        ev = [i for i in draft["evidence"] if isinstance(i, dict)]
+        ev.sort(key=lambda i: 0 if i.get("type") in ("role", "achievement") else 1)
+        draft["evidence"] = ev[:100]
+        for item in draft["evidence"]:
+            item.pop("inferred", None)
+            for field, cap in (("description", 350), ("bullet", 400),
+                               ("source_span", 160), ("title", 100),
+                               ("company", 100), ("city", 100)):
+                if isinstance(item.get(field), str):
+                    item[field] = item[field].strip()[:cap]
+            if isinstance(item.get("skills"), list):
+                item["skills"] = list(dict.fromkeys(
+                    str(x).strip()[:100] for x in item["skills"]
+                    if str(x).strip()))[:12] or ["Professional experience"]
+            start, end = str(item.get("start") or ""), item.get("end")
+            if isinstance(end, str) and re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", start) \
+                    and (not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", end) or end < start):
+                item["end"] = None
     answers = answers if isinstance(answers, dict) else _answers_data(folder)
     texts = _extracted_texts(folder)
     source_dir = workspace(folder)
@@ -635,6 +663,92 @@ def plain_profile_error(error, last_raw=None):
             f"Documents, then try again — {_MANUAL_HINT}.")
 
 
+_ROLE_LINE = re.compile(
+    r"^(?P<title>[A-Z][A-Za-z&/,'() -]{2,70}?)"
+    r"(?:\s+at\s+|\s*[|·—–-]\s*|\s*,\s*)"
+    r"(?P<company>[A-Z][A-Za-z0-9&.'() -]{1,60}?)"
+    r"(?:\s*[,|·(]\s*|\s+)"
+    r"(?P<start>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{4}(?:-\d{2})?)"
+    r"\s*(?:-|–|—|to)\s*"
+    r"(?P<end>present|current|now|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{4}(?:-\d{2})?)?",
+    re.I)
+
+
+def deterministic_draft(folder, payload):
+    """A no-AI profile draft read straight from the documents (Bit 72).
+
+    When every writer is signed out/limited/unreachable, setup must
+    not dead-end: role lines (Title at Company, dates) and the
+    achievement bullets under them are parsed in code, checked by
+    compile_profile like any draft, and staged for the candidate to
+    confirm. Nothing is invented: every line comes from a document.
+    Returns the draft dict, or None when no role+achievement parse."""
+    answers = payload.get("answers") or {}
+    name = str(answers.get("name") or "").strip()
+    city = str(answers.get("city") or "").strip()
+    email = str(answers.get("email") or "").strip()
+    if not name:
+        return None
+    evidence, roles = [], []
+    for source, content in (payload.get("sources") or {}).items():
+        current = None
+        for raw in str(content).splitlines():
+            line = " ".join(raw.split()).strip(" #")
+            if not line:
+                continue
+            match = _ROLE_LINE.match(line)
+            if match and not line.startswith("-"):
+                start = _month_value(match.group("start"))
+                end_raw = (match.group("end") or "").strip()
+                end = None if end_raw.casefold() in ("", "present", "current", "now") \
+                    else _month_value(end_raw)
+                if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", start):
+                    continue
+                if end and (not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", end)
+                            or end < start):
+                    end = None
+                rid = f"EV-ROLE-{len(roles) + 1:03d}"
+                title = match.group("title").strip(" ,|-")[:100]
+                company = match.group("company").strip(" ,|-")[:100]
+                if not title or not company or title.casefold() == name.casefold():
+                    continue
+                current = {"id": rid, "type": "role", "title": title,
+                           "company": company, "city": city or "—",
+                           "start": start, "end": end,
+                           "description": f"{title} at {company}."[:350],
+                           "source": source, "source_span": line[:160]}
+                roles.append(current)
+                evidence.append(current)
+                continue
+            if current and (line.startswith("- ") or line.startswith("•")):
+                bullet = line.lstrip("-• ").strip()
+                if 20 <= len(bullet) <= 400:
+                    evidence.append({
+                        "id": f"EV-ACH-{len(evidence) + 1:03d}",
+                        "type": "achievement", "parent_id": current["id"],
+                        "description": bullet[:350], "bullet": bullet,
+                        "skills": ["Professional experience"],
+                        "source": source, "source_span": bullet[:160]})
+        if roles and any(e["type"] == "achievement" for e in evidence):
+            break
+    achievements = [e for e in evidence if e["type"] == "achievement"]
+    if not roles or not achievements:
+        return None
+    if not city:
+        roles[0]["city"] = "—"
+    contact = [c for c in dict.fromkeys((city, email)) if c][:5] or [email or name]
+    return {"name": name[:100], "contact": contact, "city": city[:100],
+            "evidence": evidence[:100],
+            "positionings": [{"id": "POS-1",
+                              "titles": list(dict.fromkeys(
+                                  r["title"] for r in roles))[:8],
+                              "summaries": [{"id": "SUM-1",
+                                             "text": f"{roles[0]['title']} at {roles[0]['company']}.",
+                                             "evidence_ids": [roles[0]["id"],
+                                                              achievements[0]["id"]]}]}],
+            "synonyms": {}}
+
+
 def compile_and_stage(folder: Path, *, host=None, invoker=hosts.invoke, progress=None, cancelled=None) -> dict:
     """Ask the top tier to draft the profile once, validate it in code, and stage it for review.
 
@@ -686,8 +800,32 @@ def compile_and_stage(folder: Path, *, host=None, invoker=hosts.invoke, progress
             progress=progress, cancelled=cancelled
         )
     except (hosts.TaskFailed, hosts.HostError, hosts.HostLimit) as error:
-        raise ValueError(
-            plain_profile_error(error, captured.get("raw"))) from None
+        # Writer unavailable (Bit 72): stage a deterministic draft
+        # read from the documents for the candidate to check, rather
+        # than dead-ending setup. Cancel never falls back.
+        code, _words = hosts.classify_error(error)
+        draft = None
+        if code != "VIS-WRITER-CANCELLED" and not (cancelled and cancelled()):
+            try:
+                draft = deterministic_draft(folder, payload)
+                if draft:
+                    compile_profile(draft, source_dir.resolve())
+            except (ValueError, TypeError):
+                draft = None
+        if not draft:
+            raise ValueError(
+                plain_profile_error(error, captured.get("raw"))) from None
+        draft_path = folder / "onboarding" / "profile-draft.json"
+        draft_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        draft_path.write_text(
+            json.dumps(draft, ensure_ascii=False, indent=2) + "\n", "utf-8")
+        with transaction(folder, create=True) as connection:
+            staged = workflow.stage(connection, folder, draft_path, source_dir)
+        return {**staged, "tier": "local-read", "fallback": code,
+                "notice": ("Your writer could not finish, so Visaly read "
+                           "this draft straight from your documents. "
+                           f"Check it carefully below. ({code})"),
+                "next": "Review the file, then: ja candidate confirm --digest"}
     if cancelled and cancelled():
         raise ValueError(plain_profile_error(hosts.HostError("cancelled")))
     draft_path = folder / "onboarding" / "profile-draft.json"
