@@ -400,7 +400,8 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
         row = {"label": str(entry["label"]), "ticked": ticked,
                "candidate_only": True,
                "ticked_by_candidate": ticked and by in ("candidate", "candidate-setting")}
-        declaration_rows.append(row)
+        if not any(d["label"] == row["label"] for d in declaration_rows):
+            declaration_rows.append(row)
         if ticked and by not in ("candidate", "candidate-setting"):
             blockers.append(
                 f"check this declaration: “{row['label']}” appears ticked, "
@@ -425,8 +426,24 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
     duplicates = duplicate_matches(company, title, host, history,
                                    app_id=app_id)
     warnings += [d["words"] for d in duplicates if d["level"] == "warning"]
-    blockers = list(dict.fromkeys(blockers))
-    warnings = list(dict.fromkeys(warnings))
+    # Dedupe by the box named, not exact wording: the same declaration
+    # arrives via parked, declarations and answers, and repeating its
+    # full legal text three times is a wall, not a warning. Keep the
+    # shortest line per named box; truncate long labels.
+    def _short(text):
+        text = " ".join(str(text).split())
+        return text if len(text) <= 160 else text[:157] + "…"
+    def _dedupe(lines):
+        seen, out = set(), []
+        for line in sorted(lines, key=len):
+            m = re.search(r"[“\"](.+?)[”\"]", line)
+            key = (" ".join(m.group(1).split()).lower()[:120] if m
+                   else " ".join(line.split()).lower()[:120])
+            if key in seen: continue
+            seen.add(key); out.append(_short(line))
+        return out
+    blockers = _dedupe(blockers)
+    warnings = _dedupe(warnings)
     ready = not blockers
     groups = []
     check_first = [i for i in items if i["flags"]]
@@ -452,7 +469,7 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
     detail = ("Everything required is filled and checked. Read it once "
               "more, then press Submit yourself: Visaly never presses it."
               if ready else
-              "; ".join(blockers[:4]) + ". Nothing has been sent.")
+              f"{len(blockers)} thing{'s' if len(blockers)!=1 else ''} need you below. Nothing has been sent.")
     fingerprint = hashlib.sha256("|".join(
         [str(ready)] + sorted(blockers) + sorted(warnings)
         + [f"{i['label']}:{i['provenance']}:{','.join(i['flags'])}"

@@ -55,3 +55,17 @@ class RealChromeRoutingTest(unittest.TestCase):
         src = inspect.getsource(handoff._open_filled)
         self.assertIn('home = "extension" if _ready else "window"', src)
         self.assertIn("opens in ", src)
+
+class TrustDedupeTest(unittest.TestCase):
+    def test_same_declaration_once(self):
+        from ja import trustcheck
+        label = "I declare " + "very long legal words " * 20
+        got = trustcheck.build(
+            answers=[{"label": label, "value": "Yes", "provenance": "ai"}],
+            parked=[{"label": label, "required": True, "reason_code": "declaration"}],
+            declarations=[{"label": label, "ticked": False},
+                          {"label": label, "ticked": False}])
+        joined = " ".join(got["blockers"])
+        self.assertLessEqual(joined.count("I declare"), 1)
+        self.assertEqual(len(got["declarations"]), 1)
+        self.assertIn("need you below", got["detail"])

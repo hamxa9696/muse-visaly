@@ -160,6 +160,16 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
         </p>
         <p className="mt-0.5 max-w-[70ch] text-[13px] leading-relaxed text-ink/75">{trust.detail}</p>
       </div>
+      {trust.blockers.length > 0 && (
+        <div className="mt-2 rounded-xl bg-amber-50 px-3 py-2">
+          <p className="text-[12.5px] font-semibold text-amber-900">Needs you ({trust.blockers.length})</p>
+          <ul className="mt-1 space-y-1">
+            {[...new Set(trust.blockers)].slice(0, 5).map((b) => (
+              <li key={b} className="text-[12.5px] leading-snug text-ink/80">{b.length > 160 ? b.slice(0, 157) + "…" : b}</li>))}
+          </ul>
+          {trust.blockers.length > 5 && <p className="mt-1 text-[12px] text-muted">+{trust.blockers.length - 5} more in the check below</p>}
+        </div>
+      )}
       {trust.warnings.length > 0 && (
         <ul className="mt-2 space-y-1">
           {trust.warnings.map((w) => (
@@ -176,7 +186,7 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
       {trust.declarations.length > 0 && (
         <ul className="mt-2 space-y-1 text-[12.5px] text-ink/75">
           {trust.declarations.map((d) => (
-            <li key={d.label}>Declaration (only you can tick it): {d.label} — {d.ticked_by_candidate ? "ticked by you" : d.ticked ? "ticked — check who ticked it" : "not ticked"}</li>))}
+            <li key={d.label}>Declaration — only you can tick it: {d.ticked_by_candidate ? "ticked by you" : d.ticked ? "ticked — check who ticked it" : "not ticked"}<details className="inline"><summary className="ml-1 inline cursor-pointer text-teal-700">Read it</summary><span className="block pt-1">{d.label}</span></details></li>))}
         </ul>
       )}
       {trust.groups.map((g) => (
