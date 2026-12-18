@@ -192,7 +192,7 @@ export default function ExtensionInstall({ onChange, onContinue }:
         {onContinue && (
           <button className="btn btn-primary h-12 px-6 text-base"
             onClick={onContinue}>
-            Continue — tell Visaly about you →</button>)}
+            Add your CV and documents →</button>)}
         <button className="btn btn-ghost h-12 px-5 text-base" disabled={loading}
           onClick={() => { setFinished(false); reload(); }}>
           {loading ? "Checking…" : "Check again"}</button>
@@ -550,7 +550,7 @@ export default function ExtensionInstall({ onChange, onContinue }:
         {forward && onContinue && (
           <button className="btn btn-primary h-11 px-5 text-base"
             onClick={onContinue}>
-            Continue — tell Visaly about you →</button>)}
+            Add your CV and documents →</button>)}
         {allDone && showGuide && (
           <button className="btn btn-ghost h-11 px-5 text-base"
             onClick={() => setShowGuide(false)}>
@@ -558,8 +558,8 @@ export default function ExtensionInstall({ onChange, onContinue }:
       </div>
       {forward && !allDone && (
         <p className="mt-2 text-base text-muted" role="status">
-          Visaly is in Chrome. You may continue to your details now
-          and finish the ticked steps above any time — nothing here
+          Visaly is in Chrome. Add your CV and documents next, and
+          finish the ticked steps above any time — nothing here
           can trap you on this page.</p>)}
       {data.server_build && (
         <p className="mt-1 text-base text-muted" role="status">

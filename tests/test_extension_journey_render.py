@@ -259,6 +259,45 @@ class ExtensionJourneyTests(unittest.TestCase):
                 self.assertTrue(opt.locator("#step-done").is_visible())
                 opt.screenshot(path=str(shots / "06-allow-done.png"),
                                full_page=True)
+                # Bit 63: extension Done -> Documents directly, no
+                # details/write-yourself screens in between.
+                app = ctx.new_page()
+                watch(app)
+                app.goto(BASE + "/")
+                app.wait_for_selector("text=Welcome to Visaly",
+                                      timeout=20000)
+                app.wait_for_timeout(2500)
+                jump = app.get_by_role(
+                    "button", name="Or jump to: Add Visaly to Chrome")
+                if jump.count() and jump.first.is_visible():
+                    jump.first.click()
+                    app.wait_for_timeout(2500)
+                app.get_by_role(
+                    "button", name="Add your CV and documents").first.click()
+                app.wait_for_selector("h2:text-is(\"Your documents\")",
+                                      timeout=15000)
+                self.assertNotIn("Or write it yourself",
+                                 app.inner_text("body"))
+                app.screenshot(
+                    path=str(shots / "06b-extension-done-documents.png"),
+                    full_page=True)
+                mixed = Path(self.data) / "mixed-cv.txt"
+                mixed.write_text(
+                    "Alex Example\nProfessional Summary\nDelivery manager.\n"
+                    "Work Experience\nSenior Programme Manager, Acme Ltd\n"
+                    "2021 - Present\n- Cut reporting time by 24%\n"
+                    "Education\nBSc Computer Science\n",
+                    encoding="utf-8")
+                app.get_by_label(
+                    "Upload files for Your CV").set_input_files(str(mixed))
+                app.wait_for_selector("text=Your CV: 1 file received",
+                                      timeout=15000)
+                app.get_by_role(
+                    "button", name="Continue to Writer").click()
+                app.wait_for_selector("text=Your writer", timeout=20000)
+                app.screenshot(
+                    path=str(shots / "06c-documents-to-writer.png"),
+                    full_page=True)
                 pop = ctx.new_page()
                 watch(pop)
                 pop.goto(f"chrome-extension://{ext}/popup.html")

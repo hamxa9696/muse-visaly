@@ -1410,7 +1410,7 @@ level only — never answer words, never a declaration/signature/
 assessment as filled (filtered in fill.js and again server-side).
 Reports are deduped in the page; if Visaly is unreachable the outcome
 queues merged and retries with backoff on watcher ticks, bounded at 30
-tries, and filling never waits on it. Build bit62-1. Proof:
+tries, and filling never waits on it. Build bit63-1. Proof:
 `tests/test_helper_survival.py` (multi-step survival into session/trust,
 idempotent repeats, candidate-only filtering, unknown app/token
 refused) plus the bench/zoo/render/extension gates. Limits: fixture/

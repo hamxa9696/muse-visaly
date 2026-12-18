@@ -38,10 +38,14 @@ const CURRENCY: Record<string, string> = { GB: "GBP", CH: "CHF", CA: "CAD", US: 
 const currencyOf = (c: string) => CURRENCY[c] ?? "EUR";
 const busyJob = (s?: { state: string }) => s?.state === "queued" || s?.state === "running";
 
+// Documents first: after Chrome connects, the person adds their CV and
+// documents, then meets the writer who reads them. Name/email live on
+// the Documents screen (they make the private folder) and You/Goals
+// stay reachable any time without blocking upload.
 const STEPS = [
-  { key: "start", label: "You" }, { key: "documents", label: "Documents" },
-  { key: "answers", label: "Goals" }, { key: "writer", label: "Writer" },
-  { key: "profile", label: "Profile" }, { key: "knowledge", label: "What Visaly knows" }, { key: "sending", label: "Sending" },
+  { key: "documents", label: "Documents" }, { key: "writer", label: "Writer" },
+  { key: "profile", label: "Profile" }, { key: "start", label: "You" },
+  { key: "answers", label: "Goals" }, { key: "knowledge", label: "What Visaly knows" }, { key: "sending", label: "Sending" },
 ];
 const COUNTRIES: [string, string][] = [["GB", "United Kingdom"], ["IE", "Ireland"], ["NL", "Netherlands"],
   ["DE", "Germany"], ["CH", "Switzerland"], ["FR", "France"], ["IT", "Italy"], ["CA", "Canada"], ["FI", "Finland"],
@@ -54,7 +58,7 @@ const FAMILIES: [string, string, string][] = [
 ];
 
 type Screen = { kind: "welcome" } | { kind: "setup"; index: number }
-  | { kind: "summary" } | { kind: "details" };
+  | { kind: "summary" } | { kind: "details"; section?: string };
 
 export default function Setup({ status, reload }: { status: SetupStatus; reload: () => void }) {
   const guide = useApi<Guide>("/setup/checks", 15000);
@@ -89,7 +93,9 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
     if (was && was.index === screen.index && was.state !== "done" && now === "done") {
       const next = steps.findIndex((s, i) => i > screen.index && s.state !== "done");
       setAdvance({ from: screen.index,
-        to: next === -1 ? { kind: "summary" } : { kind: "setup", index: next } });
+        to: steps[screen.index].key === "extension"
+          ? { kind: "details", section: "documents" }
+          : next === -1 ? { kind: "summary" } : { kind: "setup", index: next } });
     }
   }, [screen, steps]); // eslint-disable-line
   useEffect(() => {
@@ -144,7 +150,8 @@ export default function Setup({ status, reload }: { status: SetupStatus; reload:
             {screen.kind === "summary" && (
               <SetupSummary guide={guide} go={go} />)}
             {screen.kind === "details" && (
-              <DetailsScreen status={status} reload={reload} go={go} />)}
+              <DetailsScreen status={status} reload={reload} go={go}
+                initialSection={screen.section} />)}
           </motion.div>
         </AnimatePresence>
         </div>
@@ -290,8 +297,8 @@ function SetupWelcome({ guide, go, startIndex }:
             onClick={() => go(data.ready ? { kind: "summary" } : { kind: "setup", index: startIndex })}>
             {data.ready ? "See the final summary"
               : data.done_count ? `Continue: ${data.steps[startIndex].title}` : "Start set-up"}</button>
-          <button className="btn btn-ghost" onClick={() => go({ kind: "details" })}>
-            Go to your details</button>
+          <button className="btn btn-ghost" onClick={() => go({ kind: "details", section: "documents" })}>
+            Add your CV and documents</button>
         </div>
         {!data.ready && (
           <p className="mt-3 text-xs text-muted">
@@ -339,13 +346,13 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
     return (
       <div className="mt-6">
         <ExtensionInstall onChange={guide.reload}
-          onContinue={() => go({ kind: "details" })} />
+          onContinue={() => go({ kind: "details", section: "documents" })} />
         <div className="flex flex-wrap gap-2">
           <button className="btn btn-ghost" onClick={back}>← Back to set-up steps</button>
           <button className="btn btn-ghost" onClick={next}>Skip to next step →</button>
           <button className="btn btn-ghost"
-            onClick={() => go({ kind: "details" })}>
-            Continue to your details →</button>
+            onClick={() => go({ kind: "details", section: "documents" })}>
+            Add your CV and documents →</button>
         </div>
       </div>
     );
@@ -399,8 +406,9 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
           {step.key === "writer" && step.state !== "done" && (
             <WriterPicker onPicked={() => { guide.reload(); reloadStatus(); }} />)}
           {step.key === "about-you" && step.state !== "done" && (
-            <button className="btn btn-primary" onClick={() => go({ kind: "details" })}>
-              Go to your details</button>)}
+            <button className="btn btn-primary"
+              onClick={() => go({ kind: "details", section: "documents" })}>
+              Add your CV and documents</button>)}
         </div>
 
         <div className="mt-6 flex flex-wrap items-center gap-2">
@@ -465,8 +473,9 @@ function SetupSummary({ guide, go }:
         <div className="mt-6 flex flex-wrap gap-2">
           <button className="btn btn-ghost" onClick={() => go({ kind: "welcome" }, -1)}>
             ← Welcome map</button>
-          <button className="btn btn-primary" onClick={() => go({ kind: "details" })}>
-            {data.ready ? "Go to your details →" : "Continue with your details →"}</button>
+          <button className="btn btn-primary"
+            onClick={() => go({ kind: "details", section: "documents" })}>
+            Add your CV and documents →</button>
           <button className="btn btn-ghost" onClick={() => guide.reload()}>
             <RefreshCw className="size-4" />Check again</button>
         </div>
@@ -477,11 +486,18 @@ function SetupSummary({ guide, go }:
 
 /** Your details: its own dedicated screen per section, saved as you go,
  * with the same progress language as set-up. */
-function DetailsScreen({ status, reload, go }:
-  { status: SetupStatus; reload: () => void; go: (s: Screen, d?: number) => void }) {
-  const current = status.started ? status.step : "start";
-  const currentAt = current ? STEPS.findIndex((s) => s.key === current) : STEPS.length;
-  const [picked, setPicked] = useState<string | null>(null);
+function DetailsScreen({ status, reload, go, initialSection }:
+  { status: SetupStatus; reload: () => void; go: (s: Screen, d?: number) => void;
+    initialSection?: string }) {
+  const current = status.started ? status.step : "documents";
+  const [picked, setPicked] = useState<string | null>(initialSection ?? null);
+  const prevInitial = useRef(initialSection);
+  useEffect(() => {
+    if (prevInitial.current !== initialSection) {
+      prevInitial.current = initialSection;
+      if (initialSection) setPicked(initialSection);
+    }
+  }, [initialSection]);
   // When a save moves the current section on, follow it: a section
   // picked earlier for checking must never pin the screen in place
   // while Continue saves the same section again and nothing moves.
@@ -520,16 +536,16 @@ function DetailsScreen({ status, reload, go }:
         Your details · fill these in any time · saved as you go — you can leave and come back</p>
       <ol className="mb-4 mt-3 flex flex-wrap gap-2 text-xs" aria-label="Your details progress">
         {STEPS.map((s, i) => {
-          const reachable = i <= Math.max(currentAt, at);
+          const done = s.key === "start" ? status.started
+            : Boolean(status.steps?.[s.key]);
           return (
           <li key={s.key}>
-            <button type="button" disabled={!reachable}
-              title={reachable ? undefined : `Finish "${STEPS[Math.max(0, currentAt)].label}" first.`}
+            <button type="button"
               aria-current={i === at ? "step" : undefined}
               onClick={() => setPicked(s.key)}
-              className={`chip min-h-9 px-3 ${i < currentAt ? "bg-emerald-50 text-emerald-700"
+              className={`chip min-h-9 px-3 ${done && i !== at ? "bg-emerald-50 text-emerald-700"
                 : i === at ? "bg-teal-700 text-white" : "bg-white text-muted ring-1 ring-line"}`}>
-              {i < currentAt && <Check className="size-3" aria-hidden />}{i + 1}. {s.label}
+              {done && <Check className="size-3" aria-hidden />}{i + 1}. {s.label}
             </button>
           </li>);
         })}
@@ -542,7 +558,7 @@ function DetailsScreen({ status, reload, go }:
           transition={{ duration: reduce ? 0 : 0.28, ease: "easeOut" }}
           className="card p-6">
           {step === "start" && <Start status={status} reload={reload} nav={nav} />}
-          {step === "documents" && <Documents reload={reload} nav={nav} />}
+          {step === "documents" && <Documents status={status} reload={reload} nav={nav} />}
           {step === "answers" && <><Answers status={status} reload={reload} nav={nav} /><InferenceCards /></>}
           {step === "writer" && <Writer status={status} reload={reload} nav={nav} />}
           {step === "profile" && <ProfileStep status={status} reload={reload} nav={nav} />}
@@ -888,7 +904,19 @@ function slotOf(doc: DocRow): DocSlotKey {
   return "other";
 }
 
-function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
+function Documents({ status, reload, nav }:
+  { status: SetupStatus; reload: () => void; nav: DetailsNav }) {
+  const [name, setName] = useState(status.answers?.name ?? "");
+  const [email, setEmail] = useState(status.answers?.email ?? "");
+  const [touched, setTouched] = useState(false);
+  const startSave = useSave(reload);
+  const nameError = name.trim().length < 2 ? "Write your full name as it is on your CV." : "";
+  const emailError = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? "" : "Write the email address you apply with.";
+  const saveStart = async () => {
+    setTouched(true);
+    if (nameError || emailError) return false;
+    return startSave.save("/setup/start", { name: name.trim(), email: email.trim() });
+  };
   const toast = useToast();
   const [busy, setBusy] = useState("");
   const [added, setAdded] = useState<{ slot: DocSlotKey; name: string }[]>([]);
@@ -899,7 +927,7 @@ function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
   const folderInputs = useRef<Partial<Record<DocSlotKey, HTMLInputElement | null>>>({});
   // Documents from an earlier visit count too, grouped into the slot
   // they were given in (or the kind Visaly read from them).
-  const existing = useApi<{ documents: DocRow[]; primary_cv?: string | null; cv_choice_needed?: boolean; cv_candidates?: string[] }>("/documents");
+  const existing = useApi<{ documents: DocRow[]; primary_cv?: string | null; cv_choice_needed?: boolean; cv_candidates?: string[] }>(status.started ? "/documents" : null);
   const grouped = new Map<DocSlotKey, DocRow[]>(
     DOC_SLOTS.map((s) => [s.key, []]));
   for (const doc of existing.data?.documents ?? [])
@@ -952,6 +980,28 @@ function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
         and stories, and writes only from what they say. Skip any slot
         you do not have; you can add documents later on the Documents
         page.</p>
+      {!status.started && (
+        <div className="mb-4 rounded-2xl bg-canvas p-4">
+          <h3 className="font-semibold">First, your name and email</h3>
+          <p className="mb-3 mt-1 text-sm text-muted">
+            They make your private folder on this computer, so your
+            documents have somewhere to go. Save them, then add your
+            CV below on this same screen.</p>
+          <Field label="Full name, as on your CV" error={touched ? nameError : ""}>
+            <input className={input} value={name} autoComplete="name" autoFocus
+              aria-invalid={touched && !!nameError} disabled={startSave.busy}
+              onChange={(e) => setName(e.target.value)} /></Field>
+          <Field label="Email address you apply with"
+            hint="Employers answer here. Visaly never asks for its password."
+            error={touched ? emailError : ""}>
+            <input className={input} type="email" value={email} autoComplete="email"
+              inputMode="email" aria-invalid={touched && !!emailError}
+              disabled={startSave.busy}
+              onChange={(e) => setEmail(e.target.value)} /></Field>
+          <button type="button" className="btn btn-primary" disabled={startSave.busy}
+            onClick={saveStart}>
+            {startSave.busy ? "Saving…" : "Save name and email"}</button>
+        </div>)}
       {existing.loading && !existing.data && <p className="mb-3 flex items-center gap-2 text-sm text-muted" role="status"><Spinner className="size-4" />Checking documents you already gave Visaly…</p>}
       {existing.error && !existing.data && <p className="mb-3 text-sm text-rose-700" role="alert">Visaly could not check your documents: {plainSetupError(existing.error, "Visaly did not answer.")} <button type="button" className="font-semibold underline" onClick={existing.reload}>Try again</button></p>}
       <div className="space-y-3">
@@ -1020,10 +1070,12 @@ function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
                 <p className="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="alert">
                   {slotNote[slot.key]}</p>)}
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button type="button" className="btn btn-ghost h-9" disabled={!!busy}
+                <button type="button" className="btn btn-ghost h-9" disabled={!!busy || !status.started}
+                  title={status.started ? undefined : "Save your name and email above first."}
                   onClick={() => fileInputs.current[slot.key]?.click()}>
                   <FileUp className="size-4" />Add files to {slot.title}</button>
-                <button type="button" className="btn btn-ghost h-9" disabled={!!busy}
+                <button type="button" className="btn btn-ghost h-9" disabled={!!busy || !status.started}
+                  title={status.started ? undefined : "Save your name and email above first."}
                   onClick={() => folderInputs.current[slot.key]?.click()}>
                   <FolderUp className="size-4" />Add a folder</button>
                 {docs.length === 0 && !isSkipped && (
@@ -1082,11 +1134,14 @@ function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
         </>)}
       </div>
       {!!busy && <p className="mt-3 text-sm text-muted" role="status">{busy}</p>}
-      <StepFooter nav={nav} primaryDisabled={!!busy}
+      <StepFooter nav={nav} primaryDisabled={!!busy || startSave.busy}
         primaryLabel={busy ? "Uploading…"
           : missing.some((s) => s.key === "cv")
-            ? "Continue to Goals without a CV →" : nav.nextLabel}
-        onPrimary={() => { reload(); nav.advance(); }} />
+            ? "Continue to Writer without a CV →" : nav.nextLabel}
+        onPrimary={async () => {
+          if (!status.started && !(await saveStart())) return;
+          reload(); nav.advance();
+        }} />
     </>
   );
 }

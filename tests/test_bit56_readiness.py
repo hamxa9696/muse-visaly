@@ -86,7 +86,7 @@ class ReadinessMatrix(unittest.TestCase):
                        "setFinished(false); setShowGuide(true)"):
             self.assertIn(needle, ui)
         setup = (ROOT / "web/src/pages/Setup.tsx").read_text("utf-8")
-        self.assertIn("Continue to your details", setup)
+        self.assertIn("Add your CV and documents", setup)
 
     def test_grant_hellos(self):
         sw = (ROOT / "extension/service-worker.js").read_text("utf-8")

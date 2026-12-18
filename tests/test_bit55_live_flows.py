@@ -192,14 +192,14 @@ class UiContracts(unittest.TestCase):
     def test_extension_done_has_continue_and_change_profile(self):
         words = (ROOT / "web/src/components/ExtensionInstall.tsx") \
             .read_text("utf-8")
-        self.assertIn("Continue — tell Visaly about you", words)
+        self.assertIn("Add your CV and documents", words)
         self.assertIn("Change Chrome profile", words)
         self.assertIn("Pick your Chrome profile", words)
         self.assertIn("Which profile do you use for job sites?", words)
         self.assertIn("Open Manage extensions in my Chrome", words)
         setup = (ROOT / "web/src/pages/Setup.tsx").read_text("utf-8")
-        self.assertIn('onContinue={() => go({ kind: "details" })}',
-                      setup)
+        self.assertIn('section: "documents"', setup)
+        self.assertIn("Continue to Writer without a CV", setup)
         # A picked details section must not pin the screen.
         self.assertIn("prevCurrent", setup)
         # Documents Continue must move or say why not.

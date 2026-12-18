@@ -110,12 +110,14 @@ def status():
     setup = data.get("setup")
     setup = setup if isinstance(setup, dict) else {}
     wizard = bool(setup.get("wizard"))
+    # Resume order matches the screens: documents, then the writer who
+    # reads them, then profile; goals/answers never block that path.
     steps = {
         "documents": checks["documents_ingested"],
-        "answers": checks["answers_recorded"],
         "writer": not wizard or data.get("writer") in writers() and chosen_writer(folder) is not None
         or data.get("writer") == "local" and out["writer_details"]["local"].get("state") == "ready",
         "profile": checks["profile_confirmed"],
+        "answers": checks["answers_recorded"],
         # what Visaly knows (writer/kb.yaml): organised from the documents, checked by the candidate
         # confirmed once in set-up; a later change is confirmed from the banner, not set-up again
         "knowledge": not wizard or knowledge_state(folder) == "confirmed" or

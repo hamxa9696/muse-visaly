@@ -101,23 +101,30 @@ class FreshJourneyTests(unittest.TestCase):
                          "msg": "Write the email address you apply with.",
                          "type": "value_error"}]})))
                 page.get_by_role("button", name="Your details", exact=True).click()
-                page.wait_for_selector("text=Who are you?", timeout=10000)
+                # Documents first (Bit 63): name/email live on the
+                # upload screen, never a separate screen before it.
+                page.wait_for_selector("text=Your documents", timeout=10000)
+                page.wait_for_selector("text=First, your name and email",
+                                       timeout=10000)
                 page.get_by_label("Full name, as on your CV").fill("Alex Example")
                 page.get_by_label("Email address you apply with").fill(
                     "alex@example.com")
-                # Continue names the next section (Bit 59).
                 page.get_by_role(
-                    "button", name="Continue to Documents").click()
+                    "button", name="Save name and email").click()
                 page.wait_for_selector(
                     "text=Write the email address you apply with.",
                     timeout=10000)
                 shot("plain-error-toast")
                 page.unroute("**/api/setup/start")
 
-                # Real Continue: name/email saves and moves to Documents.
+                # Real save: stays on Documents, upload now enabled.
                 page.get_by_role(
-                    "button", name="Continue to Documents").click()
-                page.wait_for_selector("text=Your documents", timeout=15000)
+                    "button", name="Save name and email").click()
+                page.wait_for_selector("text=Your CV", timeout=15000)
+                page.wait_for_function(
+                    "() => ![...document.querySelectorAll('button')]"
+                    ".find(b => b.innerText.includes('Add files to Your CV'))"
+                    "?.disabled", timeout=15000)
                 shot("documents")
 
                 # Four optional slots, each with its own proof; the
@@ -129,7 +136,7 @@ class FreshJourneyTests(unittest.TestCase):
                         "heading", name=slot, exact=True).is_visible(), slot)
                 self.assertIn("No CV yet", page.inner_text("body"))
                 cont = page.get_by_role(
-                    "button", name="Continue to Goals without a CV")
+                    "button", name="Continue to Writer without a CV")
                 self.assertTrue(cont.is_enabled())
                 # One sticky footer: Back bottom-left, Continue
                 # bottom-right, on every Your-details screen.
@@ -141,7 +148,7 @@ class FreshJourneyTests(unittest.TestCase):
                   return {btns, right: footer.getBoundingClientRect().right,
                     pos: getComputedStyle(footer).position}; }""")
                 self.assertEqual(geo["pos"], "sticky")
-                self.assertIn("Back to You", geo["btns"][0]["t"])
+                self.assertIn("Back to welcome", geo["btns"][0]["t"])
                 self.assertLess(geo["btns"][0]["x"], geo["btns"][-1]["x"])
                 self.assertLess(abs(geo["btns"][-1]["right"]
                                     - geo["right"]), 24)
@@ -204,8 +211,13 @@ class FreshJourneyTests(unittest.TestCase):
                 self.assertIn("moved out of Your CV", body)
                 self.assertIn("Main CV", body)
                 shot("documents-mixed-sorted")
+                # Documents -> Writer directly; goals do not block.
                 page.get_by_role(
-                    "button", name="Continue to Goals").click()
+                    "button", name="Continue to Writer").click()
+                page.wait_for_selector("text=Your writer", timeout=20000)
+                shot("writer-after-documents")
+                page.get_by_role(
+                    "button", name="5. Goals", exact=True).click()
                 page.wait_for_selector("text=Your goals", timeout=20000)
                 shot("goals")
 
@@ -233,9 +245,9 @@ class FreshJourneyTests(unittest.TestCase):
                 page.unroute("**/api/fill/salary")
 
                 page.get_by_role(
-                    "button", name="Continue to Writer").click()
-                page.wait_for_selector("text=Your writer", timeout=20000)
-                shot("writer")
+                    "button", name="Continue to What Visaly knows").click()
+                page.wait_for_timeout(1000)
+                shot("after-goals")
 
                 # Mocked extension hello: pairing code from the app,
                 # hello as the extension would send it.
@@ -341,13 +353,13 @@ class FreshJourneyTests(unittest.TestCase):
             "chosen_profile": {"directory": "Profile 2", "name": "You"},
             "needs_profile_choice": False, "developer_mode": True,
             "paired": False, "paired_ever": True, "paired_fresh": False,
-            "paired_at": "2026-12-01T00:00:00Z", "paired_build": "bit62-1",
+            "paired_at": "2026-12-01T00:00:00Z", "paired_build": "bit63-1",
             "permission_state": None, "system": "mac", "store_url": None,
             "staged_folder": "/tmp/Visaly-extension", "chrome_found": True,
             "honest_limit": "", "folder_ready": True,
             "folder_name": "Visaly-extension", "folder_where": "Downloads",
-            "expected_build": "bit62-1", "seen_build": "bit62-1",
-            "server_build": "bit62-1", "build_mismatch": False,
+            "expected_build": "bit63-1", "seen_build": "bit63-1",
+            "server_build": "bit63-1", "build_mismatch": False,
             "repair_needed": False, "staged_builds": [],
             "guide": {"current": "pair", "complete": False, "steps": []},
             "pairing": {"port": PORT, "code": test_code},
@@ -414,7 +426,7 @@ class FreshJourneyTests(unittest.TestCase):
                           : {ok:false, tone:'failure', title:'That code did not work.', detail:'', next:'Copy again.'});
                       } else {
                         cb({paired: window.__paired, reachable: window.__paired,
-                            port: 8765, build: 'bit62-1',
+                            port: 8765, build: 'bit63-1',
                             serverLabel: window.__paired ? 'Visaly is answering.' : 'No code saved yet.',
                             permission: {state:'not-asked', https:false, tabs:false,
                               canAutoFill:false, label:'Allow is not on yet.', detail:''},
