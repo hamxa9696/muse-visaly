@@ -52,7 +52,8 @@ type PictureKey = typeof PICTURES[number][0];
  * polling, proof and re-entering never open or close Chrome. Every
  * browser launch Visaly makes anywhere is recorded with time, caller
  * and arguments for the help-report button. */
-export default function ExtensionInstall({ onChange }: { onChange?: () => void } = {}) {
+export default function ExtensionInstall({ onChange, onContinue }:
+  { onChange?: () => void; onContinue?: () => void } = {}) {
   const [finished, setFinished] = useState(false);
   const { data, error, loading, reload } = useApi<Status>(
     "/setup/extension", finished ? 0 : 3000);  // done: stop polling
@@ -65,6 +66,8 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
   const [codeCopied, setCodeCopied] = useState(false);
   const [prepareError, setPrepareError] = useState<string | null>(null);
   const [repairSteps, setRepairSteps] = useState<string[] | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [showGuide, setShowGuide] = useState(false);
 
   const store = Boolean(data?.store_url);
   const installedAny = Boolean(data?.installed);
@@ -106,7 +109,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
     </section>
   );
 
-  if (allDone) return (
+  if (allDone && !showGuide) return (
     <section aria-label="Add Visaly to Chrome" className="card mb-4 p-6">
       <h2 className="flex items-center gap-2 text-2xl font-bold">
         <Check className="size-6 text-emerald-600" aria-hidden />Done</h2>
@@ -120,9 +123,33 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         <p className="mt-1 text-base text-muted" role="status">
           ✓ Visaly app build {data.server_build} is answering
           on this computer.</p>)}
-      <button className="btn btn-ghost mt-3" disabled={loading}
-        onClick={() => { setFinished(false); reload(); }}>
-        {loading ? "Checking…" : "Check again"}</button>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {onContinue && (
+          <button className="btn btn-primary h-12 px-6 text-base"
+            onClick={onContinue}>
+            Continue — tell Visaly about you →</button>)}
+        <button className="btn btn-ghost h-12 px-5 text-base" disabled={loading}
+          onClick={() => { setFinished(false); reload(); }}>
+          {loading ? "Checking…" : "Check again"}</button>
+        <button className="btn btn-ghost h-12 px-5 text-base"
+          onClick={async () => {
+            try {
+              const result = await api<{ opened: boolean; already_open?: boolean; error?: string }>(
+                "/setup/extension/open", { explicit_open: true });
+              toast(result.opened
+                ? "Chrome is open. Do the next step."
+                : result.error ?? "Chrome did not open. Try again.",
+                result.opened || result.already_open ? "ok" : "error");
+              onChange?.(); await reload();
+            } catch (e) { toast((e as Error).message, "error"); }
+          }}>
+          <Chrome className="size-5" />Open Manage extensions in my Chrome</button>
+        {data.chrome_profiles.length > 1 && (
+          <button className="btn btn-ghost h-12 px-5 text-base"
+            onClick={() => setShowGuide(true)}>
+            Change Chrome profile</button>)}
+      </div>
+      {openError && <p role="alert" className="mt-3 rounded-xl bg-rose-50 px-4 py-3 text-base text-rose-800 ring-1 ring-inset ring-rose-200">{openError}</p>}
     </section>
   );
 
@@ -150,23 +177,37 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
       const result = await api<Placed>("/setup/extension/place", body);
       setPlaced(result);
       onChange?.(); await reload();
-    } catch (e) { toast((e as Error).message, "error"); }
+    } catch (e) {
+      toast((e as Error).message, "error");
+      // The profile choice may have saved before staging failed:
+      // reload so the picker shows the truth, not a dead click.
+      onChange?.(); await reload();
+    }
     finally { setBusy(""); }
   };
 
   // The ONE explicit button that opens Chrome, once per click.
   const openChrome = async () => {
     if (busy) return;
-    setBusy("working");
+    setBusy("working"); setOpenError(null);
     try {
       const result = await api<{ opened: boolean; already_open?: boolean; error?: string }>(
         "/setup/extension/open", { explicit_open: true });
+      if (!result.opened) {
+        // Persistent inline words, not only a vanishing toast: why
+        // Chrome did not open and what to do next stays on screen.
+        setOpenError(result.error ?? "Chrome did not open. Try again.");
+      }
       toast(result.opened
         ? "Chrome is open. Do the next step."
         : result.error ?? "Chrome did not open. Try again.",
         result.opened || result.already_open ? "ok" : "error");
       onChange?.(); await reload();
-    } catch (e) { toast((e as Error).message, "error"); }
+    } catch (e) {
+      setOpenError((e as Error).message);
+      toast((e as Error).message, "error");
+      onChange?.(); await reload();
+    }
     finally { setBusy(""); }
   };
 
@@ -305,21 +346,46 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
         </span>) });
   }
 
-  if (data.needs_profile_choice) {
+  // The profile choice is always visible, never a one-time question
+  // that vanishes: several profiles = pick (and change) here; one
+  // profile = proof of which one opens; none seen = plain words and
+  // a check-again, never a silent refusal to open Chrome.
+  if (data.chrome_profiles.length > 1) {
     push({ key: "profile", title: "Pick your Chrome profile",
-      line: "The one you use for job sites.",
-      done: false,
+      line: data.chosen_profile
+        ? `✓ You picked “${data.chosen_profile.name}”. Visaly opens that profile. Pick another below to change it.`
+        : "Which profile do you use for job sites? Pick it — Visaly opens that one.",
+      done: Boolean(data.chosen_profile),
       action: (
         <span className="mt-2 grid gap-2 sm:grid-cols-2">
-          {data.chrome_profiles.map((p) => (
+          {data.chrome_profiles.map((p) => {
+            const picked = data.chosen_profile?.directory === p.directory;
+            return (
             <button key={p.directory} type="button" disabled={!!busy}
+              aria-pressed={picked}
               onClick={() => prepare({ profile_directory: p.directory })}
-              className="flex min-h-16 items-center gap-3 rounded-2xl bg-white p-3 text-left ring-1 ring-line transition hover:ring-teal-400 focus-visible:ring-2 focus-visible:ring-teal-500">
+              className={`flex min-h-16 items-center gap-3 rounded-2xl bg-white p-3 text-left ring-1 transition hover:ring-teal-400 focus-visible:ring-2 focus-visible:ring-teal-500 ${picked ? "ring-2 ring-teal-600" : "ring-line"}`}>
               <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-full brand-gradient text-lg font-bold text-white">
                 {p.name.trim().charAt(0).toUpperCase() || "?"}</span>
-              <span className="truncate text-lg font-semibold">{p.name}</span>
-            </button>))}
+              <span className="min-w-0">
+                <span className="block truncate text-lg font-semibold">{p.name}</span>
+                <span className="block text-sm text-muted">{p.directory}</span>
+                {picked && <span className="block text-sm font-medium text-teal-800">✓ Picked — this one opens</span>}
+              </span>
+            </button>); })}
         </span>) });
+  } else if (data.chrome_profiles.length === 1) {
+    push({ key: "profile", title: "Your Chrome profile",
+      line: `✓ Visaly found one Chrome profile: “${data.chrome_profiles[0].name}”. That is the one that opens.`,
+      done: true });
+  } else if (data.chrome_found) {
+    push({ key: "profile", title: "Pick your Chrome profile",
+      line: "Visaly cannot see your Chrome profiles yet, so it will not guess and open the wrong one. Open Chrome yourself once, then check again — your profiles will be listed here to pick from.",
+      done: false,
+      action: (
+        <button className="btn btn-ghost h-11 px-5 text-base" disabled={loading}
+          onClick={() => reload()}>
+          {loading ? "Checking…" : "I opened Chrome — check again"}</button>) });
   }
 
   push({ key: "open",
@@ -452,6 +518,9 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
             “Build {data.expected_build ?? ""} · buttons ready ✓”.</p>
         </div>)}
 
+      {openError && (
+        <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-base text-rose-800 ring-1 ring-inset ring-rose-200">
+          {openError}</p>)}
       <ol className="mt-5 space-y-3">
         {rows.map((row, i) => (
           <li key={row.key} data-row={row.key} data-state={row.state}
@@ -474,6 +543,7 @@ export default function ExtensionInstall({ onChange }: { onChange?: () => void }
                   : <p className="mt-0.5 text-base">{row.line}</p>}
                 {row.help && <p className="mt-0.5 text-sm text-muted">{row.help}</p>}
                 {row.action && (row.state === "todo"
+                  && !["profile", "open"].includes(row.key)
                   ? <fieldset disabled className="mt-3">
                       <legend className="mb-2 text-sm font-medium text-muted">Do the step above first — this opens after it.</legend>
                       {row.action}

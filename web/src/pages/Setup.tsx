@@ -322,7 +322,8 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
   if (step.key === "extension" && step.state !== "done") {
     return (
       <div className="mt-6">
-        <ExtensionInstall onChange={guide.reload} />
+        <ExtensionInstall onChange={guide.reload}
+          onContinue={() => go({ kind: "details" })} />
         <button className="btn btn-ghost" onClick={back}>← Back to set-up steps</button>
       </div>
     );
@@ -459,6 +460,16 @@ function DetailsScreen({ status, reload, go }:
   const current = status.started ? status.step : "start";
   const currentAt = current ? STEPS.findIndex((s) => s.key === current) : STEPS.length;
   const [picked, setPicked] = useState<string | null>(null);
+  // When a save moves the current section on, follow it: a section
+  // picked earlier for checking must never pin the screen in place
+  // while Continue saves the same section again and nothing moves.
+  const prevCurrent = useRef(current);
+  useEffect(() => {
+    if (prevCurrent.current !== current) {
+      prevCurrent.current = current;
+      setPicked(null);
+    }
+  }, [current]);
   // A finished details flow has no current section: show proof, not
   // a blank card or the first section again. Earlier sections stay
   // clickable so a saved answer can be checked.
@@ -492,7 +503,7 @@ function DetailsScreen({ status, reload, go }:
           exit={reduce ? undefined : { opacity: 0, x: -28 }}
           transition={{ duration: reduce ? 0 : 0.28, ease: "easeOut" }}
           className="card p-6">
-          {step === "start" && <Start reload={reload} />}
+          {step === "start" && <Start status={status} reload={reload} />}
           {step === "documents" && <Documents reload={reload} />}
           {step === "answers" && <><Answers status={status} reload={reload} /><InferenceCards /></>}
           {step === "writer" && <Writer status={status} reload={reload} />}
@@ -539,6 +550,17 @@ function InferenceCards() {
   const [gender, setGender] = useState("");
   const [religion, setReligion] = useState("");
   const [noPermits, setNoPermits] = useState(false);
+  const [factsLoaded, setFactsLoaded] = useState(false);
+  useEffect(() => {
+    if (!data || factsLoaded) return;
+    const f = data.facts ?? {};
+    setCitizen((f.citizenships?.[0] ?? "") as string);
+    setLive((f.residence_country ?? "") as string);
+    setGender((f.gender ?? "") as string);
+    setReligion((f.religion ?? "") as string);
+    setNoPermits(Boolean(f.no_permits_elsewhere));
+    setFactsLoaded(true);
+  }, [data, factsLoaded]);
   if (!data) return (
     <section className="card mt-4 p-6" aria-label="Answers Visaly can work out">
       <h2 className="text-lg font-semibold">Tell Visaly a few facts — it works out the rest</h2>
@@ -709,13 +731,14 @@ function useSave(reload: () => void) {
   const [busy, setBusy] = useState(false);
   const save = async (path: string, body: unknown) => {
     setBusy(true);
-    try { await api(path, body); reload(); } catch (e) { toast((e as Error).message, "error"); } finally { setBusy(false); }
+    try { await api(path, body); } catch (e) { toast((e as Error).message, "error"); } finally { reload(); setBusy(false); }
   };
   return { busy, save };
 }
 
-function Start({ reload }: { reload: () => void }) {
-  const [name, setName] = useState(""); const [email, setEmail] = useState("");
+function Start({ status, reload }: { status: SetupStatus; reload: () => void }) {
+  const [name, setName] = useState(status.answers?.name ?? "");
+  const [email, setEmail] = useState(status.answers?.email ?? "");
   const [touched, setTouched] = useState(false);
   const { busy, save } = useSave(reload);
   const nameError = name.trim().length < 2 ? "Write your full name as it is on your CV." : "";
@@ -744,6 +767,24 @@ function Documents({ reload }: { reload: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState("");
   const [added, setAdded] = useState<string[]>([]);
+  const [stuck, setStuck] = useState("");
+  const [checking, setChecking] = useState(false);
+  // Continue must move or say why not: ask Visaly whether the
+  // documents step is actually done instead of reloading blindly
+  // and leaving the person on the same screen with no words.
+  const continueOn = async () => {
+    if (checking) return;
+    setChecking(true); setStuck("");
+    try {
+      const now = await api<SetupStatus>("/setup");
+      if (now.step === "documents") {
+        setStuck("Visaly has your files, but could not read any of them yet. "
+          + "Add your CV as a PDF, Word or text file, then press Continue again.");
+      }
+      reload();
+    } catch (e) { setStuck((e as Error).message); }
+    finally { setChecking(false); }
+  };
   // Documents from an earlier visit count too: reload the list
   // instead of demanding a fresh upload to enable Continue.
   const existing = useApi<{ documents: { name: string }[] }>("/documents");
@@ -776,9 +817,10 @@ function Documents({ reload }: { reload: () => void }) {
       {existing.loading && !existing.data && <p className="mt-3 flex items-center gap-2 text-sm text-muted" role="status"><Spinner className="size-4" />Checking documents you already gave Visaly…</p>}
       {existing.error && !existing.data && <p className="mt-3 text-sm text-rose-700" role="alert">Visaly could not check your documents: {existing.error} <button type="button" className="font-semibold underline" onClick={existing.reload}>Try again</button></p>}
       {have.length > 0 && <ul className="mt-3 space-y-1 text-sm">{have.map((n) => <li key={n}><Check className="mr-1 inline size-3.5 text-emerald-600" aria-hidden />{n}</li>)}</ul>}
+      {stuck && <p className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">{stuck}</p>}
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <button className="btn btn-primary" disabled={!!busy || have.length === 0} onClick={reload}
-          title={have.length === 0 ? "Add at least your CV first." : undefined}>Continue</button>
+        <button className="btn btn-primary" disabled={!!busy || checking || have.length === 0} onClick={continueOn}
+          title={have.length === 0 ? "Add at least your CV first." : undefined}>{checking ? "Checking…" : "Continue"}</button>
         {have.length === 0 && !existing.loading && <span className="text-sm text-muted">Add at least your CV first — then Continue opens.</span>}
         {!!busy && <span className="text-sm text-muted" role="status">{busy}</span>}
       </div>
@@ -850,7 +892,7 @@ function Answers({ status, reload }: { status: SetupStatus; reload: () => void }
           : fromCv ? <><Check className="size-4 text-emerald-600" />Filled in from your CV where it says so. Check each answer and change what is wrong.</>
           : "Answer once; Visaly uses these on every application."}
       </p>
-      <Field label="City you live in now"><input className={input} autoComplete="address-level2" value={form.city} onChange={(e) => set("city", e.target.value)} /></Field>
+      <Field label="City you live in now" error={tried && !form.city.trim() ? "Write the city you live in now." : ""}><input className={input} autoComplete="address-level2" value={form.city} onChange={(e) => set("city", e.target.value)} /></Field>
       <Field label="Phone, with country code" hint="Optional"><input className={input} type="tel" autoComplete="tel" inputMode="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
       <Field label="LinkedIn address" hint="Optional"><input className={input} type="url" autoComplete="url" inputMode="url" placeholder="https://www.linkedin.com/in/…" value={form.linkedin} onChange={(e) => set("linkedin", e.target.value)} /></Field>
       <Field group label="Languages" hint="Two-letter code (en, fr, de, ur…) and level: C2 native, C1 fluent, B2 professional, B1 intermediate, A2 basic">
@@ -907,9 +949,17 @@ function Answers({ status, reload }: { status: SetupStatus; reload: () => void }
         )}
       </fieldset>
       <label className="mb-5 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={form.accept_privacy_notices} onChange={(e) => set("accept_privacy_notices", e.target.checked)} />Visaly may tick an employer's privacy-notice box for me when a form needs it</label>
+      {tried && (!form.city.trim() || !form.target_countries.length
+        || !form.role_families.length
+        || !form.languages.some((l) => /^[A-Za-z]{2}$/.test(l.code.trim()))) && (
+        <p className="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800" role="alert">
+          A few answers above still need you — each one is marked in red.
+          Fill those in, then press Continue again. Nothing you typed is lost.</p>)}
       <button className="btn btn-primary" disabled={busy} onClick={() => {
         setTried(true);
-        if (!form.target_countries.length || !form.role_families.length) return;
+        if (!form.city.trim() || !form.target_countries.length
+          || !form.role_families.length
+          || !form.languages.some((l) => /^[A-Za-z]{2}$/.test(l.code.trim()))) return;
         save("/setup/answers", { ...form, salary_floor: Object.fromEntries(Object.entries(form.salary).filter(([, v]) => String(v).trim())) });
       }}>{busy ? "Saving…" : "Continue"}</button>
     </>
@@ -922,6 +972,10 @@ function Writer({ reload }: { status: SetupStatus; reload: () => void }) {
       <h2 className="text-lg font-semibold">Your writer</h2>
       <p className="mb-4 mt-1 text-sm text-muted">Visaly writes with Codex (your ChatGPT plan) or Claude (your Claude plan): no API key, and your computer needs little memory. If one reaches its plan limit, Visaly uses the other, and the writer on this computer is the free backup. Pick one that says Ready; the others show what they need.</p>
       <WriterPicker onPicked={reload} />
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button className="btn btn-primary" onClick={reload}>Continue</button>
+        <span className="text-sm text-muted">Pick a writer that says Ready, then press Continue. If you just signed in, Continue checks again.</span>
+      </div>
     </>
   );
 }

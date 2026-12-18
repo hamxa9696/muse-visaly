@@ -182,7 +182,11 @@ def edge_profile_roots(system=None, home=None, environ=None):
         return [home / "Library/Application Support/Microsoft Edge"]
     if system == "win32" or system.startswith("win"):
         base = environ.get("LOCALAPPDATA")
-        return [Path(base) / "Microsoft/Edge/User Data"] if base else []
+        if base:
+            return [Path(base) / "Microsoft/Edge/User Data"]
+        profile = environ.get("USERPROFILE")
+        base_home = Path(profile) if profile else home
+        return [base_home / "AppData/Local/Microsoft/Edge/User Data"]
     return [home / ".config/microsoft-edge"]
 
 
@@ -210,6 +214,27 @@ def edge_profiles(roots=None, system=None, home=None, environ=None):
                 name = str(info.get("name") or "").strip()[:60]
                 found[directory] = {"directory": directory,
                                     "name": name or directory}
+        if root.is_dir():
+            # Merge folders on disk too: a partial info_cache must
+            # not hide a real profile (same rule as Chrome).
+            for prefs in root.glob("*/Preferences"):
+                directory = prefs.parent.name
+                if not _SAFE_PROFILE.match(directory):
+                    continue
+                if directory in found and \
+                        found[directory]["name"] != directory:
+                    continue
+                name = directory
+                try:
+                    data = json.loads(prefs.read_text(
+                        "utf-8", errors="replace"))
+                    named = str(((data.get("profile") or {})
+                                 .get("name") or "")).strip()[:60]
+                    if named:
+                        name = named
+                except Exception:
+                    pass
+                found[directory] = {"directory": directory, "name": name}
     return [found[d] for d in sorted(found)]
 
 

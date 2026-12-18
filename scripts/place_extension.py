@@ -480,9 +480,8 @@ def open_extensions_page(chrome, profile_directory=None, runner=None,
     "Open Manage extensions in my Chrome" button, or a person running
     this script themselves) — never from polling or a status check.
     """
-    (runner or subprocess.Popen)(
+    return (runner or subprocess.Popen)(
         launch_command(chrome, profile_directory, url))
-    return True
 
 
 def record_launch(caller, args, url="chrome://extensions",
@@ -542,7 +541,14 @@ def chrome_profile_roots(system=None, home=None, environ=None):
         return [home / "Library/Application Support/Google/Chrome"]
     if system == "windows":
         base = environ.get("LOCALAPPDATA")
-        return [Path(base) / "Google/Chrome/User Data"] if base else []
+        if base:
+            return [Path(base) / "Google/Chrome/User Data"]
+        # A launcher/server environment without LOCALAPPDATA must not
+        # make every Chrome profile invisible (picker gone, Chrome
+        # refused): fall back to the standard per-user location.
+        profile = environ.get("USERPROFILE")
+        base_home = Path(profile) if profile else home
+        return [base_home / "AppData/Local/Google/Chrome/User Data"]
     return [home / ".config/google-chrome", home / ".config/chromium"]
 
 
@@ -556,10 +562,13 @@ def _profile_sort_key(directory):
 def chrome_profiles(roots=None):
     """The person's existing Chrome profiles: directory + display name.
 
-    Read from Local State's profile list only. Names are shown so the
-    person can recognise their profile; email addresses and every other
-    field are deliberately never read out, stored or returned. Cookies,
-    history and passwords are never touched.
+    Local State's profile list AND the profile folders on disk are
+    merged: a partial info_cache (one entry while three profile
+    folders exist) must never hide the other profiles — that hid the
+    profile picker and silently opened the wrong profile. Names are
+    shown so the person can recognise their profile; email addresses
+    and every other field are deliberately never read out, stored or
+    returned. Cookies, history and passwords are never touched.
     """
     found = {}
     for root in (roots if roots is not None else chrome_profile_roots()):
@@ -573,20 +582,36 @@ def chrome_profiles(roots=None):
         for directory, info in cache.items():
             if not isinstance(info, dict) or not _safe_profile_dir(directory):
                 continue
+            if directory in ("System Profile", "Guest Profile"):
+                continue
             if (root / directory).is_dir():
                 name = str(info.get("name") or "").strip()[:60]
                 found[directory] = {"directory": directory,
                                     "name": name or directory}
-        if not found and root.is_dir():
-            # No readable Local State: fall back to profile folders that
-            # carry a Preferences file, named by folder only.
+        if root.is_dir():
+            # Always merge the folders on disk, not only when the
+            # cache was empty. A folder-scan profile is labelled by
+            # its own Preferences profile name when it has one.
             for prefs in root.glob("*/Preferences"):
                 directory = prefs.parent.name
-                if _safe_profile_dir(directory) and (
+                if not (_safe_profile_dir(directory) and (
                         directory == "Default"
-                        or re.fullmatch(r"Profile \d+", directory)):
-                    found.setdefault(directory, {"directory": directory,
-                                                 "name": directory})
+                        or re.fullmatch(r"Profile \d+", directory))):
+                    continue
+                if directory in found and \
+                        found[directory]["name"] != directory:
+                    continue
+                name = directory
+                try:
+                    data = json.loads(prefs.read_text(
+                        "utf-8", errors="replace"))
+                    named = str(((data.get("profile") or {})
+                                 .get("name") or "")).strip()[:60]
+                    if named:
+                        name = named
+                except Exception:
+                    pass
+                found[directory] = {"directory": directory, "name": name}
     return [found[d] for d in sorted(found, key=_profile_sort_key)]
 
 

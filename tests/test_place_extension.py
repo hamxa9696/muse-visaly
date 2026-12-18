@@ -301,6 +301,7 @@ class GuidedPlace(unittest.TestCase):
         helper.developer_mode.return_value = None
         helper.installed_in_chrome.return_value = []
         helper.folder_ready.return_value = True
+        helper.open_extensions_page.return_value = None
         helper.show_folder_command.side_effect = place.show_folder_command
         return helper
 

@@ -250,8 +250,14 @@ def start(name, email):
     formdb.ensure_current(folder)
     onboard.workspace(folder)
     draft_answers = folder / "onboarding" / "setup-answers.json"
-    if not draft_answers.is_file():
-        _write(draft_answers, {"name": name, "email": email})
+    try:
+        existing = json.loads(draft_answers.read_text("utf-8"))
+        if not isinstance(existing, dict):
+            existing = {}
+    except (OSError, ValueError):
+        existing = {}
+    # Re-saving updates name/email: details must never look untaken.
+    _write(draft_answers, {**existing, "name": name, "email": email})
     data = policy.load(folder)
     if not data.get("setup") and not onboard.readiness(folder)["checks"]["profile_confirmed"]:
         data["setup"] = {"wizard": True, "started_at": state.now()}
@@ -363,6 +369,8 @@ def answers(body):
         level = str(item.get("level", "")).strip().upper()
         if code and level:
             languages[code] = level
+    if not languages:
+        raise ValueError("Add at least one language with its level (A1 to C2).")
     try:
         language_levels(languages, "Languages")
     except (TypeError, ValueError) as error:

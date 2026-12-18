@@ -773,11 +773,77 @@ def _fail_closed(url, browser_name="Chrome", reason="profile"):
             "window": None, "error": error}
 
 
+def _choose_profile_dialog(profiles, platform=None, runner=None):
+    """Ask which Chrome profile, natively, before any window opens.
+
+    The picker inside the dashboard is unreachable when the
+    dashboard itself needs a profile to open (Windows, Mac
+    fallback): ask here instead, once, and remember the answer.
+    Returns the picked profile dict or None (cancelled/unavailable).
+    Only enumerated name + directory are shown, never an email."""
+    platform = platform or sys.platform
+    labels = [f"{p['name']} — {p['directory']}" for p in profiles]
+    picked = None
+    try:
+        if platform == "darwin":
+            items = ", ".join(
+                '"' + label.replace("\\", "\\\\").replace('"', '\\"')
+                + '"' for label in labels)
+            script = (
+                'choose from list {' + items + '} with title "Visaly" '
+                'with prompt "Which Chrome profile do you use for '
+                'job sites? Visaly opens that one." '
+                'OK button name "Use this profile" '
+                'cancel button name "Cancel"')
+            done = (runner or subprocess.run)(
+                ["/usr/bin/osascript", "-e", script],
+                capture_output=True, text=True, timeout=300)
+            answer = (done.stdout or "").strip()
+            if done.returncode == 0 and answer in labels:
+                picked = profiles[labels.index(answer)]
+        elif platform.startswith("win"):
+            import tkinter as tk  # noqa: PLC0415
+
+            root = tk.Tk()
+            root.title("Visaly — pick your Chrome profile")
+            root.attributes("-topmost", True)
+            chosen_label = tk.StringVar(value=labels[0])
+            tk.Label(root, text="Which Chrome profile do you use "
+                     "for job sites?\nVisaly opens that one.",
+                     justify="left").pack(padx=16, pady=(14, 8),
+                                          anchor="w")
+            for label in labels:
+                tk.Radiobutton(root, text=label, value=label,
+                               variable=chosen_label).pack(
+                                   padx=16, anchor="w")
+            result = {}
+
+            def use():
+                result["label"] = chosen_label.get()
+                root.destroy()
+
+            buttons = tk.Frame(root)
+            buttons.pack(padx=16, pady=14, anchor="e")
+            tk.Button(buttons, text="Cancel",
+                      command=root.destroy).pack(side="right", padx=4)
+            tk.Button(buttons, text="Use this profile",
+                      command=use).pack(side="right", padx=4)
+            root.mainloop()
+            if result.get("label") in labels:
+                picked = profiles[labels.index(result["label"])]
+    except Exception:
+        return None
+    return picked
+
+
 def open_dashboard(opener=None, helper=None, url=None, platform=None,
-                   edge_finder=None, edge_profiles_fn=None):
+                   edge_finder=None, edge_profiles_fn=None,
+                   chooser=None):
     """Open the dashboard once in Visaly's own app-mode window;
     return how it was opened. Fail closed without a validated
-    profile: no bare Chrome/Edge launch, ever."""
+    profile: no bare Chrome/Edge launch, ever. Several profiles
+    with none chosen asks natively here — the in-dashboard picker
+    cannot be reached until a profile opens the dashboard."""
     from . import desktop_app, extension_place
 
     url = url or dashboard_url()
@@ -786,13 +852,22 @@ def open_dashboard(opener=None, helper=None, url=None, platform=None,
     profiles = helper.chrome_profiles()
     chosen = extension_place.choose_profile(None, profiles)
     chrome = helper.find_chrome()
+    if chrome and not chosen and len(profiles) > 1:
+        picked = (chooser or _choose_profile_dialog)(
+            profiles, platform)
+        if picked is not None:
+            chosen = helper.validate_profile(
+                picked.get("directory"), profiles)
+            if chosen:
+                extension_place.remember_profile(None, chosen)
 
     browser = browser_name = None
     if chrome and chosen:
         browser, browser_name = chrome, "Chrome"
     elif chrome:
-        # Chrome is there but no profile is chosen/known: ask,
-        # open nothing. (Edge is not substituted here — the
+        # Chrome is there but no profile is chosen/known: the
+        # native picker was cancelled, or no profile is visible.
+        # Open nothing bare. (Edge is not substituted here — the
         # person's chosen profile and extension live in Chrome.)
         return _fail_closed(url, "Chrome")
     else:

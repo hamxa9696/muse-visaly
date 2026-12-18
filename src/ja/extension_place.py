@@ -575,6 +575,8 @@ def status(folder=None):
         "chrome_profiles": profiles,
         "chosen_profile": chosen,
         "needs_profile_choice": chosen is None and len(profiles) > 1,
+        "profile_state": ("chosen" if chosen else
+                          "choose" if len(profiles) > 1 else "none"),
         "developer_mode": (helper.developer_mode(chosen["directory"])
                            if chosen else None),
         "paired": bool(seen.get("at")),
@@ -753,6 +755,38 @@ def place(folder, profile_directory=None, **_ignored):
     return prepare(folder, profile_directory=profile_directory)
 
 
+def release_claim(folder, key):
+    """Give the single-flight claim back after a failed open, so an
+    immediate retry is not told "already opening" for a Chrome that
+    never opened. Guarded: the record is never a blocker."""
+    try:
+        with _OPEN_LOCK, _FileLock(folder) as held:
+            if not held.acquired:
+                return
+            session, _existed = ensure_session(folder)
+            (session.get("last_open") or {}).pop(key, None)
+            _save_session(folder, session)
+    except Exception:
+        pass
+
+
+def _spawn_proof(proc, wait_seconds=0.6):
+    """A Chrome process that exits nonzero at once did not open a
+    window. Exit 0 (handing off to the running Chrome) or still
+    running is opened. Returns an error line or None."""
+    poll = getattr(proc, "poll", None)
+    if not callable(poll):
+        return None
+    deadline = time.time() + wait_seconds
+    while True:
+        code = poll()
+        if code is not None:
+            return None if code == 0 else f"exit code {code}"
+        if time.time() >= deadline:
+            return None
+        time.sleep(0.05)
+
+
 def open_manage_extensions(folder, opener=None, explicit=False,
                            restage=True,
                            caller="portal button: Open Manage extensions"):
@@ -790,23 +824,56 @@ def open_manage_extensions(folder, opener=None, explicit=False,
     chrome = helper.find_chrome()
     if not chrome:
         return {"opened": False, "chrome_found": False,
+                "chosen_profile": chosen, "chrome_profiles": profiles,
                 "error": "Chrome is not on this computer yet. "
                          "Install Chrome first."}
-    allowed, _why = claim_browser_open(
-        folder, caller, f"manage-extensions:{chosen['directory']}")
+    url = store_url(folder) or "chrome://extensions"
+    # Restage BEFORE claiming, and only when the folder is not
+    # already the current build: claiming first meant a slow or
+    # failed restage burned the single-flight cooldown, so the
+    # retry was refused as "already opening" and Chrome never
+    # opened. A staging failure is a plain error, never a crash.
+    if restage and not store_url(folder):
+        try:
+            staged = _staged(helper)
+            ready = (bool(helper.folder_ready(staged))
+                     if hasattr(helper, "folder_ready") else False)
+            if not ready:
+                staged = helper.stage()
+                helper.copy_to_clipboard(str(staged))
+        except BaseException:  # stage() raises SystemExit on failure
+            return {"opened": False, "chosen_profile": chosen,
+                    "chrome_profiles": profiles,
+                    "error": "Visaly could not make the folder ready, "
+                             "so Chrome was not opened. Click “Get "
+                             "the folder ready”, then try again."}
+    claim_key = f"manage-extensions:{chosen['directory']}"
+    allowed, _why = claim_browser_open(folder, caller, claim_key)
     if not allowed:
         return {"opened": False, "already_open": True,
                 "chosen_profile": chosen,
                 "error": "Chrome is already opening in your "
                          f"“{chosen['name']}” profile. Look at your "
-                         "Chrome window — Visaly will not open it again."}
-    url = store_url(folder) or "chrome://extensions"
-    if restage and not store_url(folder):
-        staged = helper.stage()
-        helper.copy_to_clipboard(str(staged))
+                         "Chrome window — it may be behind this one. "
+                         "Visaly will not open it again."}
     directory = chosen["directory"]
     args = helper.launch_command(chrome, directory, url)
-    helper.open_extensions_page(chrome, directory, runner=opener, url=url)
+    try:
+        proc = helper.open_extensions_page(
+            chrome, directory, runner=opener, url=url)
+        proof_error = _spawn_proof(proc)
+    except BaseException as exc:  # spawn itself failed
+        proof_error = str(exc) or exc.__class__.__name__
+    if proof_error:
+        release_claim(folder, claim_key)
+        record_launch_failure(
+            folder, caller, f"Chrome open failed: {proof_error}")
+        return {"opened": False, "chosen_profile": chosen,
+                "chrome_profiles": profiles,
+                "error": "Chrome did not open "
+                         f"({proof_error}). Click the button again "
+                         "to retry, or open Chrome yourself and go "
+                         "to Manage extensions."}
     launch = record_launch(folder, caller, args[1:], url=url,
                            profile_directory=directory,
                            profile_name=chosen.get("name"),
@@ -815,6 +882,7 @@ def open_manage_extensions(folder, opener=None, explicit=False,
     session["chosen_directory"] = directory
     _save_session(folder, session)
     return {"opened": True, "chosen_profile": chosen, "url": url,
+            "chrome_profiles": profiles,
             "launch": launch,
             "launch_count": len(session["launches"])}
 
@@ -926,6 +994,10 @@ def repair(folder=None, explicit=False, opener=None, helper=None):
                                ("where", "exists", "build", "current")}
                               for entry in builds],
             "steps": steps, "pairing": _pairing(folder),
+            "needs_profile_choice": bool(
+                opened.get("needs_profile_choice")),
+            "chrome_profiles": opened.get("chrome_profiles") or [],
+            "chosen_profile": opened.get("chosen_profile"),
             "error": opened.get("error")}
 
 
