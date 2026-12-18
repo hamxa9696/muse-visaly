@@ -755,7 +755,7 @@ function plainSetupError(raw: unknown, fallback: string): string {
     return "That took too long and Visaly stopped waiting. Nothing is lost — try again.";
   if (/task_failed|traceback|exception|exit code|\.py\b|stack trace/.test(low)
       || /^[A-Z][A-Z0-9_]+(:|\s|$)/.test(text)
-      || text.includes("{") || text.length > 300)
+      || text.startsWith("{") || text.length > 600)
     return fallback;
   return text;
 }
@@ -1357,7 +1357,9 @@ function ProfileStep({ status, reload, nav }:
   );
   if (running) {
     const stage = status.build.stage;
-    const stageWords = stage === "reading-documents" || stage === "documents-ready"
+    const stageWords = stage === "cancelling"
+      ? "Stopping — waiting for the writer call to end"
+      : stage === "reading-documents" || stage === "documents-ready"
       ? "Reading and sorting your documents"
       : stage === "checking"
         ? "Checking the draft against your documents"

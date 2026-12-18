@@ -239,13 +239,22 @@ def compile_payload(folder: Path) -> dict:
     except (OSError, ValueError, AttributeError):
         primary = None
 
+    try:
+        overrides = json.loads((target.parent / "kinds.json").read_text("utf-8"))
+        overrides = overrides if isinstance(overrides, dict) else {}
+    except (OSError, ValueError):
+        overrides = {}
+
+    def kind_of(name, content):
+        return overrides.get(name) or docclass.classify(name, content)["kind"]
+
     def ranked(extracted):
         name = extracted.name[: -len(".txt")]
         try:
             content = extracted.read_text("utf-8", errors="replace")
         except OSError:
             content = ""
-        kind = docclass.classify(name, content)["kind"]
+        kind = kind_of(name, content)
         order = {"notes": 0, "cv": 1, "letter": 2, "certificate": 3,
                  "linkedin": 4, "other": 5}.get(kind, 5)
         version = docclass.cv_version_score(name, content)["score"] \
@@ -261,7 +270,18 @@ def compile_payload(folder: Path) -> dict:
             whole = extracted.read_text("utf-8")
         except OSError:
             continue
-        kind = docclass.classify(name, whole)["kind"]
+        if len(whole.strip()) < 25 and "interview-notes" not in name \
+                and "manual-profile" not in name:
+            continue  # junk extraction: never burn a writer call on it
+        # A citable source must exist where compile_profile checks
+        # (sources/): interview notes and orphan extracts are
+        # materialised there, or their evidence can never verify.
+        if not (target / name).is_file() and not (target / f"{name}.txt").is_file():
+            try:
+                (target / f"{name}.txt").write_text(whole, "utf-8")
+            except OSError:
+                continue
+        kind = kind_of(name, whole)
         cap = PER_KIND_CHARS.get(kind, PER_SOURCE_CHARS)
         content = whole[: min(cap, budget)]
         digest = " ".join(whole.split()).casefold()
@@ -272,9 +292,12 @@ def compile_payload(folder: Path) -> dict:
             sources[name] = content
             budget -= len(content)
             found = docclass.classify(name, content)
-            document_map.append({"name": name, "kind": found["kind"],
-                                 "confidence": found["confidence"],
-                                 "primary_cv": name == primary})
+            document_map.append({"name": name, "kind": kind,
+                                 "confidence": 1.0 if name in overrides
+                                 else found["confidence"],
+                                 "primary_cv": name == primary,
+                                 "truncated": len(content) < len(whole),
+                                 "original_chars": len(whole)})
         if budget <= 0:
             break
     if not sources:
@@ -292,12 +315,15 @@ def compile_payload(folder: Path) -> dict:
             "Add your documents first — at least your CV, showing a job "
             "title, company and dates plus one thing you achieved there "
             f"— then build your profile, {_MANUAL_HINT}.")
-    sources[ANSWERS_FILE] = answers_path.read_text("utf-8")
     example = json.loads((skill_root() / "references/profile-example.json").read_text("utf-8"))
     try:
-        answers = json.loads(sources[ANSWERS_FILE])
+        answers = json.loads(answers_path.read_text("utf-8"))
     except ValueError:
         answers = {}
+    if isinstance(answers, dict):  # only what profile building needs,
+        keep = ("name", "email", "city", "target_countries", "role_families",
+                "languages", "sponsorship", "notice_period", "earliest_start")
+        answers = {k: answers[k] for k in keep if k in answers}
     return {"sources": sources, "documents": document_map,
             "answers": answers if isinstance(answers, dict) else {},
             "example": example}
@@ -579,31 +605,16 @@ def plain_profile_error(error, last_raw=None):
     """A profile-build failure as a plain recovery step (Bit 59): no
     documents, an empty writer answer, a draft with no role/achievement
     and an uncheckable draft are told apart; TASK_FAILED never shows."""
-    if isinstance(error, hosts.HostLimit):
-        return ("Your writer's plan has reached its limit. Try again "
-                "later, or pick the other writer in the Writer step.")
     detail = getattr(error, "detail", "") or str(error or "")
     detail = re.sub(r"^TASK_FAILED:[a-z_]+:\s*", "", detail.strip())
     low = detail.casefold()
-    if re.search(r"log ?in|logged in|sign in|auth", low):
-        return ("Your writer is not signed in. Sign in once (Writer "
-                "step), then build your profile again.")
-    if "cancelled" in low:
-        return "Profile building was cancelled. Nothing was changed — build again when ready."
-    if "timed out" in low or "timeout" in low:
-        return ("Your writer did not finish in time — this can happen "
-                "with many or very long documents. Visaly now sends it "
-                "the main CV first and shorter extracts of the rest. "
-                f"Try building again — {_MANUAL_HINT}.")
-    if "did not return a json" in low or "json" in low:
-        return ("Your writer answered in a shape Visaly could not read. "
-                f"Try building again — {_MANUAL_HINT}.")
-    if any(word in low for word in (
-            "not installed", "neither the claude nor the codex",
-            "urlopen", "connection refused")):
-        return ("No writer is ready to build your profile. Install Codex "
-                "or Claude and sign in to it (Writer step), then try "
-                f"again — {_MANUAL_HINT}.")
+    if isinstance(error, (hosts.HostError, hosts.HostLimit)) or re.search(
+            r"\b(401|403|429|502|503|529)\b|rate.?limit|usage limit|timed out|"
+            r"not (logged|signed) in|invalid api key|oauth|network|dns|"
+            r"permission denied|could not be started|not installed|"
+            r"stopped to save your writer limit|cancel|did not return a json", low):
+        code, words = hosts.classify_error(error)
+        return f"{words} ({code})"
     if last_raw is not None and (
             not isinstance(last_raw, dict) or not last_raw
             or not last_raw.get("evidence")):
@@ -677,6 +688,8 @@ def compile_and_stage(folder: Path, *, host=None, invoker=hosts.invoke, progress
     except (hosts.TaskFailed, hosts.HostError, hosts.HostLimit) as error:
         raise ValueError(
             plain_profile_error(error, captured.get("raw"))) from None
+    if cancelled and cancelled():
+        raise ValueError(plain_profile_error(hosts.HostError("cancelled")))
     draft_path = folder / "onboarding" / "profile-draft.json"
     draft_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     draft_path.write_text(json.dumps(draft, ensure_ascii=False, indent=2) + "\n", "utf-8")

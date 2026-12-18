@@ -516,15 +516,14 @@ def build_profile(*, runner=threading.Thread, invoker=None):
 
 
 def cancel_build():
-    """Stop waiting for the writer (Bit 62): the current call is left to
-    time out on its own bounded clock, its result is discarded, and the
-    screen returns to Build/Try again at once."""
+    """Cancel (Bit 71): mark cancelling and keep state running until
+    the worker actually stops, so a second build can never race the
+    first one's draft/staged writes. The worker discards its result;
+    the screen shows Stopping… with the clock, then Try again."""
     _cancel.set()
     with _lock:
         if _build["state"] == "running":
-            _build.update(state="error", stage=None,
-                          error="Profile building was cancelled. "
-                                "Nothing was changed — build again when ready.")
+            _build.update(stage="cancelling")
     return status()
 
 
@@ -540,11 +539,10 @@ def _plain(error):
     # defence in depth (Bit 59): a machine code must never reach the screen
     if text.startswith("TASK_FAILED:"):
         text = text.split(":", 2)[-1].strip()
-    if isinstance(error, hosts.HostLimit):
-        return "Your writer's plan has reached its limit. Try again later or pick the other writer."
-    if isinstance(error, hosts.HostError) and ("login" in text.lower() or "auth" in text.lower()):
-        return "Your writer is not signed in. Sign in once in a terminal, then try again."
-    return text[:300] or "The profile could not be built. Try again."
+    if isinstance(error, (hosts.HostError, hosts.HostLimit)):
+        code, words = hosts.classify_error(error)
+        return f"{words} ({code})"
+    return text[:400] or "The profile could not be built. Try again."
 
 
 def draft(folder):

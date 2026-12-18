@@ -80,6 +80,64 @@ def redact(text):
     return out
 
 
+def classify_error(error):
+    """(diagnostic code, plain next step) for a writer failure (Bit 71).
+    Keyword taxonomy over the redacted CLI text: auth, limit, timeout,
+    budget, network, model/config, permission, start, shape. The code
+    is safe to show/send (no secrets, no prompt text); the words tell
+    the person the one next step instead of a generic failure."""
+    text = redact(str(getattr(error, "detail", "") or error or ""))
+    low = text.casefold()
+    if isinstance(error, HostLimit) or re.search(
+            r"\b429\b|rate.?limit|usage limit|limit (reached|exceeded)|quota|too many requests", low):
+        return ("VIS-WRITER-LIMIT",
+                "Your writer's plan has reached its limit. Wait for it to "
+                "reset, or pick the other writer in the Writer section.")
+    if isinstance(error, HostTimeout) or "timed out" in low or "timeout" in low:
+        return ("VIS-WRITER-TIMEOUT",
+                "Your writer did not finish in time. Try building again — "
+                "Visaly sends the main CV first and shorter extracts of the rest.")
+    if re.search(r"stopped to save your writer limit|daily_token_budget|max_prompt_tokens|budget", low):
+        return ("VIS-WRITER-BUDGET",
+                "Visaly stopped this call to protect your writer limit. "
+                "Try again with fewer documents, or tomorrow when the daily budget resets.")
+    if re.search(r"\b401\b|\b403\b|unauthori[sz]ed|invalid api key|oauth|token expired|"
+                 r"not (logged|signed) in|log ?in|sign in|authentication", low):
+        return ("VIS-WRITER-AUTH",
+                "Your writer is not signed in. Sign in to it once "
+                "(the Writer section shows how), then try again.")
+    if re.search(r"model.*(not found|unknown|invalid)|unknown model|invalid model|"
+                 r"unknown (flag|option|argument)|unrecognized (flag|option|argument)|"
+                 r"unexpected argument|invalid value for.*model", low):
+        return ("VIS-WRITER-MODEL",
+                "Your writer rejected the model or options Visaly asked for — "
+                "its version may be older or newer than Visaly expects. Update "
+                "the writer, or pick the other writer, then try again.")
+    if re.search(r"permission denied|operation not permitted|access is denied|eacces|eperm", low):
+        return ("VIS-WRITER-PERMISSION",
+                "Your computer refused Visaly permission to run the writer. "
+                "Check the writer opens normally, then try again.")
+    if re.search(r"could not be started|no such file|not installed|neither the claude|"
+                 r"command not found|exec format|bad cpu|not executable", low):
+        return ("VIS-WRITER-START",
+                "Visaly could not start your writer on this computer. Open "
+                "Codex or Claude once to check it works, sign in, then try again.")
+    if re.search(r"dns|network|connection (refused|reset|timed)|could not resolve|"
+                 r"offline|econnreset|enotfound|502|503|529|overloaded|service unavailable", low):
+        return ("VIS-WRITER-NETWORK",
+                "Your writer could not reach its service — the connection "
+                "or the service hiccuped. Check you are online, then try again.")
+    if re.search(r"did not return a json|json|empty (answer|profile|response)", low):
+        return ("VIS-WRITER-SHAPE",
+                "Your writer answered in a shape Visaly could not read. Try building again.")
+    if "cancel" in low:
+        return ("VIS-WRITER-CANCELLED",
+                "Profile building was cancelled. Nothing was changed — build again when ready.")
+    return ("VIS-WRITER-UNKNOWN",
+            "Your writer could not finish. Try building again, or pick the "
+            "other writer in the Writer section.")
+
+
 class HostTimeout(HostError):
     """The host call ran out of time. Retrying the same writer at once would most
     likely burn the same long wait again, so callers route around it instead."""
