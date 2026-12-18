@@ -20,8 +20,13 @@ export type AppStatus = {
   ai: { label: string; source: string }[];
 };
 export type TrustItem = { label: string; value: string; provenance: string; provenance_words: string; flags: string[] };
+export type NeedsYouItem = {
+  label: string; kind: "yesno" | "choice" | "text" | "date" | "number" | "confirm-only";
+  options: string[]; answerable: boolean; sensitive: string; why: string;
+};
 export type TrustCheck = {
   ready: boolean; headline: string; detail: string; blockers: string[]; warnings: string[];
+  needs_you?: NeedsYouItem[];
   groups: { key: string; label: string; count: number; collapsed: boolean; items: TrustItem[] }[];
   counts: { answers: number; check_first: number; ai: number; best_guess: number; changed_since_review: number };
   duplicates: { kind: string; level: string; words: string }[];
@@ -130,6 +135,59 @@ function Docs({ row }: { row: Base }) {
   );
 }
 
+
+/** Answer one parked question right here (Bit 68): Yes/No buttons, the
+ *  form's own options, or a typed value. Sensitive answers take one
+ *  explicit Save tap after choosing. Declarations, signatures and
+ *  assessments never get a control — only the candidate, on the form. */
+function AnswerControl({ item, appId, reload }: { item: NeedsYouItem; appId: string | null; reload: () => void }) {
+  const toast = useToast();
+  const [picked, setPicked] = useState("");
+  const [typed, setTyped] = useState("");
+  const [saving, setSaving] = useState(false);
+  const save = async (value: string) => {
+    if (!value.trim() || saving || !appId) return;
+    setSaving(true);
+    try {
+      const r = await api<{ saved: { banked: boolean }[] }>(
+        `/applications/${appId}/answer-inline`, { answers: { [item.label]: value } });
+      toast(r.saved.some((x) => x.banked)
+        ? "Saved. Visaly puts it in the form and will not ask again."
+        : "Saved for this application. Visaly puts it in the form.");
+      reload();
+    } catch (e) { toast((e as Error).message, "error"); }
+    finally { setSaving(false); }
+  };
+  if (!item.answerable) return null;
+  if (item.kind === "yesno" || item.kind === "choice") {
+    return (
+      <span className="mt-2 flex flex-wrap items-center gap-2">
+        {item.options.map((o) => (
+          <button key={o} disabled={saving} aria-pressed={picked === o}
+            onClick={() => { setPicked(o); if (!item.sensitive) void save(o); }}
+            className={`btn h-9 px-4 ${picked === o ? "btn-primary" : "btn-ghost"}`}>{o}</button>
+        ))}
+        {item.sensitive && picked && (
+          <button disabled={saving} onClick={() => void save(picked)} className="btn btn-primary h-9 px-4">
+            {saving ? <Loader2 className="size-4 animate-spin" /> : null}Save my answer</button>
+        )}
+        {item.sensitive && <span className="text-[12px] text-muted">Your answer, saved for this application.</span>}
+      </span>
+    );
+  }
+  return (
+    <span className="mt-2 flex flex-wrap items-center gap-2">
+      <input type={item.kind === "date" ? "date" : item.kind === "number" ? "number" : "text"}
+        value={typed} onChange={(e) => setTyped(e.target.value)}
+        aria-label={`Your answer to ${item.label}`} placeholder="Your answer"
+        className="input h-10 min-w-52 flex-1" />
+      <button disabled={saving || !typed.trim()} onClick={() => void save(typed)}
+        className="btn btn-primary h-10 px-4">
+        {saving ? <Loader2 className="size-4 animate-spin" /> : null}Save my answer</button>
+    </span>
+  );
+}
+
 /** Bit 18: the pre-submit trust check. Information only — Visaly never
     submits from here. Groups collapse with true counts; the verdict is
     announced once per change (keyed by its fingerprint). */
@@ -140,6 +198,14 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
   const [saving, setSaving] = useState(false);
   const trust = row.trust;
   if (!trust || (!trust.counts.answers && !trust.blockers.length)) return null;
+  const needsYou = trust.needs_you ?? [];
+  const answeredHere = new Set(needsYou.map((i) => i.label.toLowerCase()));
+  // Blockers already shown as answer-here cards or declaration lines
+  // never repeat as error text underneath them.
+  const otherBlockers = [...new Set(trust.blockers)].filter((b) =>
+    ![...answeredHere].some((label) => b.toLowerCase().startsWith(label))
+    && !/only you can tick|check this declaration/i.test(b));
+  const warnings = [...new Set(trust.warnings)];
   const saveExport = async () => {
     if (saving) return;
     setSaving(true);
@@ -160,22 +226,34 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
         </p>
         <p className="mt-0.5 max-w-[70ch] text-[13px] leading-relaxed text-ink/75">{trust.detail}</p>
       </div>
-      {trust.blockers.length > 0 && (
-        <div className="mt-2 rounded-xl bg-amber-50 px-3 py-2">
-          <p className="text-[12.5px] font-semibold text-amber-900">Needs you ({trust.blockers.length})</p>
-          <ul className="mt-1 space-y-1">
-            {[...new Set(trust.blockers)].slice(0, 5).map((b) => (
-              <li key={b} className="text-[12.5px] leading-snug text-ink/80">{b.length > 160 ? b.slice(0, 157) + "…" : b}</li>))}
-          </ul>
-          {trust.blockers.length > 5 && <p className="mt-1 text-[12px] text-muted">+{trust.blockers.length - 5} more in the check below</p>}
+      {needsYou.length > 0 && (
+        <div className="mt-3 space-y-2">
+          <p className="text-[13px] font-semibold text-ink">Answer here ({needsYou.length})</p>
+          {needsYou.map((item) => (
+            <div key={item.label} className="rounded-2xl bg-amber-50/70 px-4 py-3 ring-1 ring-inset ring-amber-500/15">
+              <p className="text-[13.5px] font-medium leading-snug text-ink">{item.label}</p>
+              <p className="mt-0.5 text-[12.5px] text-ink/65">{item.why}</p>
+              <AnswerControl item={item} appId={row.app_id} reload={reload} />
+            </div>
+          ))}
         </div>
       )}
-      {trust.warnings.length > 0 && (
+      {otherBlockers.length > 0 && (
+        <ul className="mt-3 space-y-1">
+          {otherBlockers.slice(0, 3).map((b) => (
+            <li key={b} className="flex gap-1.5 text-[12.5px] leading-snug text-amber-900">
+              <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />{b}
+            </li>))}
+          {otherBlockers.length > 3 && <li className="text-[12px] text-muted">+{otherBlockers.length - 3} more in the check below</li>}
+        </ul>
+      )}
+      {warnings.length > 0 && (
         <ul className="mt-2 space-y-1">
-          {trust.warnings.map((w) => (
+          {warnings.slice(0, 3).map((w) => (
             <li key={w} className="flex gap-1.5 text-[12.5px] text-amber-900">
               <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />{w}
             </li>))}
+          {warnings.length > 3 && <li className="text-[12px] text-muted">+{warnings.length - 3} more warnings in the check below</li>}
         </ul>
       )}
       {trust.attachments.length > 0 && (
@@ -185,7 +263,7 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
       )}
       {trust.declarations.length > 0 && (
         <ul className="mt-2 space-y-1 text-[12.5px] text-ink/75">
-          {trust.declarations.map((d) => (
+          {[...new Map(trust.declarations.map((d) => [d.label, d])).values()].map((d) => (
             <li key={d.label}>Declaration — only you can tick it: {d.ticked_by_candidate ? "ticked by you" : d.ticked ? "ticked — check who ticked it" : "not ticked"}<details className="inline"><summary className="ml-1 inline cursor-pointer text-teal-700">Read it</summary><span className="block pt-1">{d.label}</span></details></li>))}
         </ul>
       )}
@@ -251,7 +329,7 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
       if (a === "sent") { await api(`/applications/${row.app_id}/outcome`, { status: "submitted" }); toast("Marked as sent."); }
       if (a === "mail") { await api("/run/mail", { app_id: row.app_id }); toast(onWindows() ? "The email is ready in your mailbox. Read it and press Send." : "The email is open in your mail app. Read it and press Send."); }
       // A1: "open" and "own" are the same filled-form opening; both must work.
-      if (a === "open" || a === "own") { await api(`/handoff/${row.app_id}/fill`, {}); toast("Visaly is opening the form in Visaly's browser and filling it in. It takes under a minute."); }
+      if (a === "open" || a === "own") { await api(`/handoff/${row.app_id}/fill`, {}); toast("Visaly is opening the form in your Chrome and filling it in. It takes under a minute."); }
       if (a === "files") { await api(`/applications/${row.app_id}/reveal`, {}); toast("Your CV and cover letter are showing in their folder. Drag the CV onto the form."); }
       if (a === "answer") {
         const r = await api<{ saved: { banked: boolean; reason: string }[] }>(
@@ -309,19 +387,32 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
       {row.tab && !filling && (row.tab.filled > 0 || row.tab.note) && (
         <p className="mt-2 max-w-[70ch] text-[13px] text-ink/75">
           {row.tab.filled > 0 ? (row.actions.includes("own")
-            ? `In Visaly's browser, Visaly filled in ${row.tab.filled} fields${row.actions.includes("files") ? "" : " and attached your CV"}. Closed that tab? Open it again below.`
+            ? `In ${row.tab.home === "extension" ? "your Chrome" : "Visaly's browser"}, Visaly filled in ${row.tab.filled} fields${row.actions.includes("files") ? "" : " and attached your CV"}. Closed that tab? Open it again below.`
             : `In the open form, ${row.tab.filled} fields are filled in.`) : row.tab.note}
           {row.tab.missing.length > 0 && <> Left for you there: <span className="font-medium text-ink">{row.tab.missing.slice(0, 3).map((m) => m.replace(/^\*/, "")).join("; ")}{row.tab.missing.length > 3 ? ` and ${row.tab.missing.length - 3} more` : ""}</span>.</>}
         </p>
       )}
       {row.code === "answer" && row.questions.length > 0 && (
         <div className="mt-4 space-y-3">
-          {row.questions.map((q) => (
-            <label key={q} className="block">
-              <span className="mb-1.5 block text-[13px] font-medium">{q.replace(/^\*|\*\s*$/g, "").trim()}</span>
-              <textarea rows={2} value={answers[q] ?? ""} onChange={(e) => setAnswers({ ...answers, [q]: e.target.value })} placeholder="Your answer" className="input min-h-[44px] w-full" />
-            </label>
-          ))}
+          {row.questions.map((q) => {
+            const clean = q.replace(/^\*|\*\s*$/g, "").trim();
+            const yesNo = /^(are|do|does|did|have|has|will|would|can|could|is|was|were)\b.*\?$/i.test(clean)
+              || /work authori|authori[sz]ed to work|right to work|sponsor|visa|work permit/i.test(clean);
+            return yesNo ? (
+              <div key={q}>
+                <span className="mb-1.5 block text-[13px] font-medium">{clean}</span>
+                <AnswerControl appId={row.app_id} reload={reload}
+                  item={{ label: clean, kind: "yesno", options: ["Yes", "No"], answerable: true,
+                          sensitive: /work authori|sponsor|visa|permit/i.test(clean) ? "about work authorisation" : "",
+                          why: "" }} />
+              </div>
+            ) : (
+              <label key={q} className="block">
+                <span className="mb-1.5 block text-[13px] font-medium">{clean}</span>
+                <textarea rows={2} value={answers[q] ?? ""} onChange={(e) => setAnswers({ ...answers, [q]: e.target.value })} placeholder="Your answer" className="input min-h-[44px] w-full" />
+              </label>
+            );
+          })}
         </div>
       )}
       {row.answers.length > 0 && (

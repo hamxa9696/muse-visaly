@@ -128,7 +128,7 @@ function ItemRow({ item, need, reload, mine = false, tab }: { item: RunItem; nee
     setOpening(true);
     try {
       await api(`/handoff/${item.app_id}/fill`, {});
-      toast("Opening the form in Visaly's browser, filled in. Check it and press Submit there.");
+      toast("Opening the form in your Chrome, filled in. Check it and press Submit there.");
       reload();
     } catch (e) { toast((e as Error).message, "error"); } finally { setOpening(false); }
   }
@@ -167,7 +167,7 @@ function ItemRow({ item, need, reload, mine = false, tab }: { item: RunItem; nee
             {!mine && item.stage === "skipped" && item.detail && <span className="w-full text-[13px] text-ink/75">{item.detail}</span>}
             {canSubmit && tab && !busyTab && (
               <span className="w-full text-[13px] text-ink/75">
-                {tab.filled > 0 ? `${tab.filled} fields are filled in.` : tab.note || "The form is open in Visaly's browser."}
+                {tab.filled > 0 ? `${tab.filled} fields are filled in.` : tab.note || "The form is open in your Chrome."}
                 {tab.missing.length > 0 && <> Still for you to answer: <b className="font-semibold">{tab.missing.slice(0, 4).join("; ")}{tab.missing.length > 4 ? ` and ${tab.missing.length - 4} more` : ""}</b>.</>}
                 {tab.filled > 0 && tab.missing.length === 0 && " Check it and press Submit."}
               </span>

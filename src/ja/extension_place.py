@@ -1133,6 +1133,51 @@ def show_folder(folder=None, explicit=False, runner=None, helper=None):
             "staged_folder": str(staged), "launch": launch}
 
 
+def route_decision(folder=None, value=None):
+    """Where a form opens, and why — one decision, said out loud (Bit 68).
+
+    Real Chrome is the default whenever the extension is installed in
+    the chosen profile and has paired at least once. A build mismatch
+    after an update, an old hello, or an undecided permission is a
+    warning, never a trap that silently sends the form to Visaly's own
+    browser: the extension in the person's Chrome still fills it, and
+    its next hello refreshes the proof. Visaly's browser is used only
+    when real Chrome is proven impossible, with the reason named."""
+    value = value if value is not None else status(folder)
+    chosen = value.get("chosen_profile") or {}
+    installed_here = bool(value.get("installed_in_chosen")) if chosen \
+        else bool(value.get("installed"))
+    paired_ever = bool(value.get("paired_ever", value.get("paired")))
+    disabled = bool(value.get("installed_disabled")) and installed_here
+    diag = (f"installed={'yes' if installed_here else 'no'} "
+            f"profile={chosen.get('name') or 'none'} "
+            f"paired={'yes' if paired_ever else 'no'} "
+            f"permission={value.get('permission_state') or 'undecided'} "
+            f"build={value.get('paired_build') or '?'}"
+            f"/{value.get('expected_build') or '?'}")
+    if installed_here and paired_ever and chosen and not disabled:
+        warn = ""
+        if value.get("build_mismatch"):
+            warn = (" Reload the extension in Manage extensions when you "
+                    "can, so it matches this Visaly build.")
+        return {"home": "extension", "diagnostic": diag,
+                "reason": f"Opening in your Chrome "
+                          f"({chosen.get('name') or 'chosen'} profile), "
+                          f"where Visaly is installed and paired.{warn}"}
+    if disabled:
+        why = "Visaly is switched off in your Chrome (Manage extensions)"
+    elif not chosen:
+        why = "no Chrome profile is chosen yet"
+    elif not installed_here:
+        why = "Visaly is not installed in your chosen Chrome profile yet"
+    else:
+        why = "the extension has not paired with Visaly yet"
+    return {"home": "window", "diagnostic": diag,
+            "reason": f"Opening in Visaly's own browser because {why}. "
+                      f"Finish Add Visaly to Chrome and forms open in "
+                      f"your real Chrome instead."}
+
+
 def open_url(folder, url, caller="open filled form"):
     """Open a job form in the candidate's real Chrome, chosen profile.
 
@@ -1141,11 +1186,11 @@ def open_url(folder, url, caller="open filled form"):
     launches bare Chrome and never falls back silently — the caller
     decides and must say so."""
     value = status(folder)
-    ready = (value.get("readiness") or {}).get("ready")
+    route = route_decision(folder, value)
     chosen = value.get("chosen_profile")
-    if not ready or not chosen:
+    if route["home"] != "extension" or not chosen:
         return {"opened": False, "readiness": value.get("readiness"),
-                "error": "The extension is not ready in your Chrome yet."}
+                "route": route, "error": route["reason"]}
     helper = _helper()
     chrome = helper.find_chrome()
     if not chrome:
@@ -1163,4 +1208,5 @@ def open_url(folder, url, caller="open filled form"):
     record_launch(folder, caller, args[1:], url=url,
                   profile_directory=directory, profile_name=chosen.get("name"),
                   system=helper.system_name())
-    return {"opened": True, "chosen_profile": chosen, "url": url}
+    return {"opened": True, "chosen_profile": chosen, "url": url,
+            "route": route}

@@ -53,8 +53,8 @@ class RealChromeRoutingTest(unittest.TestCase):
         import inspect
         from ja.web import handoff
         src = inspect.getsource(handoff._open_filled)
-        self.assertIn('home = "extension" if _ready else "window"', src)
-        self.assertIn("opens in ", src)
+        self.assertIn("route_decision", src)
+        self.assertIn('say(_route["reason"])', src)
 
 class TrustDedupeTest(unittest.TestCase):
     def test_same_declaration_once(self):

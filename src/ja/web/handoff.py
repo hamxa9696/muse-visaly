@@ -54,7 +54,7 @@ HOMES = {"window", "extension"}  # + the packaged extension in the candidate's o
 # running after an update) is named plainly instead of failing as a generic
 # "something went wrong". Bump both together: here, extension/service-worker.js,
 # extension/build.py and extension/manifest.json.
-EXTENSION_BUILD = "bit67-1"
+EXTENSION_BUILD = "bit68-1"
 PAIRING_PROTOCOL = 2
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
@@ -2121,14 +2121,11 @@ def _open_filled(app_id, say, caller):
     # browser (walker) is only an explicit, announced fallback.
     from .. import extension_place as _ep
     _ext = _ep.status(state.folder())
-    _ready = (_ext.get("readiness") or {}).get("ready") and _ext.get("chosen_profile")
-    home = "extension" if _ready else "window"
-    name = (f"your Chrome ({_ext['chosen_profile']['name']} profile)" if _ready
-            else "Visaly's browser")
-    if not _ready:
-        say("Your Chrome extension is not ready yet, so this form opens in "
-            "Visaly's own browser instead. Finish Add Visaly to Chrome to "
-            "open forms in your real Chrome.")
+    _route = _ep.route_decision(state.folder(), _ext)
+    home = _route["home"]
+    name = (f"your Chrome ({_ext['chosen_profile']['name']} profile)"
+            if home == "extension" else "Visaly's browser")
+    say(_route["reason"])  # the routing decision, visible, never silent
     try:
         folder, build = helper(home) if home == "window" else (None, None)
         try:
@@ -2249,4 +2246,5 @@ def _open_filled(app_id, say, caller):
     _resume_others((urlsplit(data["url"]).hostname or "").lower(), app_id)
     if home == "window":
         _front(browser_binary(), profile())
-    return {**result, "home": home}
+    return {**result, "home": home, "route_reason": _route["reason"],
+            "route_diagnostic": _route["diagnostic"]}

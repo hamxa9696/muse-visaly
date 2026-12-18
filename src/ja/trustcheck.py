@@ -121,6 +121,99 @@ def is_declaration(label):
     return bool(_DECLARATION.search(str(label or "")))
 
 
+_CONFIRM_ONLY = {"declaration", "consent", "signature", "assessment",
+                 "captcha", "payment", "never_touch", "automation"}
+_CONFIRM_ONLY_LABEL = re.compile(
+    r"signature|sign here|assessment|aptitude test|coding test|"
+    r"password|passcode|\botp\b|verification code|captcha|robot check|"
+    r"card number|cvv|bank account|sort code|iban", re.I)
+_YESNO = re.compile(
+    r"^\s*(are|do|does|did|have|has|will|would|can|could|is|was|were|"
+    r"should)\b.*\?\s*$", re.I)
+_WHY = {
+    "sensitive": "Only you can answer this one.",
+    "no_answer": "Visaly has no saved answer yet.",
+    "required_empty": "The form needs an answer here.",
+    "disagreement": "Visaly could not be sure what this box asks.",
+    "unread": "Visaly could not read this box clearly.",
+    "uninspectable": "Visaly could not look inside this box.",
+    "other_person": "This is about another person.",
+    "declaration": "Only you can tick this on the form, if it is true.",
+    "consent": "Only you can agree to this on the form, if it is true.",
+    "signature": "Only you can sign this on the form.",
+    "assessment": "This measures your own ability — only you can do it.",
+    "captcha": "Only you can complete the robot check.",
+    "payment": "Only you can enter payment details.",
+    "never_touch": "Visaly never types this — it is yours alone.",
+    "automation": "Only you can answer this on the form.",
+}
+
+
+def _options_of(entry):
+    out = []
+    for option in (entry.get("options") or []) if isinstance(entry, dict) else []:
+        text = str(option.get("text") if isinstance(option, dict)
+                   else option or "").strip()
+        if text and text.lower() not in ("select", "please select", "choose"):
+            out.append(text[:120])
+    return list(dict.fromkeys(out))[:30]
+
+
+def needs_you_items(parked, declarations=()):
+    """Parked questions as answerable items, not error lines (Bit 68).
+
+    Each item says how the candidate can answer it right here: yes/no
+    buttons, the form's own options, or a typed value. Declarations,
+    signatures, assessments and secrets are never answerable here —
+    they are one calm line pointing at the form itself. Deduped by
+    label, so the same box arriving via parked, declarations and
+    answers shows once."""
+    declared = {" ".join(str(d.get("label") or "").split()).lower()
+                for d in declarations or [] if isinstance(d, dict)}
+    items, seen = [], set()
+    for entry in parked or []:
+        if not isinstance(entry, dict):
+            entry = {"label": entry}
+        if entry.get("required") is False and \
+                entry.get("reason_code") not in _CONFIRM_ONLY | {"sensitive"}:
+            continue
+        label = " ".join(str(entry.get("label") or "").split()).strip(" *")
+        if not label or label.lower() in seen or label.lower() in declared:
+            continue  # declarations get their one line below, not a card too
+        seen.add(label.lower())
+        code = str(entry.get("reason_code") or "")
+        options = _options_of(entry)
+        confirm_only = (code in _CONFIRM_ONLY or is_declaration(label)
+                        or bool(_CONFIRM_ONLY_LABEL.search(label))
+                        or label.lower() in declared)
+        if confirm_only:
+            kind, options = "confirm-only", []
+        elif [o.lower() for o in options] in (["yes", "no"], ["no", "yes"]):
+            kind, options = "yesno", ["Yes", "No"]
+        elif len(options) >= 2:
+            kind = "choice"
+        elif _YESNO.search(label) or _WORK_AUTH.search(label) \
+                or _CONVICTIONS.search(label):
+            kind, options = "yesno", ["Yes", "No"]
+        elif str(entry.get("type") or "").lower() == "date" or re.search(
+                r"\b(date|available from|start date)\b", label, re.I):
+            kind = "date"
+        elif str(entry.get("type") or "").lower() == "number" or re.search(
+                r"how many|years of experience|number of", label, re.I):
+            kind = "number"
+        else:
+            kind = "text"
+        items.append({
+            "label": label[:300], "kind": kind, "options": options,
+            "answerable": kind != "confirm-only",
+            "sensitive": sensitive_reason(label),
+            "why": _WHY.get(code) or (
+                "Only you can do this on the form itself."
+                if confirm_only else "Only you know this one."),
+        })
+    return items
+
+
 def value_hash(value):
     return hashlib.sha256(" ".join(str(value or "").split())
                           .encode("utf-8")).hexdigest()
@@ -356,12 +449,16 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
                "declaration", "consent", "assessment", "sensitive",
                "never_touch", "payment", "captcha", "other_person",
                "automation", "required_empty"}
+    declared_labels = {" ".join(str(d.get("label") or "").split()).lower()
+                       for d in declarations or [] if isinstance(d, dict)}
     for entry in parked or []:
         if isinstance(entry, dict) and entry.get("required") is False \
                 and entry.get("reason_code") not in serious:
             continue
         label = entry.get("label") if isinstance(entry, dict) else entry
-        if label:
+        # a declaration named in declarations gets its one line there,
+        # not a second "still needs you" error for the same box
+        if label and " ".join(str(label).split()).lower() not in declared_labels:
             blockers.append(f"{label} still needs you")
     ledger = ledger or {}
     if ledger and not ledger.get("filled_ok", True):
@@ -486,6 +583,7 @@ def build(*, answers=None, sources=None, best_guesses=(), assisted=(),
                                          if i["provenance"] == "best-guess"),
                        "changed_since_review": len(changed)},
             "changed_since_review": changed, "had_review": had_review,
+            "needs_you": needs_you_items(parked, declarations),
             "duplicates": duplicates, "attachments": attach_rows,
             "declarations": declaration_rows, "fingerprint": fingerprint}
 

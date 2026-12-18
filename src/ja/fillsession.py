@@ -306,6 +306,30 @@ def wait_for_candidate(folder, app_id, gate_kind, url=""):
     return _update(folder, app_id, **fields), told
 
 
+def _parked_item(item, reason=""):
+    """One parked box with the metadata the desk needs to let the
+    candidate answer it inline (Bit 68): its type, the form's own
+    options, why it parked. Labels/reasons only — never a value."""
+    if not isinstance(item, dict):
+        item = {"label": item}
+    out = {"label": str(item.get("label") or "")[:300],
+           "reason": str(item.get("reason") or reason or "")[:300]}
+    for key in ("reason_code", "type"):
+        if item.get(key):
+            out[key] = str(item[key])[:40]
+    if item.get("required") is not None:
+        out["required"] = bool(item["required"])
+    options = []
+    for option in item.get("options") or []:
+        text = str(option.get("text") if isinstance(option, dict)
+                   else option or "").strip()
+        if text:
+            options.append(text[:120])
+    if options:
+        out["options"] = list(dict.fromkeys(options))[:30]
+    return out
+
+
 def record_result(folder, app_id, result):
     """How a fill attempt ended, kept with the session: filled labels, parked
     labels with reasons, and the state it leaves the session in. A gate result
@@ -329,9 +353,14 @@ def record_result(folder, app_id, result):
         return label if label and not candidate_only.search(label) \
             and not trustcheck.is_declaration(label) else None
     filled = [x for x in (_filled_label(x) for x in (result.get("filled_labels") or [])) if x]
-    parked = [{"label": str(label)[:300],
-               "reason": str((result.get("reasons") or {}).get(label) or "")[:300]}
+    detail = {str(i.get("label")): i for i in result.get("parked") or []
+              if isinstance(i, dict) and i.get("label")}
+    parked = [_parked_item(detail.get(str(label)) or {"label": label},
+                           (result.get("reasons") or {}).get(label))
               for label in (result.get("left") or [])][:100]
+    for item in detail.values():  # parked detail the left list omitted
+        if item["label"] not in {p["label"] for p in parked}:
+            parked.append(_parked_item(item))
     # Completeness accounting (Bit 2): reconcile the three inventories here,
     # authoritatively, whatever the helper concluded. A form with a required
     # question parked, uninspectable or unaccounted for is never "done".
@@ -360,19 +389,23 @@ def record_result(folder, app_id, result):
     for item in prior.get("parked") or []:
         label = str(item.get("label") or "")[:300]
         if label and label not in filled_set and label not in seen_parked:
-            parked.append({"label": label,
-                           "reason": str(item.get("reason") or "")[:300]})
+            parked.append(_parked_item(item))
             seen_parked.add(label)
     fields = {"filled_json": json.dumps(merged_filled[:200]),
               "claim_token": None, "claim_until": None}
     if summary:
         fields["ledger_json"] = json.dumps(summary, ensure_ascii=False)[:20000]
-        seen = {item["label"] for item in parked}
+        by_label = {p["label"]: p for p in parked}
         for item in summary.get("parked") or []:
-            if item.get("label") not in seen \
-                    and item.get("label") not in filled_set:
-                parked.append({"label": str(item["label"])[:300],
-                               "reason": str(item.get("reason") or "")[:300]})
+            label = str(item.get("label") or "")[:300]
+            if label in by_label:  # enrich: type/options/reason_code
+                rich = _parked_item(item)
+                by_label[label].update(
+                    {k: v for k, v in rich.items()
+                     if k not in by_label[label] or k in
+                     ("reason_code", "type", "options", "required")})
+            elif label and label not in filled_set:
+                parked.append(_parked_item(item))
     fields["parked_json"] = json.dumps(parked[:100])
     # Step graph (Bit 7): merge what this attempt saw into the session's
     # graph; a stale step or a review mismatch blocks "done" exactly as a

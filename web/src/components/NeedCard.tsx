@@ -24,7 +24,7 @@ export default function NeedCard({ need, reload, compact = false }: { need: Need
     if (busy) return;
     setBusy(true);
     try {
-      if (a === "open" || a === "own") { await api(`/handoff/${need.application_id}/fill`, {}); toast("Opening the form in Visaly's browser, filled in"); reload(); return; }
+      if (a === "open" || a === "own") { await api(`/handoff/${need.application_id}/fill`, {}); toast("Opening the form in your Chrome, filled in"); reload(); return; }
       if (a === "files") { await api(`/applications/${need.application_id}/reveal`, {}); toast(`Your CV and cover letter are showing in ${folderApp()}.`); return; }
       if (a === "review") { navigate(`/applications/${need.application_id}`); return; }
       if (a === "retry") { await api(`/queue/${need.application_id}/retry`, {}); toast("Sending again"); }

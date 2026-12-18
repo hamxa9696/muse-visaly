@@ -41,7 +41,7 @@ export default function ApplicationDetail() {
     } catch (e) { toast((e as Error).message, "error"); }
   }
   async function apply() {
-    try { await api(`/handoff/${id}/fill`, {}); toast("Opening the form in Visaly's browser, filled in. Check it and press Submit there."); }
+    try { await api(`/handoff/${id}/fill`, {}); toast("Opening the form in your Chrome, filled in. Check it and press Submit there."); }
     catch (e) { toast((e as Error).message, "error"); }
   }
   async function record(s: string) {
