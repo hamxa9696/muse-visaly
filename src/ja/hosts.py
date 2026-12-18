@@ -335,7 +335,7 @@ def signed_in(host):
         if (folder / ".credentials.json").is_file():
             return True
         try:  # the account it signed in with (a Mac keeps the token itself in the Keychain)
-            return "oauthAccount" in json.loads((home / ".claude.json").read_text("utf-8"))
+            return "oauthAccount" in json.loads((folder.parent / ".claude.json").read_text("utf-8"))
         except (OSError, ValueError):
             return None if sys.platform == "darwin" else False
     return None

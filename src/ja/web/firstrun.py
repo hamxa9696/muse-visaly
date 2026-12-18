@@ -70,8 +70,19 @@ def writer_details():
     local backup writer's state. The guide on the page follows from these."""
     from . import localmodel  # noqa: PLC0415
 
-    out = {name: {k: v for k, v in item.items() if k != "path"} | {"where": _where(item.get("path"))}
-           for name, item in hosts.writer_status().items()}
+    out = {}
+    for name, item in hosts.writer_status().items():
+        path = item.get("path")
+        # Copyable sign-in command from the exact discovered path,
+        # shell-quoted for this system (Bit 75): no quoted ~, no
+        # PowerShell syntax on a Mac, login argument included.
+        if path and item.get("bundled"):
+            command = (f'& "{path}"' if keystore.windows() else f'"{path}"')
+            command += " login" if name == "codex" else ""
+        else:
+            command = "codex login" if name == "codex" else "claude"
+        out[name] = {k: v for k, v in item.items() if k != "path"} | {
+            "where": _where(path), "sign_in_command": command}
     try:
         out["local"] = localmodel.status()
     except Exception:  # noqa: BLE001 - never stops the page from showing

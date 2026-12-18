@@ -10,6 +10,8 @@ import json
 import os
 import platform
 import shutil
+
+from . import hosts
 import sys
 from pathlib import Path
 
@@ -156,7 +158,7 @@ def detected(system=None):
         "python_ready": sys.version_info >= (3, 11),
         "git_ready": bool(shutil.which("git")),
         "chrome_ready": chrome_ready(system),
-        "writer_ready": bool(shutil.which("claude") or shutil.which("codex")),
+        "writer_ready": bool(hosts.binary("claude") or hosts.binary("codex")),
         "computer_name": SYSTEM_WORDS.get(system, {}).get("computer_name", platform.system()),
     }
 

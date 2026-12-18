@@ -605,6 +605,17 @@ def _server_env(root=None, base=None, port=None):
         parts.insert(0, src)
     env["PYTHONPATH"] = os.pathsep.join(parts)
     env.setdefault("PYTHONUTF8", "1")
+    # One env normalization for every entry point (Bit 75): a GUI
+    # launch's minimal PATH must not hide writers/git/node from the
+    # server or anything it starts.
+    try:
+        from . import hosts as _hosts
+        env["PATH"] = _hosts.augmented_path(env)
+    except Exception:
+        pass
+    if not env.get("HOME") and sys.platform != "win32":
+        env["HOME"] = str(Path.home())
+    env.setdefault("LANG", "en_US.UTF-8")
     if port is not None:
         env["VISALY_PORT"] = str(port)
     return env
@@ -978,11 +989,12 @@ def main(answering=None, starter=None, opener=None, helper=None,
         # Bit 67: check for an update on launch (offline-safe, never
         # blocks opening); apply before the server starts only when
         # the person opted into automatic updates in Settings.
-        try:
-            from . import selfupdate
-            selfupdate.maybe_update_on_launch()
-        except Exception:
-            pass
+        if open_window:  # never inside --ensure-server-only: the Mac
+            try:         # app kills a slow launcher, and killing an
+                from . import selfupdate  # update mid-merge corrupts
+                selfupdate.maybe_update_on_launch()
+            except Exception:
+                pass
     if answering is None:
         # Bit 51: identity proof, stale own server restarted. The
         # injected-answering path below stays for older tests.
@@ -1055,6 +1067,7 @@ def main(answering=None, starter=None, opener=None, helper=None,
             url=url, system="mac" if platform == "darwin" else None)
         return {"opened": False, "started_server": started,
                 "server_ready": True, "window": "mac-app",
+                "url": (ensured or {}).get("url") or url,
                 "restarted_stale": bool(
                     ensured and ensured.get("restarted_stale")),
                 "build": ensured.get("build") if ensured else None,
@@ -1186,6 +1199,8 @@ def cli(argv=None):
         return refresh_server()
     result = main(open_window=not ensure_only)
     if ensure_only:
+        if result.get("server_ready") and result.get("url"):
+            print(result["url"])  # proven URL (may be a spare port)
         return 0 if result.get("server_ready") else 1
     return 0 if (result.get("opened")
                  or result.get("already_open")) else 1

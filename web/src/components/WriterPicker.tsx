@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, useApi, type Task } from "../api";
 import { LoadError, Spinner, useToast } from "./ui";
 
-type Cli = { found: boolean; signed_in: boolean | null; bundled: boolean; where: string | null };
+type Cli = { found: boolean; signed_in: boolean | null; bundled: boolean; where: string | null; sign_in_command?: string };
 type Local = { state: "ready" | "can_install" | "needs_model" | "needs_app"; engine: "mlx" | "ollama"; download?: string };
 type View = { writers: { codex: Cli; claude: Cli; local: Local }; chosen: string | null; system: "mac" | "windows" | "other" };
 type Id = "codex" | "claude" | "local";
@@ -43,8 +43,8 @@ function Guide({ id, cli, system }: { id: "codex" | "claude"; cli: Cli; system: 
     <ol className="list-decimal space-y-2 pl-5">
       <li>Open {shell}.</li>
       {id === "claude"
-        ? <li>Run Claude and sign in with your Claude account: type <code>/login</code> when it opens, then close it.<Line text={cli.bundled && cli.where ? `& "${cli.where}"` : "claude"} /></li>
-        : <li>Sign in with your ChatGPT account (a browser page opens):<Line text="codex login" /></li>}
+        ? <li>Run Claude and sign in with your Claude account: type <code>/login</code> when it opens, then close it.<Line text={cli.sign_in_command || "claude"} /></li>
+        : <li>Sign in with your ChatGPT account (a browser page opens):<Line text={cli.sign_in_command || "codex login"} /></li>}
       <li>Come back here and press Look again.</li>
     </ol>
   );

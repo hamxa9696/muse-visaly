@@ -334,7 +334,7 @@ def _fallback_launcher(config):
         "# Visaly.app fallback launcher (built without swiftc; see\n"
         "# Contents/Resources/FALLBACK.txt). The official launcher\n"
         "# starts/checks the server and opens Visaly's own window.\n"
-        "export PATH=\"/usr/bin:/bin:/usr/sbin:/sbin:$PATH\"\n"
+        "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:/usr/bin:/bin:/usr/sbin:/sbin\"\n"
         f"export VISALY_PORT={config['port']}\n"
         "export VISALY_NO_MAC_APP=1\n"
         "export PYTHONUTF8=1\n"

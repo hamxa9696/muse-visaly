@@ -20,7 +20,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import desktop, setupguide
+from . import desktop, hosts, setupguide
 
 _CACHE = {"at": 0.0, "value": None, "key": None, "started": 0.0}
 # A hello older than this is history, not proof the extension is
@@ -44,8 +44,11 @@ def probe_version(command, runner=None, timeout=2.5):
         return False, ""
     runner = runner or subprocess.run
     try:
+        import tempfile
         done = runner([*command, "--version"], capture_output=True, text=True,
-                      timeout=timeout, check=False, **desktop.quiet_flags())
+                      timeout=timeout, check=False,
+                      env=hosts.plan_environment(),
+                      cwd=tempfile.gettempdir(), **desktop.quiet_flags())
     except Exception:
         return False, ""
     line = _clean((done.stdout or done.stderr or "").splitlines()[0]
@@ -88,7 +91,7 @@ def _writer_probes(runner=None):
         out[name] = {
             "label": label, "found": bool(path), "answered": answered,
             "version": version, "signed_in": signed,
-            "linked": bool(path and answered and signed is True),
+            "linked": bool(path and answered and signed is not False),
         }
     return out
 

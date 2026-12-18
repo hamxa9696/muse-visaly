@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
     private var webView: WKWebView!
     private var config: VisalyConfig?
     private var starting = false
+    private var provenPort: Int?
     private var loaded = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -241,16 +242,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
         webView.loadHTMLString(Self.startingHTML, baseURL: nil)
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let ok = AppDelegate.ensureServer(config: config)
+            let proven = AppDelegate.ensureServer(config: config)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.starting = false
-                if ok {
+                if let proven = proven {
+                    self.provenPort = proven.port
                     // loaded is set in didFinish, not here: a page
                     // that fails to load must retry the whole start
                     // on Reload/reopen, not reload a dead page.
-                    self.webView.load(
-                        URLRequest(url: config.dashboardURL))
+                    self.webView.load(URLRequest(url: proven))
                 } else {
                     self.showFailure(
                         "Visaly could not start. A report was saved "
@@ -290,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
     /// Ask the official launcher to start the server if needed and
     /// prove it answers. It opens no browser window; this app is
     /// the window. Returns true only when the dashboard answers.
-    private static func ensureServer(config: VisalyConfig) -> Bool {
+    private static func ensureServer(config: VisalyConfig) -> URL? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: config.python)
         process.arguments = ["-m", "ja.desktop_launch",
@@ -312,12 +313,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
         environment["VISALY_NO_MAC_APP"] = "1"
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
+        let outPipe = Pipe()
+        process.standardOutput = outPipe
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
-            return false
+            return nil
         }
         // Bounded: a wedged launcher must not strand the starting
         // screen forever.
@@ -332,11 +334,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
                 if process.isRunning {
                     kill(process.processIdentifier, SIGKILL)
                 }
-                return false
+                return nil
             }
             Thread.sleep(forTimeInterval: 0.05)
         }
-        return process.terminationStatus == 0
+        guard process.terminationStatus == 0 else { return nil }
+        // Proven URL printed by the launcher (may be a spare port
+        // when 8765 was held): load exactly what answered.
+        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let line = String(data: data, encoding: .utf8)?
+            .split(separator: "\n").last.map(String.init) ?? ""
+        if let url = URL(string: line.trimmingCharacters(
+                in: .whitespaces)), url.host == "127.0.0.1" {
+            return url
+        }
+        return config.dashboardURL
     }
 
     private func showFailure(_ message: String) {
@@ -367,7 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
               host == "127.0.0.1" || host == "localhost" else {
             return false
         }
-        return (url.port ?? 80) == config.port
+        return (url.port ?? 80) == (provenPort ?? config.port)
     }
 
     func webView(_ webView: WKWebView,
