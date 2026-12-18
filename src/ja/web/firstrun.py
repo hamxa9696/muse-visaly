@@ -87,11 +87,11 @@ def _where(path):
 
 
 def chosen_writer(folder):
-    choice = policy.load(folder).get("writer")
-    have = writers()
-    if choice in have and have[choice]:
-        return choice
-    return next((name for name, ok in have.items() if ok), None)
+    """The writer a build will use: chosen + signed in first, then the
+    other signed-in writer (Bit 70). A local choice falls back to a
+    ready cloud writer for the profile build rather than dead-ending
+    setup; the local model still serves its own tasks."""
+    return hosts.preferred_writer(policy.load(folder).get("writer"))
 
 
 def status():

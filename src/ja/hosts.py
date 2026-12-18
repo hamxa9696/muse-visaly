@@ -116,12 +116,69 @@ class TaskFailed(RuntimeError):
 KNOWN_PATHS = {  # apps that bundle the CLI without putting it on PATH
     "codex": (
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+        "/Applications/ChatGPT.app/Contents/Resources/codex",
         "/Applications/Codex.app/Contents/Resources/codex",
         "/opt/homebrew/bin/codex",
         "/usr/local/bin/codex",
     ),
-    "claude": ("/opt/homebrew/bin/claude", "/usr/local/bin/claude"),
+    "claude": (
+        "/Applications/Claude.app/Contents/Resources/claude",
+        "/opt/homebrew/bin/claude", "/usr/local/bin/claude"),
 }
+
+
+def candidate_dirs():
+    """Folders a writer CLI (or the node its shim needs) is commonly
+    installed into but a GUI app's PATH does not contain (Bit 70).
+    A Mac app launched from Finder/Dock inherits launchd's minimal
+    PATH — no Homebrew, no nvm/fnm/volta/mise/asdf, no npm-global —
+    so `shutil.which` alone reports a working writer as missing, and
+    an npm shim that is found dies on `#!/usr/bin/env node`. The same
+    folders are searched on every platform; missing ones are skipped."""
+    home = Path.home()
+    dirs = [home / ".local/bin", home / ".npm-global/bin",
+            home / ".bun/bin", home / ".volta/bin",
+            home / ".asdf/shims", home / ".local/share/mise/shims",
+            home / ".nodenv/shims", home / ".deno/bin",
+            home / ".yarn/bin", home / "Library/pnpm",
+            home / ".local/share/pnpm", Path("/opt/homebrew/bin"),
+            Path("/usr/local/bin")]
+    # version-manager node installs, newest first
+    for pattern in (".nvm/versions/node/*/bin",
+                    ".local/share/fnm/node-versions/*/installation/bin",
+                    ".fnm/node-versions/*/installation/bin",
+                    "Library/Application Support/fnm/node-versions/*/installation/bin"):
+        try:
+            dirs += sorted(home.glob(pattern),
+                           key=lambda d: d.stat().st_mtime, reverse=True)
+        except OSError:
+            pass
+    if sys.platform == "win32":
+        appdata = Path(os.environ.get("APPDATA") or home / "AppData/Roaming")
+        local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData/Local")
+        dirs += [appdata / "npm", home / ".npm-global",
+                 local / "Microsoft/WinGet/Links", home / "scoop/shims",
+                 local / "Programs/nodejs", Path("C:/Program Files/nodejs")]
+    seen, out = set(), []
+    for d in dirs:
+        key = str(d).casefold()
+        if key not in seen:
+            seen.add(key); out.append(d)
+    return out
+
+
+def augmented_path(env=None):
+    """PATH for writer calls: candidate install folders first (only
+    ones that exist), then the inherited PATH. Never drops entries."""
+    env = os.environ if env is None else env
+    parts, seen = [], set()
+    for d in candidate_dirs():
+        if d.is_dir() and str(d).casefold() not in seen:
+            seen.add(str(d).casefold()); parts.append(str(d))
+    for part in (env.get("PATH") or "").split(os.pathsep):
+        if part and part.casefold() not in seen:
+            seen.add(part.casefold()); parts.append(part)
+    return os.pathsep.join(parts)
 
 
 def binary(host):
@@ -133,9 +190,13 @@ def binary(host):
         candidate = Path(path)
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
-    for path in (Path.home() / ".local/bin" / host, Path.home() / ".npm-global/bin" / host):
-        if path.is_file():
-            return str(path)
+    names = [host] + ([f"{host}.exe", f"{host}.cmd"] if sys.platform == "win32" else [])
+    for folder in candidate_dirs():
+        for name in names:
+            path = folder / name
+            if path.is_file() and (sys.platform == "win32"
+                                   or os.access(path, os.X_OK)):
+                return str(path)
     if sys.platform == "win32":  # npm's global folder and the native installers
         appdata = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming")
         local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
@@ -240,7 +301,25 @@ def launcher(path):
     .cmd file, which runs through cmd.exe: cmd.exe cuts a long prompt short and reads &, | and
     quotes in it as its own. Such a CLI is started with node and its script instead."""
     path = str(path)
-    if sys.platform != "win32" or not path.lower().endswith((".cmd", ".bat")):
+    if sys.platform != "win32":
+        # An npm-installed CLI is a JS file with `#!/usr/bin/env node`;
+        # under a GUI PATH node is not findable and the exec fails with
+        # "env: node: No such file or directory" (Bit 70). Run it with
+        # the node beside it / in the candidate folders instead.
+        try:
+            with open(path, "rb") as fh:
+                head = fh.readline(200).decode("utf-8", "replace")
+        except OSError:
+            head = ""
+        if head.startswith("#!") and "env node" in head:
+            beside = Path(path).parent / "node"
+            node = str(beside) if beside.is_file() else next(
+                (str(d / "node") for d in candidate_dirs()
+                 if (d / "node").is_file()), shutil.which("node"))
+            if node:
+                return [node, path]
+        return [path]
+    if not path.lower().endswith((".cmd", ".bat")):
         return [path]
     try:
         found = NPM_SHIM.search(Path(path).read_text("utf-8", "replace"))
@@ -307,10 +386,31 @@ def detect_host(preferred="auto"):
         if not binary(preferred):
             raise HostError(f"The {preferred} CLI is not installed.")
         return preferred
-    for name in HOSTS:
-        if binary(name):
+    found = [name for name in HOSTS if binary(name)]
+    for name in found:  # a signed-in writer beats an installed-but-signed-out one
+        if signed_in(name) is not False:
             return name
+    if found:
+        return found[0]
     raise HostError("Neither the claude nor the codex CLI is on PATH.")
+
+
+def preferred_writer(choice=None):
+    """The writer a profile build should actually use (Bit 70): the
+    chosen one when it is installed and not known signed out, else
+    the other signed-in writer, else the chosen installed one (its
+    own error then says sign in), else any installed one, else None.
+    Picking a signed-out Codex while Claude was ready was a silent
+    Mac failure: setup said a writer existed, the build died."""
+    found = {name: bool(binary(name)) for name in HOSTS}
+    if choice in HOSTS and found[choice] and signed_in(choice) is not False:
+        return choice
+    for name in HOSTS:
+        if name != choice and found[name] and signed_in(name) is not False:
+            return name
+    if choice in HOSTS and found[choice]:
+        return choice
+    return next((name for name in HOSTS if found[name]), None)
 
 
 def build_prompt(kind, payload, errors=None):
@@ -405,6 +505,13 @@ def plan_environment(config=None):
     """
     config = config or routing()
     environment = dict(os.environ)
+    environment["PATH"] = augmented_path(environment)
+    if not environment.get("HOME") and sys.platform != "win32":
+        environment["HOME"] = str(Path.home())
+    if sys.platform == "win32" and not environment.get("USERPROFILE"):
+        environment["USERPROFILE"] = str(Path.home())
+    if not environment.get("LANG"):
+        environment["LANG"] = "en_US.UTF-8"
     if config.get("billing", "plan") != "api":
         for name in API_KEY_VARIABLES:
             environment.pop(name, None)
@@ -1068,8 +1175,16 @@ def _reached(kind, ref, host, tier, prompt, config, log, invoker):
     usage limit goes straight to the other writer. Returns (answer, the writer that gave it)."""
     # only for an open form, where the candidate is waiting: batch work keeps its one call,
     # so a usage limit still ends its slot and paces the day
-    if host not in HOSTS or _what()[1] != FORM:
+    if host not in HOSTS or (_what()[1] != FORM and kind != "compile_profile"):
         tries = [host]
+    elif kind == "compile_profile" and _what()[1] != FORM:
+        # One profile build, both writers: the chosen writer failing
+        # (signed out, limited, crashed) must not end setup when the
+        # other writer is ready. No same-writer retry here — ask()
+        # already retries validation once; tokens stay minimal.
+        first = [] if limited(host) or _broken(host) else [host]
+        tries = first + [w for w in [fallback(host)] if w]
+        tries = tries or [host]
     else:
         first = [] if limited(host) or _broken(host) else [host, host]
         tries = first + [w for w in [fallback(host)] if w]
