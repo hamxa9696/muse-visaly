@@ -337,13 +337,30 @@ def record_result(folder, app_id, result):
         clean = {name: timing[name] for name in
                  ("find_ms", "fill_ms", "total_ms", "slow") if name in timing}
         summary = {**(summary or {}), "timing": clean}
-    fields = {"filled_json": json.dumps([str(x)[:300] for x in filled][:200]),
+    # Multi-step forms fill one step per attempt: merge with what earlier
+    # attempts recorded, or step 2's result erases step 1's filled labels
+    # and leaves step 1's parked labels blocking trust forever.
+    prior = get(folder, app_id) or {}
+    merged_filled = list(dict.fromkeys(
+        [str(x)[:300] for x in (prior.get("filled") or [])]
+        + [str(x)[:300] for x in filled]))
+    filled_set = set(merged_filled)
+    parked = [p for p in parked if p["label"] not in filled_set]
+    seen_parked = {p["label"] for p in parked}
+    for item in prior.get("parked") or []:
+        label = str(item.get("label") or "")[:300]
+        if label and label not in filled_set and label not in seen_parked:
+            parked.append({"label": label,
+                           "reason": str(item.get("reason") or "")[:300]})
+            seen_parked.add(label)
+    fields = {"filled_json": json.dumps(merged_filled[:200]),
               "claim_token": None, "claim_until": None}
     if summary:
         fields["ledger_json"] = json.dumps(summary, ensure_ascii=False)[:20000]
         seen = {item["label"] for item in parked}
         for item in summary.get("parked") or []:
-            if item.get("label") not in seen:
+            if item.get("label") not in seen \
+                    and item.get("label") not in filled_set:
                 parked.append({"label": str(item["label"])[:300],
                                "reason": str(item.get("reason") or "")[:300]})
     fields["parked_json"] = json.dumps(parked[:100])

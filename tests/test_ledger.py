@@ -149,6 +149,19 @@ class SessionLedgerTests(unittest.TestCase):
         self.assertIn("Visa status", session["reason"])
         self.assertIn("Visa status", [p["label"] for p in session["parked"]])
 
+    def test_multi_step_results_merge_filled_and_clear_parked(self):
+        # Step 1 fills Email, parks Years (hidden step not yet readable);
+        # step 2 fills Years. Neither attempt may erase the other.
+        fillsession.record_result(self.folder, "APP-1", {
+            "ok": True, "filled_labels": ["Email"], "left": ["Years"],
+            "reasons": {"Years": "not readable yet"}})
+        fillsession.record_result(self.folder, "APP-1", {
+            "ok": True, "filled_labels": ["Years"], "left": [],
+            "reasons": {}})
+        session = fillsession.get(self.folder, "APP-1")
+        self.assertEqual(["Email", "Years"], session["filled"])
+        self.assertEqual([], session["parked"])
+
 
 PAGE = """<!doctype html><title>Apply</title><form>
   <label>Email <input type=email name=email required value="a@example.com"></label>
