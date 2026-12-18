@@ -460,7 +460,7 @@ def preferred_writer(choice=None):
     own error then says sign in), else any installed one, else None.
     Picking a signed-out Codex while Claude was ready was a silent
     Mac failure: setup said a writer existed, the build died."""
-    found = {name: bool(binary(name)) for name in HOSTS}
+    found = available()
     if choice in HOSTS and found[choice] and signed_in(choice) is not False:
         return choice
     for name in HOSTS:

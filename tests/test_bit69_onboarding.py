@@ -57,13 +57,13 @@ class OneScreenOnboarding(unittest.TestCase):
             self.assertIn(needle, ui)
         self.assertEqual(ui.count("data-picture="), 1)
 
-    def test_build_is_bit69(self):
+    def test_build_is_current(self):
         for rel in ("extension/build.json", "extension/build.py",
                     "extension/options.js", "extension/popup.js",
                     "extension/service-worker.js",
                     "src/ja/web/handoff.py"):
-            self.assertIn("bit69-1", (ROOT / rel).read_text("utf-8"), rel)
-        self.assertIn('"version": "0.69.1"',
+            self.assertIn("bit73-1", (ROOT / rel).read_text("utf-8"), rel)
+        self.assertIn('"version": "0.73.1"',
                       (ROOT / "extension/manifest.json").read_text("utf-8"))
 
 
