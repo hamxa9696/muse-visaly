@@ -10,7 +10,7 @@
 // comes from core.js so popup, options and the worker never disagree.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit68-1";
+const BUILD = "bit69-1";
 // Script-alive proof, set before anything else can fail: if this line
 // never replaces "starting…", Chrome is running an old/broken copy and
 // the app's Repair button is the next click.

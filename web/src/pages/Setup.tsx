@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Clock3, FileUp, FolderUp, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, Clock3, FileUp, FolderUp, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, useApi, type Task } from "../api";
@@ -57,276 +57,287 @@ const FAMILIES: [string, string, string][] = [
   ["business_development_sales", "Business development and sales", "Account executive, business development, customer success"],
 ];
 
-type Screen = { kind: "welcome" } | { kind: "setup"; index: number }
-  | { kind: "summary" } | { kind: "details"; section?: string };
+type Screen = { kind: "setup" } | { kind: "summary" }
+  | { kind: "details"; section?: string };
 
+/** Option C (Bit 69): the whole set-up on ONE screen of compact rows.
+ * Done steps fold to one line with their proof, the current step
+ * expands in place, future steps stay quiet. Tapping any row opens
+ * its help inside that row only. Your details (Documents first,
+ * name/email inline there) and the Summary stay one tap away, and
+ * Chrome finishing still routes straight to Add your CV and documents. */
 export default function Setup({ status, reload }: { status: SetupStatus; reload: () => void }) {
   const guide = useApi<Guide>("/setup/checks", 15000);
-  const [screen, setScreen] = useState<Screen>({ kind: "welcome" });
+  const [screen, setScreen] = useState<Screen>({ kind: "setup" });
   const [direction, setDirection] = useState(1);
   const reduce = useReducedMotion();
   const go = (next: Screen, dir = 1) => { setDirection(dir); setScreen(next); };
   const steps = guide.data?.steps ?? [];
   const firstOpen = steps.findIndex((s) => s.state !== "done");
-  const startIndex = firstOpen === -1 ? Math.max(steps.length - 1, 0) : firstOpen;
+  // null = follow the current step by itself; a key = the row the
+  // person tapped open; "none" = they folded everything.
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const expanded = expandedKey === "none" ? null
+    : expandedKey ?? (firstOpen === -1 ? null : steps[firstOpen]?.key ?? null);
+  const jumpToExtension = () => {
+    setExpandedKey("extension");
+    requestAnimationFrame(() => document
+      .getElementById("setup-row-extension")
+      ?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" }));
+  };
 
-  // Auto-advance: when the dedicated screen the person is looking at turns
-  // Done by a system check, celebrate briefly, then move to the next open
-  // step (or the summary). Back always returns; nothing is skipped silently.
-  const viewedState = useRef<{ index: number; state: string } | null>(null);
-  // Auto-advance is an offer, not a yank: a banner names it, "Stay
-  // here" cancels it, and touching anything on the screen (reading,
-  // copying, clicking) pauses it too. Only doing nothing moves on.
-  const [advance, setAdvance] = useState<{ from: number; to: Screen } | null>(null);
+  // Auto-advance is an offer, not a yank: when Chrome turns Done
+  // while the person is on this screen, a banner names the move to
+  // Documents, "Stay here" cancels it, and touching anything pauses
+  // it too. Only doing nothing moves on. Other steps simply fold
+  // and the next row expands in place — nobody is moved anywhere.
+  const extensionState = steps.find((s) => s.key === "extension")?.state;
+  const wasExtension = useRef<string | undefined>(undefined);
+  const [advance, setAdvance] = useState(false);
   useEffect(() => {
-    if (screen.kind !== "setup" || !steps[screen.index]) {
-      viewedState.current = null;
-      setAdvance(null);
-      return;
-    }
-    const now = steps[screen.index].state;
-    const was = viewedState.current;
-    viewedState.current = { index: screen.index, state: now };
-    // Only a change seen while staying on this screen advances.
-    // Arriving on a Done step (Back, stepper, welcome list) must
-    // never bounce the person straight off it again.
-    if (was && was.index === screen.index && was.state !== "done" && now === "done") {
-      const next = steps.findIndex((s, i) => i > screen.index && s.state !== "done");
-      setAdvance({ from: screen.index,
-        to: steps[screen.index].key === "extension"
-          ? { kind: "details", section: "documents" }
-          : next === -1 ? { kind: "summary" } : { kind: "setup", index: next } });
-    }
-  }, [screen, steps]); // eslint-disable-line
+    const was = wasExtension.current;
+    wasExtension.current = extensionState;
+    if (screen.kind === "setup" && was && was !== "done"
+        && extensionState === "done")
+      setAdvance(true);
+  }, [screen, extensionState]);
   useEffect(() => {
-    if (!advance || screen.kind !== "setup" || screen.index !== advance.from) return;
-    const t = setTimeout(() => { setAdvance(null); go(advance.to); }, reduce ? 6000 : 5000);
+    if (!advance || screen.kind !== "setup") return;
+    const t = setTimeout(() => {
+      setAdvance(false); go({ kind: "details", section: "documents" });
+    }, reduce ? 6000 : 5000);
     return () => clearTimeout(t);
   }, [advance, screen, reduce]); // eslint-disable-line
-  const pauseAdvance = () => { if (advance) setAdvance(null); };
+  const pauseAdvance = () => { if (advance) setAdvance(false); };
 
-  const screenKey = screen.kind === "setup" ? `setup-${screen.index}` : screen.kind;
+  const pct = guide.data
+    ? Math.round((guide.data.done_count / guide.data.total) * 100) : 0;
   return (
-    <div className="min-h-screen bg-canvas px-4 py-10">
-      <div className="mx-auto max-w-2xl">
+    <div className="min-h-screen bg-canvas px-4 py-8">
+      <div className="mx-auto max-w-[920px]">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <img src="/icon.svg" alt="" aria-hidden className="size-11 rounded-xl" />
+            <img src="/icon.svg" alt="" aria-hidden className="size-10 rounded-[10px]" />
             <div>
-            <h1 className="text-2xl font-bold">Welcome to Visaly</h1>
-            <p className="mt-1 text-sm text-muted">A few minutes, once. Everything you give stays on this computer.</p>
+              <h1 className="text-[22px] font-bold leading-tight">Welcome to Visaly</h1>
+              <p className="mt-0.5 text-sm text-muted">
+                Set up Visaly — everything on one screen. Done steps fold away.</p>
             </div>
           </div>
-          {status.started && <SkipButton reload={reload} />}
+          <div className="flex items-center gap-2">
+            {guide.data && (
+              <span className="chip bg-teal-700 px-3 py-1 text-xs text-white" role="status">
+                {guide.data.done_count} of {guide.data.total} done</span>)}
+            {status.started && <SkipButton reload={reload} />}
+          </div>
         </div>
-        <SetupStepper guide={guide.data} screen={screen} go={go} />
+
+        <nav aria-label="Set-up progress" className="mt-4">
+          <div className="h-1.5 overflow-hidden rounded-full bg-white ring-1 ring-inset ring-line"
+            role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
+            aria-label="Set-up progress">
+            <motion.div className="h-full rounded-full bg-teal-700"
+              animate={{ width: `${pct}%` }}
+              transition={reduce ? { duration: 0 }
+                : { type: "spring", stiffness: 90, damping: 20 }} />
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <p className="mr-auto text-xs text-muted" role="status">
+              {guide.data
+                ? `${guide.data.done_count} of ${guide.data.total} set-up steps done`
+                  + (guide.data.needs_you_count
+                    ? ` · ${guide.data.needs_you_count} need you` : "")
+                  + (guide.data.waiting_count
+                    ? ` · ${guide.data.waiting_count} waiting` : "")
+                  + ". Visaly checks again by itself."
+                : "Visaly is checking itself…"}</p>
+            <button type="button" onClick={() => go({ kind: "summary" })}
+              aria-current={screen.kind === "summary" ? "step" : undefined}
+              className={`chip min-h-9 px-3 text-xs transition ${screen.kind === "summary"
+                ? "bg-teal-700 text-white"
+                : "bg-white text-muted ring-1 ring-line hover:ring-teal-400"}`}>
+              Summary</button>
+            <button type="button" onClick={() => go({ kind: "details" })}
+              aria-current={screen.kind === "details" ? "step" : undefined}
+              className={`chip min-h-9 px-3 text-xs transition ${screen.kind === "details"
+                ? "bg-teal-700 text-white"
+                : "bg-white text-muted ring-1 ring-line hover:ring-teal-400"}`}>
+              Your details</button>
+            {screen.kind !== "setup" && (
+              <button type="button" onClick={() => go({ kind: "setup" }, -1)}
+                className="chip min-h-9 bg-white px-3 text-xs text-muted ring-1 ring-line transition hover:ring-teal-400">
+                Set-up steps</button>)}
+          </div>
+        </nav>
+
         {guide.error && guide.data && (
           <p role="alert" className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
             Visaly could not check again just now, so this may be out of date.{" "}
             <button type="button" className="font-semibold underline" onClick={() => guide.reload()}>Check again</button>
           </p>)}
-        {advance && screen.kind === "setup" && screen.index === advance.from && (
-          <div role="status" className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm ring-1 ring-inset ring-emerald-200">
+        {advance && screen.kind === "setup" && (
+          <div role="status" className="mt-4 flex flex-wrap items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm ring-1 ring-inset ring-emerald-200">
             <p className="min-w-[200px] flex-1 font-medium text-emerald-900">
-              Done. Moving to the next step in a few seconds — or stay and read this screen.</p>
+              Done. Next: add your CV and documents — moving there in a
+              few seconds, or stay and read this screen.</p>
             <button type="button" className="btn btn-ghost h-9" onClick={pauseAdvance}>Stay here</button>
-            <button type="button" className="btn btn-primary h-9"
-              onClick={() => { const to = advance.to; setAdvance(null); go(to); }}>Next step now</button>
+            <button type="button" className="btn btn-solid h-9"
+              onClick={() => { setAdvance(false); go({ kind: "details", section: "documents" }); }}>
+              Add your CV and documents now</button>
           </div>)}
         <div onPointerDownCapture={pauseAdvance} onKeyDownCapture={pauseAdvance}>
-        <AnimatePresence mode="wait" initial={false} custom={direction}>
-          <motion.div key={screenKey} custom={direction}
-            initial={reduce ? false : { opacity: 0, x: 28 * direction }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={reduce ? undefined : { opacity: 0, x: -28 * direction }}
-            transition={{ duration: reduce ? 0 : 0.28, ease: "easeOut" }}>
-            {screen.kind === "welcome" && (
-              <SetupWelcome guide={guide} go={go} startIndex={startIndex} />)}
-            {screen.kind === "setup" && steps[screen.index] && (
-              <DedicatedSetupScreen step={steps[screen.index]} guide={guide} go={go}
-                reloadStatus={reload} total={steps.length} />)}
-            {screen.kind === "setup" && !steps[screen.index] && (
-              <CheckingCard guide={guide} />)}
-            {screen.kind === "summary" && (
-              <SetupSummary guide={guide} go={go} />)}
-            {screen.kind === "details" && (
-              <DetailsScreen status={status} reload={reload} go={go}
-                initialSection={screen.section} />)}
-          </motion.div>
-        </AnimatePresence>
+          <AnimatePresence mode="wait" initial={false} custom={direction}>
+            <motion.div key={screen.kind} custom={direction}
+              initial={reduce ? false : { opacity: 0, x: 16 * direction }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={reduce ? undefined : { opacity: 0, x: -16 * direction }}
+              transition={{ duration: reduce ? 0 : 0.22, ease: "easeOut" }}>
+              {screen.kind === "setup" && (
+                <OneScreenSetup guide={guide} go={go} expanded={expanded}
+                  setExpandedKey={setExpandedKey} firstOpen={firstOpen}
+                  jumpToExtension={jumpToExtension} reloadStatus={reload} />)}
+              {screen.kind === "summary" && (
+                <SetupSummary guide={guide} go={go} />)}
+              {screen.kind === "details" && (
+                <DetailsScreen status={status} reload={reload} go={go}
+                  initialSection={screen.section} />)}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </div>
     </div>
   );
 }
 
-/** Progress header on every screen: Welcome, the 7 set-up steps, Summary,
- * Your details. Only the later set-up steps are locked (they open in
- * order): Summary can be viewed any time and Your details can be filled
- * in any time, so both stay clickable whatever step is current. */
-function SetupStepper({ guide, screen, go }:
-  { guide: Guide | null | undefined; screen: Screen; go: (s: Screen, d?: number) => void }) {
-  const steps = guide?.steps ?? [];
-  const pct = guide ? Math.round((guide.done_count / guide.total) * 100) : 0;
-  const firstOpen = steps.findIndex((s) => s.state !== "done");
-  const item = (label: string, active: boolean, onClick: () => void, mark?: ReactNode,
-    disabled = false, why = "") => (
-    <li key={label}>
-      <button type="button" onClick={onClick} disabled={disabled} title={why || undefined}
-        aria-current={active ? "step" : undefined}
-        className={`chip min-h-9 px-3 text-xs transition ${active
-          ? "bg-teal-700 text-white" : "bg-white text-muted ring-1 ring-line hover:ring-teal-400"}`}>
-        {mark}{label}</button>
-    </li>
-  );
-  return (
-    <nav aria-label="Set-up progress" className="mt-6">
-      <ol className="flex flex-wrap gap-2">
-        {item("Welcome", screen.kind === "welcome", () => go({ kind: "welcome" }, -1))}
-        {steps.map((s, i) => {
-          const locked = firstOpen !== -1 && i > firstOpen;
-          return item(`${s.number}. ${s.title}`,
-            screen.kind === "setup" && screen.index === i,
-            () => go({ kind: "setup", index: i }, screen.kind === "setup" && i < screen.index ? -1 : 1),
-            s.state === "done" ? <Check className="size-3 text-emerald-600" aria-hidden />
-              : s.state === "needs_you" ? <CircleAlert className="size-3 text-amber-600" aria-hidden /> : undefined,
-            locked, locked
-              ? `Locked for now. Finish "${steps[firstOpen].title}" first. Summary and Your details stay open.`
-              : "");
-        })}
-        {item("Summary", screen.kind === "summary", () => go({ kind: "summary" }),
-          undefined, false, "You can view the summary any time.")}
-        {item("Your details", screen.kind === "details", () => go({ kind: "details" }),
-          undefined, false, "You can fill in your details any time.")}
-      </ol>
-      <div className="mt-3 h-2 overflow-hidden rounded-full bg-white ring-1 ring-inset ring-line"
-        role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
-        aria-label="Set-up progress">
-        <motion.div className="h-full rounded-full brand-gradient"
-          animate={{ width: `${pct}%` }}
-          transition={{ type: "spring", stiffness: 90, damping: 20 }} />
-      </div>
-      {firstOpen !== -1 && steps.length > firstOpen + 1 && (
-        <p className="mt-2 text-xs text-muted">
-          Only the later set-up steps are locked: steps after
-          “{steps[firstOpen].title}” open once it is done. Summary can be
-          viewed any time, and Your details can be filled in any time —
-          neither of those waits.</p>)}
-      {guide && <p className="mt-2 text-xs text-muted" role="status">
-        {guide.done_count} of {guide.total} set-up steps done
-        {guide.needs_you_count ? ` · ${guide.needs_you_count} need you` : ""}
-        {guide.waiting_count ? ` · ${guide.waiting_count} waiting` : ""}.
-        Visaly checks again by itself every 15 seconds.</p>}
-    </nav>
-  );
-}
-
 function ScreenHeading({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
-  return <h2 ref={ref} tabIndex={-1} className="text-xl font-semibold outline-none">{children}</h2>;
+  return <h2 ref={ref} tabIndex={-1} className="text-lg font-semibold outline-none">{children}</h2>;
 }
 
 function CheckingCard({ guide }: { guide: ReturnType<typeof useApi<Guide>> }) {
   return (
-    <section aria-label="Set-up checks" className="card relative mt-6 overflow-hidden p-6">
+    <section aria-label="Set-up checks" className="card mt-4 p-5">
       <ScreenHeading>Visaly is checking itself…</ScreenHeading>
       <p className="mt-2 text-sm text-muted" role={guide.loading ? "status" : "alert"}>
         {guide.loading
           ? "Checking this computer, your writing helper, Chrome and your profile. You do not need to do anything yet."
           : `Visaly could not finish its checks${guide.error ? `: ${guide.error}` : ""}.`}</p>
-      {guide.loading && <div className="indeterminate mt-4 h-2 rounded-full bg-canvas" aria-hidden="true" />}
-      {!guide.loading && <button className="btn btn-primary mt-4" onClick={() => guide.reload()}>
+      {guide.loading && <div className="indeterminate mt-4 h-1.5 rounded-full bg-canvas" aria-hidden="true" />}
+      {!guide.loading && <button className="btn btn-solid mt-4" onClick={() => guide.reload()}>
         <RefreshCw className="size-4" />Check again</button>}
     </section>
   );
 }
 
-/** Screen 0: the welcome map. Every step, its live state, one Start button. */
-function SetupWelcome({ guide, go, startIndex }:
-  { guide: ReturnType<typeof useApi<Guide>>; go: (s: Screen, d?: number) => void; startIndex: number }) {
+/** The one screen: every set-up step as a compact row. Done folds to
+ * one line with proof, the current step expands, future stays quiet.
+ * Nothing is locked — tapping a row opens its help inside that row. */
+function OneScreenSetup({ guide, go, expanded, setExpandedKey, firstOpen,
+  jumpToExtension, reloadStatus }:
+  { guide: ReturnType<typeof useApi<Guide>>; go: (s: Screen, d?: number) => void;
+    expanded: string | null; setExpandedKey: (k: string | null) => void;
+    firstOpen: number; jumpToExtension: () => void; reloadStatus: () => void }) {
   const reduce = useReducedMotion();
   if (!guide.data) return <CheckingCard guide={guide} />;
   const data = guide.data;
   const extensionDone = data.steps.find((s) => s.key === "extension")?.state === "done";
   return (
-    <section aria-label="Welcome map" className="card relative mt-6 overflow-hidden p-6">
-      <motion.div aria-hidden="true"
-        className="pointer-events-none absolute -right-16 -top-24 size-64 rounded-full bg-teal-300/20 blur-3xl"
-        animate={reduce ? undefined : { x: [0, -18, 0], y: [0, 12, 0] }}
-        transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }} />
-      <motion.div aria-hidden="true"
-        className="pointer-events-none absolute -bottom-28 -left-16 size-56 rounded-full bg-blue-300/20 blur-3xl"
-        animate={reduce ? undefined : { x: [0, 16, 0], y: [0, -10, 0] }}
-        transition={{ duration: 11, repeat: Infinity, ease: "easeInOut" }} />
-      <div className="relative">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted">
-          Welcome · one step on each screen</p>
-        <ScreenHeading>{data.headline}</ScreenHeading>
-        <p className="mt-2 text-sm text-muted">
-          Visaly has checked itself. Each step below gets its own screen:
-          what it is, whether it is Done, Needs you, or Waiting, the proof,
-          and the one thing needed from you — if anything.</p>
-        <ol className="mt-5 space-y-2">
-          {data.steps.map((step, i) => (
-            <motion.li key={step.key}
-              initial={reduce ? false : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: reduce ? 0 : i * 0.05, duration: 0.3 }}>
-              <button type="button" disabled={!data.ready && i > startIndex}
-                title={!data.ready && i > startIndex
-                  ? `Locked for now. Finish "${data.steps[startIndex].title}" first. Summary and Your details stay open.`
-                  : undefined}
-                onClick={() => go({ kind: "setup", index: i })}
-                className="flex w-full items-center gap-3 rounded-2xl bg-white/80 p-3 text-left ring-1 ring-inset ring-line transition hover:ring-teal-400 disabled:cursor-not-allowed disabled:opacity-60">
+    <section aria-label="Set up Visaly" className="mt-4">
+      <ol className="grid gap-2">
+        {data.steps.map((step, i) => {
+          const open = expanded === step.key;
+          const current = i === firstOpen;
+          const future = firstOpen !== -1 && i > firstOpen && !open;
+          return (
+            <li key={step.key} id={`setup-row-${step.key}`}
+              className={`card scroll-mt-4 ${open ? "ring-1 ring-teal-600" : ""}`}>
+              <button type="button" aria-expanded={open}
+                aria-current={current ? "step" : undefined}
+                onClick={() => setExpandedKey(open ? "none" : step.key)}
+                className="flex w-full items-center gap-3 px-4 py-3 text-left">
                 <StepMark state={step.state} />
                 <span className="min-w-0 flex-1">
-                  <span className="block font-semibold">{step.number}. {step.title}</span>
-                  <span className="block break-words text-sm text-muted">{step.plain}</span>
-                  {!data.ready && i > startIndex && (
-                    <span className="block text-xs font-medium text-amber-800">
-                      Locked for now — finish “{data.steps[startIndex].title}” first.</span>)}
+                  <span className={`block truncate text-[15px] font-semibold ${future ? "text-muted" : ""}`}>
+                    {step.number}. {step.title}</span>
+                  {!open && (
+                    <span className="block truncate text-[13px] text-muted">
+                      {step.state === "done"
+                        ? step.proof[0] ?? step.plain
+                        : current ? step.plain : step.plain}</span>)}
                 </span>
-                <span className={`chip ${STATE_STYLE[step.state]}`}>{step.status_label}</span>
+                {current && !open && (
+                  <span className="chip shrink-0 bg-teal-700 px-2.5 py-1 text-white">Now</span>)}
+                <span className={`chip shrink-0 ${STATE_STYLE[step.state]}`}>
+                  {step.status_label}</span>
+                <ChevronDown aria-hidden
+                  className={`size-4 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
               </button>
-            </motion.li>
-          ))}
-        </ol>
-        <div className="mt-5 flex flex-wrap gap-2">
-          <button className="btn btn-primary !whitespace-normal text-left"
-            onClick={() => go(data.ready ? { kind: "summary" } : { kind: "setup", index: startIndex })}>
-            {data.ready ? "See the final summary"
-              : data.done_count ? `Continue: ${data.steps[startIndex].title}` : "Start set-up"}</button>
-          <button className="btn btn-ghost" onClick={() => go({ kind: "details", section: "documents" })}>
-            Add your CV and documents</button>
-        </div>
-        {!data.ready && (
-          <p className="mt-3 text-xs text-muted">
-            Only the later set-up steps are locked, and they open in order.
-            You can view the Summary any time, and fill in Your details any
-            time — neither waits for the steps above.</p>)}
-        {!extensionDone && (
-          <div className="mt-5">
-            <button className="btn btn-quiet !whitespace-normal text-left font-semibold text-teal-800 underline underline-offset-4"
-              onClick={() => go({ kind: "setup",
-                index: data.steps.findIndex((s) => s.key === "extension") })}>
-              Or jump to: Add Visaly to Chrome</button>
-          </div>)}
+              {open && (
+                <motion.div
+                  initial={reduce ? false : { opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: reduce ? 0 : 0.2, ease: "easeOut" }}
+                  className="border-t border-line px-4 py-4">
+                  {step.key === "extension" ? (
+                    <>
+                      <ExtensionInstall embedded onChange={guide.reload}
+                        onContinue={() => go({ kind: "details", section: "documents" })} />
+                      {step.state !== "done" && (
+                      <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
+                        <button className="btn btn-ghost h-9 text-sm"
+                          onClick={() => setExpandedKey(
+                            data.steps[i + 1]?.key ?? "none")}>
+                          Skip to next step →</button>
+                        <button className="btn btn-ghost h-9 text-sm"
+                          onClick={() => go({ kind: "details", section: "documents" })}>
+                          Add your CV and documents →</button>
+                      </div>)}
+                    </>
+                  ) : (
+                    <SetupRowDetail step={step} guide={guide} go={go}
+                      reloadStatus={reloadStatus}
+                      onNext={() => {
+                        const next = data.steps[i + 1];
+                        if (next) setExpandedKey(next.key);
+                        else go({ kind: "summary" });
+                      }}
+                      nextLabel={data.steps[i + 1]
+                        ? `Next step: ${data.steps[i + 1].title} →`
+                        : "See the final summary →"} />
+                  )}
+                </motion.div>)}
+            </li>);
+        })}
+      </ol>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button className="btn btn-solid"
+          onClick={() => go({ kind: "details", section: "documents" })}>
+          Add your CV and documents</button>
+        {!extensionDone && expanded !== "extension" && (
+          <button className="btn btn-quiet font-semibold text-teal-800 underline underline-offset-4"
+            onClick={jumpToExtension}>
+            Or jump to: Add Visaly to Chrome</button>)}
+        {data.ready && (
+          <button className="btn btn-ghost" onClick={() => go({ kind: "summary" })}>
+            See the final summary</button>)}
       </div>
+      <p className="mt-3 text-center text-[13px] text-muted">
+        Stuck on a step? Tap it — help opens inside that row only.</p>
     </section>
   );
 }
 
-/** One dedicated screen per set-up step: status, proof, one primary
- * action, Back/Next. Done is proven by system checks, never a tick. */
-function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
+/** Inside an expanded row (every step except Chrome, which has its
+ * own guide): plain words, the proof, and the one action. Done is
+ * proven by system checks, never a tick the person makes. */
+function SetupRowDetail({ step, guide, go, reloadStatus, onNext, nextLabel }:
   { step: GuideStep; guide: ReturnType<typeof useApi<Guide>>;
-    go: (s: Screen, d?: number) => void; reloadStatus: () => void; total: number }) {
+    go: (s: Screen, d?: number) => void; reloadStatus: () => void;
+    onNext: () => void; nextLabel: string }) {
   const toast = useToast();
-  const reduce = useReducedMotion();
   const [copied, setCopied] = useState(false);
   const [checking, setChecking] = useState(false);
-  const index = step.number - 1;
   const recheck = async () => {
     setChecking(true);
     try { await api("/setup/checks", {}); await guide.reload(); reloadStatus(); }
@@ -337,100 +348,51 @@ function DedicatedSetupScreen({ step, guide, go, reloadStatus, total }:
     try { await navigator.clipboard.writeText(step.prompt); setCopied(true); }
     catch { toast("Copy did not work. Select the words below and copy them.", "error"); }
   };
-  const next = () => go(index + 1 < total
-    ? { kind: "setup", index: index + 1 } : { kind: "summary" });
-  const back = () => go(index === 0 ? { kind: "welcome" } : { kind: "setup", index: index - 1 }, -1);
-  // Extension step: the guide IS the screen. One micro-step, one still
-  // picture, one line, one button — nothing stacked above or below.
-  if (step.key === "extension" && step.state !== "done") {
-    return (
-      <div className="mt-6">
-        <ExtensionInstall onChange={guide.reload}
-          onContinue={() => go({ kind: "details", section: "documents" })} />
-        <div className="flex flex-wrap gap-2">
-          <button className="btn btn-ghost" onClick={back}>← Back to set-up steps</button>
-          <button className="btn btn-ghost" onClick={next}>Skip to next step →</button>
-          <button className="btn btn-ghost"
-            onClick={() => go({ kind: "details", section: "documents" })}>
-            Add your CV and documents →</button>
-        </div>
-      </div>
-    );
-  }
   return (
-    <section aria-label={`Set-up step ${step.number}: ${step.title}`}
-      className="card relative mt-6 overflow-hidden p-6">
-      <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-24 size-56 rounded-full bg-teal-300/20 blur-3xl" />
-      <div className="relative">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted">
-          Step {step.number} of {total}</p>
-        <div className="mt-2 flex items-start gap-3">
-          <StepMark state={step.state} />
-          <div>
-            <ScreenHeading><span aria-hidden="true">{step.icon} </span>{step.title}</ScreenHeading>
-            <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
-              <span className={`chip ${STATE_STYLE[step.state]}`}>{step.status_label}</span>
-              <span className="text-muted">
-                {step.state === "done" ? "Visaly checked this itself — proof below."
-                  : step.who === "you" ? "This one needs your click."
-                  : "Your helper does this; Visaly keeps checking."}</span>
-            </p>
-          </div>
-        </div>
-        <p className="mt-4 text-sm text-muted">{step.plain}</p>
-        {step.key !== "extension" && (<>
-        <div className="mt-4 rounded-2xl bg-canvas p-4 text-center text-sm" aria-hidden="true">
-          {step.visual.map((line, i) => (
-            <motion.p key={i} initial={reduce ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }} transition={{ delay: reduce ? 0 : i * 0.12 }}>
-              {line}</motion.p>))}
-        </div>
-        {(step.key !== "extension" || step.state === "done") && (<>
-        <h3 className="mt-5 font-semibold">
-          {step.state === "done" ? "Proof it is done" : "What Visaly found"}</h3>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
-          {step.proof.map((line, i) => <li key={i}>{line}</li>)}
-        </ul></>)}
-        {step.permission && step.state !== "done" && (
-          <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-            {step.permission}</p>)}
-        {step.state !== "done" && step.manual.length > 0 && (
-          <ol className="mt-4 list-decimal space-y-1 pl-5 text-sm">
-            {step.manual.map((line, i) => <li key={i}>{line}</li>)}
-          </ol>)}
-        {step.action && step.state !== "done" && (
-          <p className="mt-4 text-sm font-semibold">{step.action}</p>)}
-        </>)}
-
-        <div className="mt-5">
-          {step.key === "writer" && step.state !== "done" && (
-            <WriterPicker onPicked={() => { guide.reload(); reloadStatus(); }} />)}
-          {step.key === "about-you" && step.state !== "done" && (
-            <button className="btn btn-primary"
-              onClick={() => go({ kind: "details", section: "documents" })}>
-              Add your CV and documents</button>)}
-        </div>
-
-        <div className="mt-6 flex flex-wrap items-center gap-2">
-          <button className="btn btn-ghost" onClick={back}>← Back</button>
-          {step.state === "done"
-            ? <button className="btn btn-primary" onClick={next}>
-                {index + 1 < total ? "Next step →" : "See the final summary →"}</button>
-            : <button className={`btn ${(step.key === "writer" || step.key === "about-you") ? "btn-ghost" : "btn-primary"}`} disabled={checking} onClick={recheck}>
-                {checking ? <Spinner className="size-4" /> : <RefreshCw className="size-4" />}
-                {checking ? "Checking…" : "I did it — check again"}</button>}
-          {step.state !== "done" && index + 1 < total && (
-            <button className="btn btn-ghost" onClick={next}>Skip to next step →</button>)}
-          <button className="btn btn-ghost h-9 text-sm" onClick={copy}>
-            {copied ? "Copied — paste it to Claude Code or Codex"
-              : "Stuck? Copy help words"}</button>
-        </div>
-        <p className="mt-3 text-xs text-muted">
-          Visaly checks again by itself every 15 seconds. If this step
-          turns Done while you are here, it moves you on — Back always
-          returns here and stays here.</p>
+    <div>
+      <p className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-semibold">
+          {step.state === "done" ? "Done — Visaly checked this itself."
+            : step.who === "you" ? "Needs you — this one needs your click."
+            : "Waiting — your helper does this; Visaly keeps checking."}</span>
+      </p>
+      <p className="mt-1 text-sm leading-relaxed text-muted">{step.plain}</p>
+      <h3 className="mt-3 text-sm font-semibold">
+        {step.state === "done" ? "Proof it is done" : "What Visaly found"}</h3>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm leading-relaxed">
+        {step.proof.map((line, i) => <li key={i}>{line}</li>)}
+      </ul>
+      {step.permission && step.state !== "done" && (
+        <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+          {step.permission}</p>)}
+      {step.state !== "done" && step.manual.length > 0 && (
+        <ol className="mt-3 list-decimal space-y-0.5 pl-5 text-sm leading-relaxed">
+          {step.manual.map((line, i) => <li key={i}>{line}</li>)}
+        </ol>)}
+      {step.action && step.state !== "done" && (
+        <p className="mt-3 text-sm font-semibold">{step.action}</p>)}
+      <div className="mt-3">
+        {step.key === "writer" && step.state !== "done" && (
+          <WriterPicker onPicked={() => { guide.reload(); reloadStatus(); }} />)}
+        {step.key === "about-you" && step.state !== "done" && (
+          <button className="btn btn-solid"
+            onClick={() => go({ kind: "details", section: "documents" })}>
+            Add your CV and documents</button>)}
       </div>
-    </section>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {step.state === "done"
+          ? <button className="btn btn-solid h-9" onClick={onNext}>{nextLabel}</button>
+          : <button className={`btn h-9 ${(step.key === "writer" || step.key === "about-you") ? "btn-ghost" : "btn-solid"}`}
+              disabled={checking} onClick={recheck}>
+              {checking ? <Spinner className="size-4" /> : <RefreshCw className="size-4" />}
+              {checking ? "Checking…" : "I did it — check again"}</button>}
+        {step.state !== "done" && (
+          <button className="btn btn-ghost h-9" onClick={onNext}>Skip to next step →</button>)}
+        <button className="btn btn-ghost h-9 text-sm" onClick={copy}>
+          {copied ? "Copied — paste it to Claude Code or Codex"
+            : "Stuck? Copy help words"}</button>
+      </div>
+    </div>
   );
 }
 
@@ -441,9 +403,8 @@ function SetupSummary({ guide, go }:
   if (!guide.data) return <CheckingCard guide={guide} />;
   const data = guide.data;
   return (
-    <section aria-label="Set-up summary" className="card relative mt-6 overflow-hidden p-6">
-      <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-24 size-56 rounded-full bg-teal-300/20 blur-3xl" />
-      <div className="relative">
+    <section aria-label="Set-up summary" className="card mt-4 p-5">
+      <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-muted">Final check</p>
         <ScreenHeading>{data.ready ? "Visaly is ready" : "Not quite ready yet"}</ScreenHeading>
         <p className="mt-2 text-sm text-muted" role="status">
@@ -451,15 +412,15 @@ function SetupSummary({ guide, go }:
             ? "Every check passed. Here is the proof, step by step."
             : `${data.done_count} of ${data.total} steps are done. The steps that still need you are marked below. You can view this summary any time, and fill in your details any time.`}
         </p>
-        <ol className="mt-5 space-y-3">
+        <ol className="mt-4 grid gap-2">
           {data.steps.map((step, i) => (
             <motion.li key={step.key}
               initial={reduce ? false : { opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: reduce ? 0 : i * 0.05, duration: 0.3 }}
-              className="rounded-2xl bg-white/80 p-4 ring-1 ring-inset ring-line">
+              className="rounded-xl bg-white p-3 ring-1 ring-inset ring-line">
               <button type="button" className="flex w-full items-center gap-3 text-left"
-                onClick={() => go({ kind: "setup", index: i }, -1)}>
+                onClick={() => go({ kind: "setup" }, -1)}>
                 <StepMark state={step.state} />
                 <span className="flex-1 font-semibold">{step.number}. {step.title}</span>
                 <span className={`chip ${STATE_STYLE[step.state]}`}>{step.status_label}</span>
@@ -471,9 +432,9 @@ function SetupSummary({ guide, go }:
           ))}
         </ol>
         <div className="mt-6 flex flex-wrap gap-2">
-          <button className="btn btn-ghost" onClick={() => go({ kind: "welcome" }, -1)}>
-            ← Welcome map</button>
-          <button className="btn btn-primary"
+          <button className="btn btn-ghost" onClick={() => go({ kind: "setup" }, -1)}>
+            ← Back to set-up steps</button>
+          <button className="btn btn-solid"
             onClick={() => go({ kind: "details", section: "documents" })}>
             Add your CV and documents →</button>
           <button className="btn btn-ghost" onClick={() => guide.reload()}>
@@ -523,7 +484,7 @@ function DetailsScreen({ status, reload, go, initialSection }:
   const nextStep = STEPS[at + 1];
   const nav: DetailsNav = {
     backLabel: at > 0 ? `← Back to ${STEPS[at - 1].label}` : "← Back to welcome",
-    onBack: () => at > 0 ? setPicked(STEPS[at - 1].key) : go({ kind: "welcome" }, -1),
+    onBack: () => at > 0 ? setPicked(STEPS[at - 1].key) : go({ kind: "setup" }, -1),
     nextLabel: nextStep ? `Continue to ${nextStep.label} →`
       : status.steps?.documents === false
         ? "Finish — Documents still to add →" : "Finish →",
@@ -531,7 +492,7 @@ function DetailsScreen({ status, reload, go, initialSection }:
     goTo: (key) => setPicked(key),
   };
   return (
-    <section aria-label="Your details" className="setup-details mt-6">
+    <section aria-label="Your details" className="setup-details mt-4">
       <p className="text-xs font-semibold uppercase tracking-wide text-muted">
         Your details · fill these in any time · saved as you go — you can leave and come back</p>
       <ol className="mb-4 mt-3 flex flex-wrap gap-2 text-xs" aria-label="Your details progress">
@@ -556,7 +517,7 @@ function DetailsScreen({ status, reload, go, initialSection }:
           animate={{ opacity: 1, x: 0 }}
           exit={reduce ? undefined : { opacity: 0, x: -28 }}
           transition={{ duration: reduce ? 0 : 0.28, ease: "easeOut" }}
-          className="card p-6">
+          className="card p-5">
           {step === "start" && <Start status={status} reload={reload} nav={nav} />}
           {step === "documents" && <Documents status={status} reload={reload} nav={nav} />}
           {step === "answers" && <><Answers status={status} reload={reload} nav={nav} /><InferenceCards /></>}
@@ -818,7 +779,7 @@ function StepFooter({ nav, primaryLabel, onPrimary, primaryType = "button",
         onClick={nav.onBack}>{nav.backLabel}</button>
       {secondary}
       <button type={primaryType} disabled={primaryDisabled} onClick={onPrimary}
-        className="btn btn-primary setup-footer-primary !whitespace-normal">
+        className="btn btn-solid setup-footer-primary !whitespace-normal">
         {primaryLabel}</button>
     </nav>
   );
@@ -998,7 +959,7 @@ function Documents({ status, reload, nav }:
               inputMode="email" aria-invalid={touched && !!emailError}
               disabled={startSave.busy}
               onChange={(e) => setEmail(e.target.value)} /></Field>
-          <button type="button" className="btn btn-primary" disabled={startSave.busy}
+          <button type="button" className="btn btn-solid" disabled={startSave.busy}
             onClick={saveStart}>
             {startSave.busy ? "Saving…" : "Save name and email"}</button>
         </div>)}

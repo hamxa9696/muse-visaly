@@ -79,7 +79,7 @@ def _value(**over):
             "installed_disabled": False, "paired": True,
             "paired_ever": True, "paired_fresh": True,
             "permission_state": "granted", "build_mismatch": False,
-            "paired_build": "bit68-1", "expected_build": "bit68-1"}
+            "paired_build": "bit69-1", "expected_build": "bit69-1"}
     return {**base, **over}
 
 

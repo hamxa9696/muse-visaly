@@ -177,7 +177,7 @@ class SimpleWords(unittest.TestCase):
                      "✓ Your folder is ready.",
                      "Show me the folder",
                      "Pick your Chrome profile",
-                     "Click “Open Manage extensions in my Chrome”",
+                     "Open Manage extensions in my Chrome", "Copy chrome://extensions",
                      "Turn ON “Developer mode”", "Top right corner.",
                      "✓ Done. Developer mode is ON.",
                      "Click “Load unpacked”", "Top left. A window opens.",

@@ -92,7 +92,10 @@ class SetupFlow(unittest.TestCase):
         src = read("web/src/pages/Setup.tsx")
         self.assertIn("Stay here", src)
         self.assertIn("onPointerDownCapture={pauseAdvance}", src)
-        self.assertIn("Locked for now. Finish", src)      # visible locked reason
+        # Bit 69: rows are never locked — future steps stay quiet
+        # and tapping any row opens its help inside that row.
+        self.assertIn("future steps stay quiet", src)
+        self.assertIn("aria-expanded", src)
 
     def test_polling_stops_when_done(self):
         ext = read("web/src/components/ExtensionInstall.tsx")

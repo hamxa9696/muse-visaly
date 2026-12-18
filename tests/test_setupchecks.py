@@ -118,11 +118,11 @@ class SetupChecks(unittest.TestCase):
 
     def test_overview_ui_contract_and_motion(self):
         ui = (ROOT / "web/src/pages/Setup.tsx").read_text("utf-8")
-        for needle in ["SetupWelcome", "DedicatedSetupScreen", "SetupSummary", "DetailsScreen",
+        for needle in ["OneScreenSetup", "SetupRowDetail", "SetupSummary", "DetailsScreen",
                        "/setup/checks", "Proof it is done", "aria-current",
                        "← Back", "Next step", "Auto-advance",
                        "Needs you", "Check again", "motion/react",
-                       "useReducedMotion", "brand-gradient", "ExtensionInstall"]:
+                       "useReducedMotion", "everything on one screen", "ExtensionInstall"]:
             self.assertIn(needle, ui)
         self.assertNotIn("This step is done", ui)  # no manual tick confusion
         ext = (ROOT / "web/src/components/ExtensionInstall.tsx").read_text("utf-8")

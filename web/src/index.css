@@ -237,3 +237,8 @@ textarea, input, select { scroll-margin-bottom: 9rem; }
 summary { min-height: 2.5rem; }
 input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; opacity: .75; }
 @media (pointer: coarse) { .btn { min-height: 2.75rem; } .chip { min-height: 2rem; } }
+
+/* Bit 69 one-screen set-up: solid accent, no gradient or glow in the
+   new set-up UI; quiet rows, one accent moment (the expanded row). */
+.btn-solid { @apply text-white; background: #0f766e; }
+.btn-solid:hover { background: #115e59; }
