@@ -172,14 +172,38 @@ class FreshJourneyTests(unittest.TestCase):
                 self.assertIn("No CV yet", page.inner_text("body"))
                 shot("documents-certificate-only")
 
-                # Upload a CV into its slot and continue to Goals.
-                cv = Path(self.data) / "cv.txt"
-                cv.write_text("Alex Example\nDelivery manager, 6 years.\n",
-                              encoding="utf-8")
+                # Mixed folder against the CV slot (Bit 62): a CV, a
+                # cover letter and a certificate with misleading names
+                # are sorted by content into their own slots.
+                cv = Path(self.data) / "document1.txt"
+                cv.write_text(
+                    "Alex Example\nalex@example.com | London\n"
+                    "Professional Summary\nDelivery manager.\n"
+                    "Work Experience\nSenior Programme Manager, Acme Ltd, "
+                    "London\n2021 - Present\n"
+                    "- Cut reporting time by 24% by automating reports\n"
+                    "Project Manager, Northwind Ltd, Manchester\n"
+                    "2018 - 2021\n- Delivered a migration for 400 users\n"
+                    "Education\nBSc Computer Science\nCore Skills\nDelivery\n",
+                    encoding="utf-8")
+                letter = Path(self.data) / "cv-final.txt"
+                letter.write_text(
+                    "Dear Hiring Manager,\nI am writing to apply for the "
+                    "Programme Manager role. I would welcome the "
+                    "opportunity to discuss my experience.\n"
+                    "Yours sincerely,\nAlex Example\n", encoding="utf-8")
                 page.get_by_label(
-                    "Upload files for Your CV").set_input_files(str(cv))
+                    "Upload files for Your CV").set_input_files(
+                        [str(cv), str(letter)])
                 page.wait_for_selector(
                     "text=Your CV: 1 file received", timeout=15000)
+                page.wait_for_selector(
+                    "text=Cover letters: 1 file received", timeout=15000)
+                body = page.inner_text("body")
+                self.assertIn("sorted", body)
+                self.assertIn("moved out of Your CV", body)
+                self.assertIn("Main CV", body)
+                shot("documents-mixed-sorted")
                 page.get_by_role(
                     "button", name="Continue to Goals").click()
                 page.wait_for_selector("text=Your goals", timeout=20000)
@@ -259,6 +283,21 @@ class FreshJourneyTests(unittest.TestCase):
                 page.wait_for_selector(
                     "text=Your profile could not be built", timeout=15000)
                 self.assertNotIn("TASK_FAILED", page.inner_text("body"))
+                # Sticky footer must not cover the manual textarea
+                # (Bit 62 screenshot): scroll it into view and prove
+                # the boxes do not overlap.
+                area = page.locator("textarea").first
+                area.scroll_into_view_if_needed()
+                page.wait_for_timeout(400)
+                boxes = page.evaluate("""() => {
+                  const t = document.querySelector('textarea')
+                    .getBoundingClientRect();
+                  const f = document.querySelector('.setup-footer')
+                    .getBoundingClientRect();
+                  return {tBottom: t.bottom, fTop: f.top,
+                          vh: window.innerHeight}; }""")
+                self.assertLessEqual(boxes["tBottom"], boxes["fTop"] + 1)
+                shot("profile-error-textarea-clear")
                 page.locator("textarea").first.fill(
                     "Delivery manager at a software agency, 2021 to now.\n"
                     "Led a team of six and shipped 30 products.")
@@ -302,13 +341,13 @@ class FreshJourneyTests(unittest.TestCase):
             "chosen_profile": {"directory": "Profile 2", "name": "You"},
             "needs_profile_choice": False, "developer_mode": True,
             "paired": False, "paired_ever": True, "paired_fresh": False,
-            "paired_at": "2026-12-01T00:00:00Z", "paired_build": "bit60-1",
+            "paired_at": "2026-12-01T00:00:00Z", "paired_build": "bit62-1",
             "permission_state": None, "system": "mac", "store_url": None,
             "staged_folder": "/tmp/Visaly-extension", "chrome_found": True,
             "honest_limit": "", "folder_ready": True,
             "folder_name": "Visaly-extension", "folder_where": "Downloads",
-            "expected_build": "bit60-1", "seen_build": "bit60-1",
-            "server_build": "bit60-1", "build_mismatch": False,
+            "expected_build": "bit62-1", "seen_build": "bit62-1",
+            "server_build": "bit62-1", "build_mismatch": False,
             "repair_needed": False, "staged_builds": [],
             "guide": {"current": "pair", "complete": False, "steps": []},
             "pairing": {"port": PORT, "code": test_code},
@@ -375,7 +414,7 @@ class FreshJourneyTests(unittest.TestCase):
                           : {ok:false, tone:'failure', title:'That code did not work.', detail:'', next:'Copy again.'});
                       } else {
                         cb({paired: window.__paired, reachable: window.__paired,
-                            port: 8765, build: 'bit60-1',
+                            port: 8765, build: 'bit62-1',
                             serverLabel: window.__paired ? 'Visaly is answering.' : 'No code saved yet.',
                             permission: {state:'not-asked', https:false, tabs:false,
                               canAutoFill:false, label:'Allow is not on yet.', detail:''},

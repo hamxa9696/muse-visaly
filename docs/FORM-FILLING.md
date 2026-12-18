@@ -1397,3 +1397,21 @@ inferred; licences are asked per relevant country. Corrections recompute
 dependents and retract stale confirmations; overrides win permanently.
 `ja infer status|record|confirm|override`, `/api/setup/inference`, and
 simple cards on the set-up page.
+
+## Survival reporting (Bit 62)
+
+A later step filled by the survival watcher (the candidate pressed Next;
+no fresh fill command) is reported to Visaly through
+`POST /api/filler/survival` and merged by the same `record_result` path
+as an explicit fill (Bit 61 union): filled labels union, parked labels
+drop once filled, attached/needs-CV/declaration/validation facts merge
+across steps instead of being erased by a step without them. Label
+level only — never answer words, never a declaration/signature/
+assessment as filled (filtered in fill.js and again server-side).
+Reports are deduped in the page; if Visaly is unreachable the outcome
+queues merged and retries with backoff on watcher ticks, bounded at 30
+tries, and filling never waits on it. Build bit62-1. Proof:
+`tests/test_helper_survival.py` (multi-step survival into session/trust,
+idempotent repeats, candidate-only filtering, unknown app/token
+refused) plus the bench/zoo/render/extension gates. Limits: fixture/
+Chromium proof; the candidate's live multi-step retest is still owed.

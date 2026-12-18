@@ -5,7 +5,8 @@ import { api } from "./api";
 
 export const READABLE = [".pdf", ".docx", ".txt", ".md"];
 export type Picked = { file: File; folder: string };
-export type Sent = { added: string[]; same: string[]; skipped: string[]; failed: string[]; warnings: string[] };
+export type Sorted = { name: string; kind: string; label: string; confidence?: number; reasons?: string[] };
+export type Sent = { added: string[]; same: string[]; skipped: string[]; failed: string[]; warnings: string[]; sorted: Sorted[] };
 
 const readable = (name: string) => READABLE.some((s) => name.toLowerCase().endsWith(s));
 const hidden = (name: string) => name.startsWith(".") || name.startsWith("~$") || name === "Thumbs.db";
@@ -53,15 +54,16 @@ export async function fromDrop(data: DataTransfer): Promise<Picked[]> {
 
 /** Send each readable file to Visaly; say what was added, already there, or left out. */
 export async function send(picked: Picked[], status: (text: string) => void): Promise<Sent> {
-  const sent: Sent = { added: [], same: [], skipped: [], failed: [], warnings: [] };
+  const sent: Sent = { added: [], same: [], skipped: [], failed: [], warnings: [], sorted: [] };
   const usable = picked.filter((p) => !hidden(p.file.name));
   for (const [i, { file, folder }] of usable.entries()) {
     if (!readable(file.name)) { sent.skipped.push(file.name); continue; }
     status(`Reading ${file.name} (${i + 1} of ${usable.length})…`);
     try {
-      const r = await api<{ name: string; warning?: string; same?: boolean }>("/documents", { name: file.name, folder, data: await dataUrl(file) });
+      const r = await api<{ name: string; warning?: string; same?: boolean; kind?: string; label?: string; confidence?: number; reasons?: string[] }>("/documents", { name: file.name, folder, data: await dataUrl(file) });
       if (r.same) sent.same.push(file.name);
-      else sent.added.push(r.name);
+      else { sent.added.push(r.name);
+        if (r.kind) sent.sorted.push({ name: r.name, kind: r.kind, label: r.label ?? r.kind, confidence: r.confidence, reasons: r.reasons }); }
       if (r.warning) sent.warnings.push(`${file.name}: ${r.warning}`);
     } catch (e) { sent.failed.push(`${file.name}: ${(e as Error).message}`); }
   }
@@ -75,5 +77,9 @@ export function summary(s: Sent): string {
   if (s.same.length) parts.push(`${s.same.length} already here`);
   if (s.skipped.length) parts.push(`${s.skipped.length} left out (Visaly reads PDF, Word, text and Markdown; save images of certificates as PDF)`);
   if (s.failed.length) parts.push(`${s.failed.length} could not be read`);
+  const kinds = new Map<string, number>();
+  for (const item of s.sorted) kinds.set(item.label, (kinds.get(item.label) ?? 0) + 1);
+  if (kinds.size) parts.push("sorted by what each file says: " +
+    [...kinds].map(([label, n]) => `${n} ${label}`).join(", "));
   return parts.join(", ") + ".";
 }

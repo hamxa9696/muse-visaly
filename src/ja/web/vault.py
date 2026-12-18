@@ -10,7 +10,6 @@ Run as `python -m ja.web.vault --rebuild` by the dashboard's task worker.
 
 import base64
 import json
-import re
 import shutil
 import sys
 import uuid
@@ -19,7 +18,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import onboard
+from .. import docclass, onboard
 from . import state
 
 NOTES = "candidate-interview-notes.txt"  # the candidate's own answers: read first by the build
@@ -29,8 +28,9 @@ KINDS = (
     ("letter", r"letter|\bcl\b"),
     ("certificate", r"certif|coursera|alison|udemy|edx|diploma|degree|transcript|award|licen[cs]e"),
 )
-LABELS = {"cv": "CV", "letter": "Cover letter", "certificate": "Certificate",
-          "linkedin": "LinkedIn profile", "notes": "Your answers", "other": "Other"}
+LABELS = docclass.LABELS
+KINDS_FILE = "kinds.json"  # document name -> the kind the candidate chose (override)
+PRIMARY_FILE = "primary-cv.json"  # {"name": ...} the CV Visaly leads with
 
 
 def _sources():
@@ -53,28 +53,61 @@ def _folders():
         if isinstance(data, dict) else {}
 
 
+def _overrides():
+    try:
+        data = json.loads((_sources().parent / KINDS_FILE).read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): v for k, v in data.items() if v in docclass.KINDS} \
+        if isinstance(data, dict) else {}
+
+
+def _primary_choice():
+    try:
+        data = json.loads((_sources().parent / PRIMARY_FILE).read_text("utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("name") or "") if isinstance(data, dict) else ""
+
+
+def classify(name, text):
+    """Content-first kind (Bit 62): what the document says outranks its
+    name and the slot/folder it was given in. A candidate override wins."""
+    override = _overrides().get(name)
+    result = docclass.classify(name, text, _folders().get(name) or "")
+    if override:
+        return {**result, "kind": override, "confidence": 1.0,
+                "reasons": ["you chose this"], "override": True}
+    return {**result, "override": False}
+
+
 def kind_of(name, text):
-    """What a document is, from its name, the folder it came from, and its first words."""
-    folder = _folders().get(name) or ""
-    kind = _kind(name, text)
-    if kind == "other" and folder:
-        kind = _kind(f"{folder}/{name}", text)
-    return kind
+    return classify(name, text)["kind"]
 
 
 def _kind(name, text):
-    if name.startswith("candidate-interview"):
-        return "notes"
-    low = name.casefold()
-    for kind, pattern in KINDS:
-        if re.search(pattern, low):
-            return kind
-    head = text[:600].casefold()
-    if re.search(r"certificate|has successfully completed|certifies that", head):
-        return "certificate"
-    if re.search(r"dear (hiring|sir|madam)|yours sincerely|kind regards", text[:3000].casefold()):
-        return "letter"
-    return "other"
+    return docclass.classify(name, text)["kind"]
+
+
+def set_kind(name, kind=None, primary=False):
+    """The candidate corrects the sorting, or picks the main CV.
+    Stored beside the documents; content sorting never overwrites it."""
+    name = _clean_name(name)
+    if not (_sources() / name).is_file() and not (_sources().parent / f"{name}.txt").is_file():
+        raise ValueError("No such document.")
+    if kind is not None:
+        if kind not in docclass.KINDS:
+            raise ValueError("Choose CV, cover letter, certificate or other.")
+        known = _overrides()
+        known[name] = kind
+        path = _sources().parent / KINDS_FILE
+        path.write_text(json.dumps(known, ensure_ascii=False, indent=1), "utf-8")
+        path.chmod(0o600)
+    if primary:
+        path = _sources().parent / PRIMARY_FILE
+        path.write_text(json.dumps({"name": name}), "utf-8")
+        path.chmod(0o600)
+    return documents()
 
 
 def _kb():
@@ -118,17 +151,50 @@ def documents():
         original = sources / name
         text = text_file.read_text("utf-8", errors="replace")
         added = (original if original.is_file() else text_file).stat().st_mtime
-        kind = kind_of(name, text)
+        found = classify(name, text)
+        kind = found["kind"]
+        import hashlib as _hashlib  # noqa: PLC0415
         rows.append({
             "name": name, "kind": kind, "label": LABELS[kind], "characters": len(text.strip()),
             "added": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(added)),
             "readable": len(text.strip()) >= 80, "has_file": original.is_file(),
             "new": added > built, "cited": name in cited,
             "preview": " ".join(text.split())[:240], "folder": _folders().get(name),
+            "confidence": found["confidence"], "reasons": found["reasons"],
+            "override": found["override"],
+            "digest": _hashlib.sha256(" ".join(text.split()).casefold().encode()).hexdigest()[:16]
+            if text.strip() else "",
+            "version": docclass.cv_version_score(name, text, added) if kind == "cv" else None,
         })
+    # duplicates: identical readable text under different names
+    seen = {}
+    for row in sorted(rows, key=lambda r: (
+            -(r["version"] or {}).get("score", 0) if r["version"] else 0,
+            r["name"].casefold())):
+        row["duplicate_of"] = seen.get(row["digest"]) if row["digest"] else None
+        if row["digest"] and row["digest"] not in seen:
+            seen[row["digest"]] = row["name"]
+    # several CVs: recommend the most current readable one; ask when close
+    cvs = [r for r in rows if r["kind"] == "cv" and r["readable"]
+           and not r["duplicate_of"]]
+    cvs.sort(key=lambda r: -(r["version"] or {}).get("score", 0))
+    chosen = _primary_choice()
+    primary = chosen if any(r["name"] == chosen and r["kind"] == "cv"
+                            for r in rows) else \
+        (cvs[0]["name"] if cvs else "")
+    close = len(cvs) > 1 and not chosen and \
+        (cvs[0]["version"]["score"] - cvs[1]["version"]["score"]) < 6
+    for row in rows:
+        row["primary_cv"] = bool(primary) and row["name"] == primary
     rows.sort(key=lambda r: (list(LABELS).index(r["kind"]), r["name"].casefold()))
+    counts = {}
+    for row in rows:
+        counts[row["kind"]] = counts.get(row["kind"], 0) + 1
     return {"documents": rows, "pending": sum(r["new"] for r in rows),
-            "supported": sorted(onboard.SUPPORTED)}
+            "supported": sorted(onboard.SUPPORTED), "counts": counts,
+            "primary_cv": primary or None,
+            "cv_choice_needed": bool(close),
+            "cv_candidates": [r["name"] for r in cvs[:4]]}
 
 
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul",
@@ -213,7 +279,11 @@ def upload(name, data, folder=None):
         path = _sources().parent / FOLDERS
         path.write_text(json.dumps(known, ensure_ascii=False, indent=1), "utf-8")
         path.chmod(0o600)
+    found = classify(name, content)
     return {"name": name, "characters": len(content),
+            "kind": found["kind"], "label": LABELS[found["kind"]],
+            "confidence": found["confidence"], "reasons": found["reasons"],
+            "given_folder": folder or None,
             "warning": None if len(content) >= 80 else
             "Almost no text could be read: a scanned image? Visaly can only use text it can read."}
 

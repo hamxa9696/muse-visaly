@@ -54,7 +54,7 @@ HOMES = {"window", "extension"}  # + the packaged extension in the candidate's o
 # running after an update) is named plainly instead of failing as a generic
 # "something went wrong". Bump both together: here, extension/service-worker.js,
 # extension/build.py and extension/manifest.json.
-EXTENSION_BUILD = "bit60-1"
+EXTENSION_BUILD = "bit62-1"
 PAIRING_PROTOCOL = 2
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
@@ -94,7 +94,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const tab = sender.tab && sender.tab.id;
   // Allowlist (Bit 27): the relay carries the helper's pass, so it must never
   // be usable as a general bridge to Visaly's API (no "/../settings/...").
-  const allowed = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/.test(message.path || "")
+  const allowed = /^[/](pending|panel|done|hello|sent|typed|seen|trace|survival)([/?]|$)/.test(message.path || "")
     || /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/.test(message.path || "");
   if (message.op === "call" && sender.id === chrome.runtime.id && allowed) {
     const more = message.body === undefined ? {} : {method: "POST", body: JSON.stringify(message.body),
@@ -1514,6 +1514,55 @@ def done(app_id, result, given):
     return True
 
 
+def survival(app_id, result, given):
+    """From the survival watcher (Bit 62): a later step the candidate moved
+    to was filled in the page with no fresh fill command, so /done (which
+    rightly refuses a second, different result for a finished opening)
+    never heard about it and the session/trust check lagged the page.
+    This reports that step through the same record_result merge: label
+    level only, idempotent (record_result unions filled and drops parked
+    once filled), and only for a form Visaly handed over or is filling.
+    Nothing here can submit, tick a declaration, or store an answer."""
+    if not known(given) or not APP_ID.fullmatch(str(app_id)) \
+            or not isinstance(result, dict):
+        return False
+    folder = state.folder()
+    current = fillsession.get(folder, app_id)
+    if current is None or current["state"] not in (
+            "filling", "verifying", "done", "parked"):
+        return False
+    with _lock:
+        ours = app_id in _slots or app_id in _signin or app_id in _followed \
+            or app_id in _handed()
+    if not ours and current["state"] not in ("done", "parked"):
+        return False  # not a form this helper was handed
+    clean = {"ok": True, "survival": True,
+             "filled_labels": [str(x)[:300] for x in result.get("filled_labels") or []
+                               if isinstance(x, str)][:200],
+             "left": [str(x)[:300] for x in result.get("left") or []
+                      if isinstance(x, str)][:100],
+             "reasons": {str(k)[:300]: str(v)[:300]
+                         for k, v in list((result.get("reasons") or {}).items())[:100]}
+             if isinstance(result.get("reasons"), dict) else {},
+             "host": str(result.get("host") or "")[:120]}
+    for name in ("attached", "declarations", "validation", "guided"):
+        if isinstance(result.get(name), list):
+            clean[name] = result[name][:20]
+    if result.get("needs_cv") is not None:
+        clean["needs_cv"] = bool(result["needs_cv"])
+    if isinstance(result.get("ledger"), dict):
+        clean["ledger"] = result["ledger"]
+    if isinstance(result.get("inventories"), dict):
+        clean["inventories"] = result["inventories"]
+    if isinstance(result.get("steps"), dict):
+        clean["steps"] = result["steps"]
+    if result.get("account_confirmed"):
+        clean["account_confirmed"] = True
+    fillsession.record_result(folder, app_id, clean)
+    _remember_guided(clean)
+    return True
+
+
 def _remember_guided(result):
     """Bit 13 learning: a guided box the candidate filled and Visaly
     verified leaves a structure fingerprint (shape only, no label/value);
@@ -1561,7 +1610,8 @@ TRACE_STAGES = {
     "more-read-list", "more-read-list-done", "more-reply", "open",
     "operated", "pick", "pick-none", "refill", "refilled", "shape",
     "shape-above", "shape-box", "shape-failed", "shape-host", "step",
-    "survival-reconnected", "survival-refill", "survival-route",
+    "survival-reconnected", "survival-refill", "survival-report",
+    "survival-route",
     "survival-stop", "timing", "upload", "upload-none",
 }
 

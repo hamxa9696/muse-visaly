@@ -318,7 +318,17 @@ def record_result(folder, app_id, result):
             result.get("gate") if result.get("gate") in REASONS else "signin")
         session, _told = wait_for_candidate(folder, app_id, kind)
         return session
-    filled = result.get("filled_labels") or []
+    # Candidate-only boxes are never "filled" by Visaly (Bit 62, defence in
+    # depth behind fill.js): a declaration/signature/assessment/secret label
+    # arriving in filled_labels is dropped, never recorded or trusted.
+    candidate_only = re.compile(
+        r"signature|sign here|assessment|password|passcode|\botp\b|"
+        r"verification code|captcha", re.IGNORECASE)
+    def _filled_label(label):
+        label = str(label)[:300]
+        return label if label and not candidate_only.search(label) \
+            and not trustcheck.is_declaration(label) else None
+    filled = [x for x in (_filled_label(x) for x in (result.get("filled_labels") or [])) if x]
     parked = [{"label": str(label)[:300],
                "reason": str((result.get("reasons") or {}).get(label) or "")[:300]}
               for label in (result.get("left") or [])][:100]
@@ -342,8 +352,8 @@ def record_result(folder, app_id, result):
     # and leaves step 1's parked labels blocking trust forever.
     prior = get(folder, app_id) or {}
     merged_filled = list(dict.fromkeys(
-        [str(x)[:300] for x in (prior.get("filled") or [])]
-        + [str(x)[:300] for x in filled]))
+        [x for x in (_filled_label(x) for x in (prior.get("filled") or [])) if x]
+        + filled))
     filled_set = set(merged_filled)
     parked = [p for p in parked if p["label"] not in filled_set]
     seen_parked = {p["label"] for p in parked}
@@ -378,23 +388,55 @@ def record_result(folder, app_id, result):
     # validation. Kept with the step graph (labels only, no answers).
     if graph is not None or result.get("declarations") or result.get("attached"):
         graph = graph or steps_mod.new_graph()
+        # Merge with earlier steps (Bit 62): a later step with no file box
+        # or no declaration must not erase step 1's attached CV, needs-CV
+        # or declaration facts; only a CV actually attached clears needs_cv.
+        prior_facts = ((prior.get("steps") or {}).get("trust") or {})
         facts = {}
-        if isinstance(result.get("attached"), list):
-            facts["attached"] = [str(a)[:40] for a in result["attached"]][:10]
-        if result.get("needs_cv") is not None:
-            facts["needs_cv"] = bool(result["needs_cv"])
+        attached = list(dict.fromkeys(
+            [str(a)[:40] for a in (prior_facts.get("attached") or [])]
+            + ([str(a)[:40] for a in result["attached"]]
+               if isinstance(result.get("attached"), list) else [])))[:10]
+        if attached or isinstance(result.get("attached"), list):
+            facts["attached"] = attached
+        if "CV" in attached:
+            facts["needs_cv"] = False
+        elif result.get("needs_cv") is not None:
+            facts["needs_cv"] = bool(result["needs_cv"]) or bool(prior_facts.get("needs_cv"))
+        elif "needs_cv" in prior_facts:
+            facts["needs_cv"] = bool(prior_facts["needs_cv"])
+        declarations = {}
+        for d in (prior_facts.get("declarations") or []):
+            if isinstance(d, dict) and d.get("label"):
+                declarations[str(d["label"])[:300]] = {
+                    "label": str(d["label"])[:300], "ticked": bool(d.get("ticked")),
+                    "ticked_by": str(d.get("ticked_by") or "")[:30],
+                    "required": d.get("required") is not False}
         if isinstance(result.get("declarations"), list):
-            facts["declarations"] = [
-                {"label": str(d.get("label") or "")[:300],
-                 "ticked": bool(d.get("ticked")),
-                 "ticked_by": str(d.get("ticked_by") or "")[:30],
-                 "required": d.get("required") is not False}
-                for d in result["declarations"] if isinstance(d, dict)][:20]
+            for d in result["declarations"]:
+                if isinstance(d, dict) and d.get("label"):
+                    declarations[str(d["label"])[:300]] = {
+                        "label": str(d["label"])[:300],
+                        "ticked": bool(d.get("ticked")),
+                        "ticked_by": str(d.get("ticked_by") or "")[:30],
+                        "required": d.get("required") is not False}
+        if declarations:
+            facts["declarations"] = list(declarations.values())[:20]
+        validation = {}
+        for v in (prior_facts.get("validation") or []):
+            if isinstance(v, dict) and v.get("label") \
+                    and str(v["label"])[:300] not in filled_set:
+                validation[str(v["label"])[:300]] = {
+                    "label": str(v["label"])[:300],
+                    "message": str(v.get("message") or "")[:300]}
         if isinstance(result.get("validation"), list):
-            facts["validation"] = [
-                {"label": str(v.get("label") or "")[:300],
-                 "message": str(v.get("message") or "")[:300]}
-                for v in result["validation"] if isinstance(v, dict)][:20]
+            for v in result["validation"]:
+                if isinstance(v, dict) and v.get("label"):
+                    validation[str(v["label"])[:300]] = {
+                        "label": str(v["label"])[:300],
+                        "message": str(v.get("message") or "")[:300]}
+        if validation or isinstance(result.get("validation"), list):
+            facts["validation"] = list(validation.values())[:20]
         if facts:
             graph["trust"] = {**(graph.get("trust") or {}), **facts}
             fields["steps_json"] = json.dumps(graph, ensure_ascii=False)[:30000]

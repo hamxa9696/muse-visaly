@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 import threading
+import time
 import unicodedata
 from pathlib import Path
 
@@ -27,7 +28,9 @@ from . import state
 
 FAMILIES = ("project_delivery", "business_development_sales")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-_build = {"state": "idle", "error": None}
+_build = {"state": "idle", "error": None, "stage": None, "started": None,
+          "host": None, "attempt": None, "documents": None}
+_cancel = threading.Event()
 _lock = threading.Lock()
 
 
@@ -94,7 +97,9 @@ def chosen_writer(folder):
 def status():
     candidate, folder = current()
     out = {"system": "windows" if keystore.windows() else "mac" if mail.mailapp_available()
-           else "other", "writers": writers(), "writer_details": writer_details(), "build": dict(_build),
+           else "other", "writers": writers(), "writer_details": writer_details(),
+           "build": {**_build, "elapsed": round(time.time() - _build["started"])
+                     if _build.get("started") and _build["state"] == "running" else None},
            "writer": None}
     if not folder:
         return {**out, "started": False, "done": False, "step": "start"}
@@ -472,22 +477,52 @@ def build_profile(*, runner=threading.Thread, invoker=None):
     with _lock:
         if _build["state"] == "running":
             return status()
-        _build.update(state="running", error=None)
+        _cancel.clear()
+        _build.update(state="running", error=None, stage="reading-documents",
+                      started=time.time(), host=host, attempt=None,
+                      documents=None)
+
+    def progress(stage, **detail):
+        with _lock:
+            if _build["state"] == "running":
+                _build.update(stage=stage,
+                              attempt=detail.get("attempt", _build.get("attempt")),
+                              documents=detail.get("documents", _build.get("documents")))
 
     def work():
         try:
             kwargs = {"invoker": invoker} if invoker else {}
-            staged = onboard.compile_and_stage(folder, host=host, **kwargs)
+            staged = onboard.compile_and_stage(
+                folder, host=host, progress=progress,
+                cancelled=_cancel.is_set, **kwargs)
+            if _cancel.is_set():
+                _build.update(state="error", stage=None,
+                              error="Profile building was cancelled. "
+                                    "Nothing was changed — build again when ready.")
+                return
             _write(folder / "onboarding" / "staged.json", {"digest": staged["digest"]})
-            _build.update(state="done", error=None)
+            _build.update(state="done", error=None, stage=None)
         except Exception as error:  # noqa: BLE001 - shown to the candidate, who can try again
-            _build.update(state="error", error=_plain(error))
+            _build.update(state="error", stage=None, error=_plain(error))
 
     try:
         runner(target=work, daemon=True).start()
     except Exception as error:  # noqa: BLE001 - thread could not start:
         with _lock:  # never leave the build claiming "running" for ever
             _build.update(state="error", error=_plain(error))
+    return status()
+
+
+def cancel_build():
+    """Stop waiting for the writer (Bit 62): the current call is left to
+    time out on its own bounded clock, its result is discarded, and the
+    screen returns to Build/Try again at once."""
+    _cancel.set()
+    with _lock:
+        if _build["state"] == "running":
+            _build.update(state="error", stage=None,
+                          error="Profile building was cancelled. "
+                                "Nothing was changed — build again when ready.")
     return status()
 
 

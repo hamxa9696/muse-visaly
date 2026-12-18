@@ -3070,6 +3070,92 @@ globalThis.visalyFill = async (data) => {
       next: nextWords(blocked)
     });
   };
+  var survivalSent = '', survivalPending = null, survivalTries = 0;
+  var survivalNextTry = 0, survivalSending = false;
+  var filledLabelsOf = function (out, left, reasons) {
+    return ((out && out.seen) || []).filter(function (x) {
+      return !x.left && (left || []).indexOf(x.label) < 0 &&
+        !(reasons || {})[x.label] && !declarationKind(x.label) &&
+        !neverField(x.label, x);
+    }).map(function (x) { return x.label; })
+      .filter(function (n, i, all) { return all.indexOf(n) === i; });
+  };
+  var flushSurvival = async function () {
+    if (!survivalPending || survivalSending || Date.now() < survivalNextTry) { return; }
+    survivalSending = true;
+    var sending = survivalPending;
+    try {
+      var reply = await ask('/survival', {app: data.app, result: sending}, 5);
+      if (reply && reply.ok) {
+        if (survivalPending === sending) { survivalPending = null; }
+        survivalTries = 0; survivalNextTry = 0;
+        trace('survival-report', sending.filled_labels.length + ' filled ' +
+          sending.left.length + ' left');
+      } else {
+        survivalTries += 1;
+        if (survivalTries >= 30) {  // bounded: plain degrade, never a loop
+          survivalPending = null; survivalTries = 0;
+          trace('survival-report', 'gave up after 30 tries');
+        } else {
+          survivalNextTry = Date.now() +
+            Math.min(60000, 5000 * Math.pow(2, Math.min(survivalTries, 4)));
+        }
+      }
+    } catch (error) { /* ask() already resolves null; filling goes on */ }
+    survivalSending = false;
+  };
+  var tellSurvival = function (part) {
+    if (!data.app || !part) { return; }
+    var filled = (part.filled_labels || []).filter(function (n) {
+      return n && !declarationKind(n) && !neverField(n);
+    });
+    var left = (part.left || []).filter(function (n) {
+      return n && filled.indexOf(n) < 0;
+    });
+    var declarations = declarationsNow();
+    var result = {ok: true, survival: true, filled_labels: filled,
+      left: left, reasons: part.reasons || {}, host: location.hostname,
+      steps: stepGraph};
+    if ((part.attached || []).length) { result.attached = part.attached; }
+    if (part.needs_cv !== undefined && part.needs_cv !== null) {
+      result.needs_cv = !!part.needs_cv;
+    }
+    if (declarations.length) { result.declarations = declarations; }
+    if (part.ledger) { result.ledger = part.ledger; }
+    if (part.inventories) { result.inventories = part.inventories; }
+    if (part.validation) { result.validation = part.validation; }
+    if (part.guided) { result.guided = part.guided; }
+    if (part.account_confirmed) { result.account_confirmed = true; }
+    var key = JSON.stringify([filled.slice().sort(), left.slice().sort(),
+      result.attached || [], result.needs_cv === undefined ? '' : result.needs_cv,
+      declarations.map(function (d) { return d.label + ':' + d.ticked; }),
+      (stepGraph.stale || []), (stepGraph.review || {}).mismatched || [],
+      (part.guided || []).map(function (g) { return g.label + ':' + g.ok; })]);
+    if (key === survivalSent && !survivalPending) { return; }  // same tick again
+    survivalSent = key;
+    if (survivalPending) {  // merge into the queued outcome, never lose a label
+      var old = survivalPending;
+      result.filled_labels = old.filled_labels.concat(filled)
+        .filter(function (n, i, all) { return all.indexOf(n) === i; });
+      result.left = old.left.concat(left).filter(function (n, i, all) {
+        return all.indexOf(n) === i && result.filled_labels.indexOf(n) < 0;
+      });
+      result.reasons = Object.assign({}, old.reasons, result.reasons);
+      result.attached = (old.attached || []).concat(result.attached || [])
+        .filter(function (n, i, all) { return all.indexOf(n) === i; });
+      if (!result.attached.length) { delete result.attached; }
+      if (old.needs_cv && result.attached && result.attached.indexOf('CV') < 0) {
+        result.needs_cv = true;
+      }
+      if (!result.declarations && old.declarations) {
+        result.declarations = old.declarations;
+      }
+      if (!result.ledger && old.ledger) { result.ledger = old.ledger; }
+      if (!result.guided && old.guided) { result.guided = old.guided; }
+    }
+    survivalPending = result;
+    flushSurvival();
+  };
   var restBusy = false;
   var fillRest = async function () {
     if (restBusy) { return; }
@@ -3086,6 +3172,9 @@ globalThis.visalyFill = async (data) => {
       var out = {filled: 0, left: [], reasons: {}};
       await refill(list.filter(function (f) { return empty(f); }), out);
       trace('fill-rest-done', out.filled + ' left ' + out.left.length);
+      tellSurvival({filled_labels: filledLabelsOf(out, out.left, out.reasons),
+        left: out.left, reasons: out.reasons, attached: out.attached,
+        ledger: out.ledger, inventories: out.inventories});
       report(out.filled, [], out.left, out.reasons, {more: true});
     } catch (e) {
       trace('fill-rest-failed', String(e).slice(0, 200));
@@ -3151,6 +3240,8 @@ globalThis.visalyFill = async (data) => {
   var giveUp = function (u) {
     u.tries = 4;
     lost.push(u.doc.kind === 'cv' ? 'CV' : 'cover letter');
+    tellSurvival({filled_labels: [], left: [], reasons: {},
+      needs_cv: u.doc.kind === 'cv'});
     note([lost.length > 1 ? 'Attach your CV and cover letter yourself' : 'Attach your ' + lost[0] + ' yourself',
       'The page did not take the file Visaly attached. Press Attach beside it and choose the file Visaly made: ' +
         'it is in the application\u2019s folder, open from the Application desk.'], 'warn',
@@ -3811,6 +3902,10 @@ globalThis.visalyFill = async (data) => {
       if (again.left.indexOf(n) < 0) { delete out.reasons[n]; }
     });
     out.filled += again.filled;
+    out.seen = (out.seen || []).concat(again.seen || []);
+    out.attached = (out.attached || []).concat(again.attached || []);
+    if (again.ledger) { out.ledger = again.ledger; }
+    if (again.inventories) { out.inventories = again.inventories; }
     return again;
   };
   var unread = function (out) {
@@ -4442,12 +4537,9 @@ globalThis.visalyFill = async (data) => {
       }
     }
     report(0, [], leftNames, reasons || {}, {more: true});
-    if (data.app) {
-      ask('/done', {app: data.app, result: {ok: !leftNames.length,
-        filled_labels: [], left: leftNames, reasons: reasons || {},
-        ledger: lastLedger, guided: guidedResults,
-        account_confirmed: accountConfirmed, host: location.hostname}});
-    }
+    tellSurvival({filled_labels: [], left: leftNames, reasons: reasons || {},
+      ledger: lastLedger, guided: guidedResults,
+      account_confirmed: accountConfirmed});
   };
   var finalCheck = async function (list, out) {
     var off = function () {
@@ -4627,6 +4719,7 @@ globalThis.visalyFill = async (data) => {
       }
       await heartbeat();
       if (claimedByOther) { return; }  // another tab owns this form now
+      flushSurvival();  // a queued step report retries here, bounded
       declineCookies();  // a banner that reappears after login or a step
       dismissOverlays();
       var now = marks(inspect());
@@ -4647,7 +4740,16 @@ globalThis.visalyFill = async (data) => {
         trace('survival-refill', String(f.label || '').slice(0, 60));
       });
       holdUploads();
+      var emptyBeforeMend = {};
+      now.forEach(function (f) { if (empty(f)) { emptyBeforeMend[f.label] = true; } });
       await mendProfile(now);
+      var mendedLabels = now.filter(function (f) {
+        return emptyBeforeMend[f.label] && !empty(f) && f.type !== 'file' &&
+          f.type !== 'password' && !declarationKind(f.label) && !neverField(f.label, f);
+      }).map(function (f) { return f.label; });
+      if (mendedLabels.length) {
+        tellSurvival({filled_labels: mendedLabels, left: [], reasons: {}});
+      }
       if (waiting.length && Date.now() - (later.askedAt || 0) > 15000) {
         later.askedAt = Date.now();
         var open = waiting.filter(function (f) { return byId(f.type === 'radio' ? f.id + ':0' : f.id) && empty(f); });
@@ -4658,6 +4760,11 @@ globalThis.visalyFill = async (data) => {
           var got = await refill(open, mine);
           if (!reply || reply.busy) { waiting = got.missed.filter(function (f) { return !f.tried; }); }
           if (reply && reply.busy && waiting.length && !mine.filled) { waitNote(waiting.length, got.left, got.reasons); }
+          if (mine.filled || got.left.length) {
+            tellSurvival({filled_labels: filledLabelsOf(got, got.left, got.reasons),
+              left: got.left, reasons: got.reasons, attached: got.attached,
+              ledger: got.ledger, inventories: got.inventories});
+          }
           if (mine.filled) {
             report(mine.filled, [], got.left, got.reasons, {more: true, waiting: reply && reply.busy ? waiting.length : 0});
           }
@@ -4715,6 +4822,7 @@ globalThis.visalyFill = async (data) => {
           if (!here[m]) { delete handled[m]; }
         });
         recordStep(now, {left: []});
+        tellSurvival({filled_labels: [], left: [], reasons: {}});
         note(['An earlier answer changed.',
           'Later steps were filled for the old answer, so Visaly will check ' +
           'them again as you go through.'], 'warn', {next: nextWords()});
@@ -4738,6 +4846,16 @@ globalThis.visalyFill = async (data) => {
               error.slice(0, 140);
           }
         });
+        var mendedNow = refusedNow.filter(function (f) {
+          var el = byId(f.id);
+          return el && !empty(f) && !errorOf(el, f.label) &&
+            !declarationKind(f.label) && !neverField(f.label, f);
+        }).map(function (f) { return f.label; });
+        tellSurvival({filled_labels: mendedNow, left: outNow.left,
+          reasons: outNow.reasons,
+          validation: outNow.left.map(function (n) {
+            return {label: n, message: outNow.reasons[n] || ''};
+          })});
         if (outNow.left.length) {
           report(0, [], outNow.left, outNow.reasons, {more: true});
         }
@@ -4755,6 +4873,7 @@ globalThis.visalyFill = async (data) => {
             ask('/seen', {app: data.app, url: location.href, steps: stepGraph,
                           fields: []});
           }
+          tellSurvival({filled_labels: [], left: sweep.mismatched, reasons: {}});
           report(0, [], sweep.mismatched, {}, {more: true});
         }
         return;
@@ -4770,6 +4889,10 @@ globalThis.visalyFill = async (data) => {
       if (!fresh.length) { return; }
       var next = await step(fresh, false);
       recordStep(now, next);
+      tellSurvival({filled_labels: filledLabelsOf(next, next.left, next.reasons),
+        left: next.left, reasons: next.reasons, attached: next.attached,
+        needs_cv: next.needsCv && next.attached.indexOf('CV') < 0 ? true : undefined,
+        ledger: next.ledger, inventories: next.inventories});
       if (next.filled || next.attached.length || next.left.length) {
         report(next.filled, next.attached, next.left, next.reasons, {more: true, waiting: next.waiting});
       }

@@ -6,14 +6,16 @@ import shutil
 import zipfile
 from pathlib import Path
 
-from . import hosts, policy, workflow
+from . import docclass, hosts, policy, workflow
 from .db import transaction
 from .inputs import compile_profile, language_levels, text
 from .market import skill_root
 
 SUPPORTED = {".pdf", ".docx", ".txt", ".md"}
 PER_SOURCE_CHARS = 12_000
-TOTAL_CHARS = 80_000
+TOTAL_CHARS = 56_000
+PER_KIND_CHARS = {"cv": 12_000, "letter": 4_000, "certificate": 2_500,
+                  "linkedin": 6_000, "notes": 6_000, "other": 4_000}
 ANSWERS_FILE = "onboarding-answers.json"
 REQUIRED_ANSWERS = ("name", "email", "city", "languages", "target_countries", "role_families")
 SCHEDULE_KEYS = {"daily_at", "slots", "max_per_day", "per_slot"}
@@ -228,16 +230,51 @@ def compile_payload(folder: Path) -> dict:
             "Save your goals and answers first (countries, roles, "
             "languages), then build your profile.")
     sources, budget = {}, TOTAL_CHARS
-    extracted_files = sorted(target.parent.glob("*.txt"), key=source_priority)
+    # Content-sorted order (Bit 62): the chosen/latest CV first, then
+    # other CVs, letters, certificates, the rest — whatever slot or
+    # folder each file arrived in.
+    try:
+        primary = json.loads(
+            (target.parent / "primary-cv.json").read_text("utf-8")).get("name")
+    except (OSError, ValueError, AttributeError):
+        primary = None
+
+    def ranked(extracted):
+        name = extracted.name[: -len(".txt")]
+        try:
+            content = extracted.read_text("utf-8", errors="replace")
+        except OSError:
+            content = ""
+        kind = docclass.classify(name, content)["kind"]
+        order = {"notes": 0, "cv": 1, "letter": 2, "certificate": 3,
+                 "linkedin": 4, "other": 5}.get(kind, 5)
+        version = docclass.cv_version_score(name, content)["score"] \
+            if kind == "cv" else 0
+        return (0 if name == primary else 1, order, -version, name.casefold())
+
+    extracted_files = sorted(target.parent.glob("*.txt"), key=ranked)
+    document_map = []
+    seen_texts = set()
     for extracted in extracted_files:
         name = extracted.name[: -len(".txt")]
         try:
-            content = extracted.read_text("utf-8")[: min(PER_SOURCE_CHARS, budget)]
+            whole = extracted.read_text("utf-8")
         except OSError:
             continue
+        kind = docclass.classify(name, whole)["kind"]
+        cap = PER_KIND_CHARS.get(kind, PER_SOURCE_CHARS)
+        content = whole[: min(cap, budget)]
+        digest = " ".join(whole.split()).casefold()
+        if digest and digest in seen_texts:
+            continue  # an exact duplicate adds tokens, never facts
+        seen_texts.add(digest)
         if content.strip():
             sources[name] = content
             budget -= len(content)
+            found = docclass.classify(name, content)
+            document_map.append({"name": name, "kind": found["kind"],
+                                 "confidence": found["confidence"],
+                                 "primary_cv": name == primary})
         if budget <= 0:
             break
     if not sources:
@@ -261,7 +298,7 @@ def compile_payload(folder: Path) -> dict:
         answers = json.loads(sources[ANSWERS_FILE])
     except ValueError:
         answers = {}
-    return {"sources": sources,
+    return {"sources": sources, "documents": document_map,
             "answers": answers if isinstance(answers, dict) else {},
             "example": example}
 
@@ -385,6 +422,159 @@ def repair_draft(result, folder: Path, answers=None):
     return draft
 
 
+
+def _extracted_texts(folder):
+    target = workspace(folder)
+    texts = {}
+    for extracted in target.parent.glob("*.txt"):
+        try:
+            texts[extracted.name[: -len(".txt")]] = extracted.read_text(
+                "utf-8", errors="replace")
+        except OSError:
+            continue
+    return texts
+
+
+def _token_overlap(phrase, text):
+    words = {w for w in re.findall(r"[a-z0-9]+", str(phrase).casefold())
+             if len(w) > 3}
+    if not words:
+        return 0.0
+    low = text.casefold()
+    return sum(w in low for w in words) / len(words)
+
+
+def salvage_draft(draft, folder, answers=None):
+    """Keep every verified fact; drop only what cannot be checked
+    (Bit 62). A writer draft used to fail all-or-nothing: one evidence
+    item citing the wrong file (easy in a mixed folder), one invented
+    number, one bad synonym — and the whole profile was refused with
+    "could not be checked". Now: sources are remapped to the document
+    whose text actually contains the span, broken items are dropped
+    one by one, positionings/synonyms are rebuilt or dropped, and the
+    profile is saved whenever a checked role + achievement remain.
+    Nothing unverified is kept: compile_profile still has the last word."""
+    if not isinstance(draft, dict):
+        return draft
+    import copy  # noqa: PLC0415
+
+    draft = copy.deepcopy(draft)
+    answers = answers if isinstance(answers, dict) else _answers_data(folder)
+    texts = _extracted_texts(folder)
+    source_dir = workspace(folder)
+    evidence = draft.get("evidence")
+    if isinstance(evidence, list):
+        seen_ids = {}
+        for item in evidence:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("id") or "")
+            if key in seen_ids:  # duplicate id: rename, keep both facts
+                seen_ids[key] += 1
+                item["id"] = f"{key}-{seen_ids[key]}"
+            elif key:
+                seen_ids[key] = 1
+            # remap the cited source to the document that contains it
+            span = str(item.get("source_span") or item.get("description") or "")
+            cited = str(item.get("source") or "")
+            cited_score = _token_overlap(span, texts.get(cited, ""))
+            if span and cited_score < 0.5 and texts:
+                best_name, best_score = max(
+                    ((name, _token_overlap(span, text))
+                     for name, text in texts.items()),
+                    key=lambda pair: pair[1], default=(None, 0))
+                if best_name and best_score >= 0.5 and best_score > cited_score:
+                    item["source"] = best_name
+            if item.get("type") == "role":
+                if not str(item.get("city") or "").strip() and answers.get("city"):
+                    item["city"] = answers["city"]
+                if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])",
+                                    str(item.get("start") or "")):
+                    found = re.search(r"\b(20[0-3]\d)\b",
+                                      str(item.get("description") or "")
+                                      + " " + str(item.get("source_span") or ""))
+                    if found:
+                        item["start"] = f"{found.group(1)}-01"
+                if not str(item.get("company") or "").strip():
+                    match = re.search(r"\bat\s+([A-Z][\w&.' -]{1,60})",
+                                      str(item.get("description") or ""))
+                    if match:
+                        item["company"] = match.group(1).strip(" .")
+    # iterative salvage: compile, drop/repair the named broken piece, retry
+    for _ in range(40):
+        try:
+            compile_profile(draft, source_dir.resolve())
+            return draft
+        except (ValueError, TypeError) as error:
+            message = str(error)
+            low = message.casefold()
+            evidence = draft.get("evidence")
+            evidence = evidence if isinstance(evidence, list) else []
+            roles = [i for i in evidence if isinstance(i, dict)
+                     and i.get("type") == "role" and i.get("id")]
+            changed = False
+            # optional packs first: never lose a profile over them
+            for pack in ("translations", "role_paragraphs", "synonyms",
+                         "personal", "privacy_consent"):
+                if pack in draft and (pack in low or "synonym" in low
+                                      or "translation" in low
+                                      or "paragraph" in low
+                                      or "personal" in low
+                                      or "privacy" in low):
+                    draft.pop(pack, None)
+                    changed = True
+                    break
+            if changed:
+                continue
+            if "positioning" in low or "summary" in low or "titles" in low:
+                draft.pop("positionings", None)
+                draft = repair_draft(draft, folder, answers)
+                continue
+            # an achievement pointing at a missing role joins the first role
+            if "reference a role" in low and roles:
+                for item in evidence:
+                    if isinstance(item, dict) and item.get("type") in (
+                            "achievement", "promotion") and item.get(
+                            "parent_id") not in {r["id"] for r in roles}:
+                        item["parent_id"] = roles[0]["id"]
+                        changed = True
+                if changed:
+                    continue
+            # drop the named evidence item (but never the last role or
+            # last achievement if a repair could save it)
+            named = next((i for i in evidence if isinstance(i, dict)
+                          and i.get("id") and str(i["id"]) in message), None)
+            if named is not None:
+                if named.get("type") == "achievement" and "number" in low:
+                    # bullet invented a number: fall back to its own
+                    # description, whose numbers are the evidence
+                    named["bullet"] = str(named.get("description") or "")[:400]
+                    named.pop("variants", None)
+                    continue
+                last_role = named.get("type") == "role" and len(roles) <= 1
+                achievements = [i for i in evidence if isinstance(i, dict)
+                                and i.get("type") == "achievement"]
+                last_ach = named.get("type") == "achievement" \
+                    and len(achievements) <= 1
+                if not (last_role or last_ach):
+                    evidence.remove(named)
+                    draft["evidence"] = evidence
+                    continue
+            if "duplicate" in low and evidence:
+                seen, kept = set(), []
+                for item in evidence:
+                    key = item.get("id") if isinstance(item, dict) else None
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    kept.append(item)
+                if len(kept) != len(evidence):
+                    draft["evidence"] = kept
+                    continue
+            raise
+    return draft
+
+
 def plain_profile_error(error, last_raw=None):
     """A profile-build failure as a plain recovery step (Bit 59): no
     documents, an empty writer answer, a draft with no role/achievement
@@ -398,9 +588,19 @@ def plain_profile_error(error, last_raw=None):
     if re.search(r"log ?in|logged in|sign in|auth", low):
         return ("Your writer is not signed in. Sign in once (Writer "
                 "step), then build your profile again.")
+    if "cancelled" in low:
+        return "Profile building was cancelled. Nothing was changed — build again when ready."
+    if "timed out" in low or "timeout" in low:
+        return ("Your writer did not finish in time — this can happen "
+                "with many or very long documents. Visaly now sends it "
+                "the main CV first and shorter extracts of the rest. "
+                f"Try building again — {_MANUAL_HINT}.")
+    if "did not return a json" in low or "json" in low:
+        return ("Your writer answered in a shape Visaly could not read. "
+                f"Try building again — {_MANUAL_HINT}.")
     if any(word in low for word in (
             "not installed", "neither the claude nor the codex",
-            "urlopen", "connection refused", "timed out", "timeout")):
+            "urlopen", "connection refused")):
         return ("No writer is ready to build your profile. Install Codex "
                 "or Claude and sign in to it (Writer step), then try "
                 f"again — {_MANUAL_HINT}.")
@@ -419,18 +619,23 @@ def plain_profile_error(error, last_raw=None):
                 "and the writer could not find both in your documents. "
                 "Add a CV that shows a job title, company and dates, "
                 f"plus one thing you achieved there — {_MANUAL_HINT}.")
-    return ("The writer's profile draft could not be checked against "
-            "your documents, so nothing was saved. Add a clearer CV "
-            "(job title, company, dates and achievement bullets) and "
-            f"try again — {_MANUAL_HINT}.")
+    return ("Visaly could not verify the draft against your documents, "
+            "so nothing was saved. Check your CV is readable in "
+            f"Documents, then try again — {_MANUAL_HINT}.")
 
 
-def compile_and_stage(folder: Path, *, host=None, invoker=hosts.invoke) -> dict:
+def compile_and_stage(folder: Path, *, host=None, invoker=hosts.invoke, progress=None, cancelled=None) -> dict:
     """Ask the top tier to draft the profile once, validate it in code, and stage it for review.
 
     Failures leave as plain ValueErrors with the recovery step (Bit 59);
     the raw TASK_FAILED code never reaches setup status or the page."""
+    if progress:
+        progress("reading-documents")
     payload = compile_payload(folder)
+    if progress:
+        progress("documents-ready",
+                 documents=len(payload.get("documents") or []),
+                 characters=sum(len(v) for v in payload["sources"].values()))
     source_dir = workspace(folder)
     settings = policy.load(folder)
     host = host or settings.get("host", "auto")
@@ -447,6 +652,8 @@ def compile_and_stage(folder: Path, *, host=None, invoker=hosts.invoke) -> dict:
     def validate(result):
         captured["raw"] = result
         repaired = repair_draft(result, folder, payload.get("answers") or None)
+        repaired = salvage_draft(repaired, folder,
+                                 payload.get("answers") or None)
         compile_profile(repaired, source_dir.resolve())
         return repaired
 
@@ -454,10 +661,18 @@ def compile_and_stage(folder: Path, *, host=None, invoker=hosts.invoke) -> dict:
         with transaction(folder, create=True) as connection:
             hosts.record(connection, kind, ref, host_name, tier, est_in, est_out, outcome)
 
+    # Bounded wait (Bit 62): one writer call gets 240s, not the generic
+    # 300s, and progress/cancel are wired through every attempt.
+    config = None
+    if invoker is hosts.invoke:
+        import copy as _copy  # noqa: PLC0415
+        config = _copy.deepcopy(hosts.routing())
+        config["limits"]["timeout_seconds"] = 240
     try:
         draft, tier = hosts.ask(
             "compile_profile", payload, validate, host=host,
-            ref="onboarding", log=log, invoker=invoker
+            ref="onboarding", log=log, invoker=invoker, config=config,
+            progress=progress, cancelled=cancelled
         )
     except (hosts.TaskFailed, hosts.HostError, hosts.HostLimit) as error:
         raise ValueError(

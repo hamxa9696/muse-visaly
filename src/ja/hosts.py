@@ -338,7 +338,12 @@ def parse_json(raw):
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
         raise ValueError("The model did not return a JSON object.")
-    value = json.loads(text[start : end + 1])
+    try:
+        value = json.loads(text[start : end + 1], strict=False)
+    except json.JSONDecodeError:
+        # salvage the common malformations: trailing commas
+        cleaned = re.sub(r",\s*([}\]])", r"\1", text[start : end + 1])
+        value = json.loads(cleaned, strict=False)
     if not isinstance(value, dict):
         raise TypeError("The model did not return a JSON object.")
     return value
@@ -1048,7 +1053,7 @@ def _reached(kind, ref, host, tier, prompt, config, log, invoker):
     raise last
 
 
-def ask(kind, payload, validate, *, host, ref=None, log=None, invoker=invoke, config=None):
+def ask(kind, payload, validate, *, host, ref=None, log=None, invoker=invoke, config=None, progress=None, cancelled=None):
     """Ask the cheapest tier that passes `validate`, escalating one tier at a time.
 
     `validate(result) -> value` raises ValueError/TypeError on a bad answer.
@@ -1060,10 +1065,18 @@ def ask(kind, payload, validate, *, host, ref=None, log=None, invoker=invoke, co
     start = tiers.index(config["tasks"][kind])
     attempts = [tiers[start], tiers[start]] + tiers[start + 1 : start + 2]
     errors = None
-    for tier in attempts:
+    for attempt, tier in enumerate(attempts, 1):
+        if cancelled and cancelled():
+            raise HostError("cancelled")
+        if progress:
+            progress("waiting-writer", attempt=attempt, attempts=len(attempts),
+                     tier=tier, host=host)
         prompt = build_prompt(kind, payload, errors)
         raw, host = _reached(kind, ref, host, tier, prompt, config, log, invoker)
         answer = raw if isinstance(raw, str) else json.dumps(raw)
+        if progress:
+            progress("checking", attempt=attempt, attempts=len(attempts),
+                     tier=tier, host=host)
         try:
             value = validate(parse_json(raw))
         except (ValueError, TypeError, KeyError) as error:

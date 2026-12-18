@@ -131,6 +131,59 @@ class SurvivalSessionTests(unittest.TestCase):
             self.assertNotIn("Email", saved["answers"])
 
 
+    def test_survival_step_reports_into_session_and_trust(self):
+        # Bit 62: step 1 explicit fill parks Years; the candidate presses
+        # Next and the survival watcher fills step 2 with no fresh command.
+        # Before this bit /done refused the late report and trust lagged.
+        app = self.start("APP-abc123", state="filling")
+        fillsession.record_result(self.folder, app, {
+            "ok": True, "filled_labels": ["Email"],
+            "left": ["Years of experience"],
+            "reasons": {"Years of experience": "not readable yet"},
+            "attached": ["CV"], "needs_cv": False,
+            "declarations": [{"label": "I confirm this is true",
+                              "ticked": False, "ticked_by": "",
+                              "required": True}]})
+        result = {"ok": True, "survival": True,
+                  "filled_labels": ["Years of experience"],
+                  "left": [], "reasons": {}, "host": "jobs.example.com"}
+        self.assertTrue(handoff.survival(app, result, handoff.token()))
+        session = fillsession.get(self.folder, app)
+        self.assertEqual(["Email", "Years of experience"], session["filled"])
+        self.assertEqual([], session["parked"])  # parked-then-filled drops
+        facts = session["steps"]["trust"]
+        self.assertEqual(["CV"], facts["attached"])  # step 2 has no file box
+        self.assertFalse(facts["needs_cv"])
+        self.assertEqual("I confirm this is true",
+                         facts["declarations"][0]["label"])
+        # repeated survival ticks are idempotent: no duplicates, no spam
+        self.assertTrue(handoff.survival(app, result, handoff.token()))
+        session = fillsession.get(self.folder, app)
+        self.assertEqual(["Email", "Years of experience"], session["filled"])
+        self.assertEqual([], session["parked"])
+
+    def test_survival_never_records_candidate_only_as_filled(self):
+        app = self.start("APP-def456", state="done")
+        self.assertTrue(handoff.survival(app, {
+            "filled_labels": ["I confirm this is true", "Signature",
+                              "Assessment", "City"],
+            "left": ["I confirm this is true"],
+            "reasons": {"I confirm this is true": "only you can tick this"},
+        }, handoff.token()))
+        session = fillsession.get(self.folder, app)
+        self.assertEqual(["City"], session["filled"])
+        self.assertEqual(["I confirm this is true"],
+                         [x["label"] for x in session["parked"]])
+
+    def test_survival_rejects_unknown_app_and_bad_token(self):
+        app = self.start("APP-789abc", state="done")
+        self.assertFalse(handoff.survival("APP-000000", {"filled_labels": []},
+                                          handoff.token()))
+        self.assertFalse(handoff.survival(app, {"filled_labels": ["City"]},
+                                          "wrong"))
+        self.assertEqual([], fillsession.get(self.folder, app)["filled"])
+
+
 class SurvivalCodeTests(unittest.TestCase):
     """The page-side survival contracts, read from the shipped code."""
 
@@ -157,6 +210,8 @@ class SurvivalCodeTests(unittest.TestCase):
         for marker in ("globalThis.visalySurvival", "candidateWords",
                        "survival-refill", "noteBeforeDisconnect",
                        "claimedByOther", "stopSurvival", "attributeFilter: ['src']",
+                       "tellSurvival", "flushSurvival", "ask('/survival'",
+                       "survivalTries >= 30", "filledLabelsOf",
                        "4 * 60 * 60 * 1000", "removeEventListener('popstate'"):
             self.assertIn(marker, self.fill)
         self.assertNotIn("submit()", self.fill)

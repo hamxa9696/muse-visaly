@@ -149,6 +149,7 @@ def unexpected_error(_request, _error):
 MAX_BODY = 32_000_000  # a 20 MB document, base64-encoded, with headroom (Bit 27)
 FILLER_PATHS = ("/api/filler/done", "/api/filler/hello", "/api/filler/sent",
                 "/api/filler/typed", "/api/filler/seen", "/api/filler/trace",
+                "/api/filler/survival",
                 "/api/filler/pending", "/api/filler/panel")
 FILLER_PREFIXES = ("/api/filler/answer/", "/api/filler/open/", "/api/filler/decline/",
                    "/api/filler/guide/", "/api/filler/choose/", "/api/filler/operate/",
@@ -951,6 +952,18 @@ def documents_upload(body: dict = Body(...)):
         fail(str(error))
 
 
+@app.post("/api/documents/kind")
+def documents_kind(body: dict = Body(...)):
+    """Candidate corrects the auto-sorting, or picks the main CV (Bit 62)."""
+    try:
+        result = vault.set_kind(body.get("name"), body.get("kind"),
+                                primary=bool(body.get("primary")))
+        library.refresh(state.folder(), every=0)
+        return result
+    except ValueError as error:
+        fail(str(error))
+
+
 @app.get("/api/strategy")
 def strategy_get():
     from ..writer import strategy  # noqa: PLC0415
@@ -1296,6 +1309,15 @@ def filler_open(app_id: str, request: Request):
     if not handoff.known(request.headers.get("x-visaly")) or not handoff.APP_ID.fullmatch(app_id):
         fail("Not found.", 404)
     return handoff_fill(app_id)
+
+
+@app.post("/api/filler/survival")
+def filler_survival(request: Request, body: dict = Body(...)):
+    """From the survival watcher: a later step filled in the page (Bit 62)."""
+    if not handoff.survival(str(body.get("app")), body.get("result"),
+                            request.headers.get("x-visaly")):
+        fail("Unknown.", 404)
+    return {"ok": True}
 
 
 @app.post("/api/filler/typed")
@@ -2049,6 +2071,11 @@ def setup_answers(body: dict = Body(...)):
 @app.post("/api/setup/profile")
 def setup_profile():
     return firstrun.build_profile()
+
+
+@app.post("/api/setup/profile/cancel")
+def setup_profile_cancel():
+    return firstrun.cancel_build()
 
 
 @app.post("/api/setup/profile/manual")

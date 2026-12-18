@@ -223,6 +223,12 @@ h2[tabindex="-1"]:focus { outline: none; }
   backdrop-filter: blur(6px);
 }
 .setup-footer-primary { margin-left: auto; }
+/* The sticky footer must never cover the field being typed in
+   (Bit 62 screenshot): focused fields scroll clear of it, and the
+   page keeps room below the last section. */
+html { scroll-padding-bottom: 9rem; }
+textarea, input, select { scroll-margin-bottom: 9rem; }
+.setup-details { padding-bottom: 7rem; }
 @media (max-width: 480px) {
   .setup-footer { bottom: .5rem; padding: .625rem; }
 }

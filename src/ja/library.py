@@ -83,18 +83,24 @@ def _write(root, target, text, made):
 
 
 def _kind_of(folder, name, text):
-    """What a document is (the same rule as the Documents page), helped by the folder it was
-    given from."""
-    from .web.vault import FOLDERS, _kind  # noqa: PLC0415
+    """Content-first kind (Bit 62), candidate override respected — the
+    same sorting as the Documents page, so a letter inside a CV folder
+    lands under Cover letters here too."""
+    from . import docclass  # noqa: PLC0415
+    from .web.vault import FOLDERS, KINDS_FILE  # noqa: PLC0415
 
-    try:
-        folders = json.loads((folder / "onboarding" / FOLDERS).read_text("utf-8"))
-        given = folders.get(name) if isinstance(folders, dict) else ""
-        given = given if isinstance(given, str) else ""
-    except (OSError, ValueError, AttributeError):
-        given = ""
-    kind = _kind(name, text)
-    return _kind(f"{given}/{name}", text) if kind == "other" and given else kind
+    def read(filename):
+        try:
+            data = json.loads((folder / "onboarding" / filename).read_text("utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    override = read(KINDS_FILE).get(name)
+    if override in docclass.KINDS:
+        return override
+    given = read(FOLDERS).get(name)
+    return docclass.classify(name, text, given if isinstance(given, str) else "")["kind"]
 
 
 def _answers_text(path):

@@ -16,8 +16,8 @@
 // detect granted/partial/revoked, never grant it silently.
 importScripts("core.js");
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit60-1";
-const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace)([/?]|$)/;
+const BUILD = "bit62-1";
+const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace|survival)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
 // Chrome API promises are not a liveness guarantee: a waking worker, a

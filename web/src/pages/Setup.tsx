@@ -13,7 +13,9 @@ import { fromDrop, fromInput, send, summary, type Picked } from "../files";
 export type SetupStatus = {
   started: boolean; done: boolean; step: string | null; candidate?: string;
   system: "mac" | "windows" | "other"; writers: { codex: boolean; claude: boolean };
-  build: { state: "idle" | "running" | "done" | "error"; error: string | null };
+  build: { state: "idle" | "running" | "done" | "error"; error: string | null;
+    stage?: string | null; elapsed?: number | null; host?: string | null;
+    attempt?: number | null; documents?: number | null };
   steps?: Record<string, boolean>; answers?: Record<string, any>; consent_text?: string;
   skipped?: boolean; missing?: string[]; knowledge?: "missing" | "unconfirmed" | "confirmed";
   details?: { found: Found; by: string; at?: string };
@@ -513,7 +515,7 @@ function DetailsScreen({ status, reload, go }:
     goTo: (key) => setPicked(key),
   };
   return (
-    <section aria-label="Your details" className="mt-6">
+    <section aria-label="Your details" className="setup-details mt-6">
       <p className="text-xs font-semibold uppercase tracking-wide text-muted">
         Your details · fill these in any time · saved as you go — you can leave and come back</p>
       <ol className="mb-4 mt-3 flex flex-wrap gap-2 text-xs" aria-label="Your details progress">
@@ -875,12 +877,12 @@ const DOC_SLOTS = [
 ] as const;
 type DocSlotKey = typeof DOC_SLOTS[number]["key"];
 type DocRow = { name: string; kind?: string; folder?: string | null;
-  readable?: boolean };
+  readable?: boolean; confidence?: number; reasons?: string[];
+  duplicate_of?: string | null; primary_cv?: boolean; override?: boolean };
 
 function slotOf(doc: DocRow): DocSlotKey {
-  const given = (doc.folder ?? "").split("/")[0];
-  const byFolder = DOC_SLOTS.find((s) => s.folder === given);
-  if (byFolder) return byFolder.key;
+  // Content sorting wins over the slot/folder it arrived in (Bit 62):
+  // a letter inside a folder given against Your CV lands in Cover letters.
   if (doc.kind === "cv" || doc.kind === "letter" || doc.kind === "certificate")
     return doc.kind;
   return "other";
@@ -897,7 +899,7 @@ function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
   const folderInputs = useRef<Partial<Record<DocSlotKey, HTMLInputElement | null>>>({});
   // Documents from an earlier visit count too, grouped into the slot
   // they were given in (or the kind Visaly read from them).
-  const existing = useApi<{ documents: DocRow[] }>("/documents");
+  const existing = useApi<{ documents: DocRow[]; primary_cv?: string | null; cv_choice_needed?: boolean; cv_candidates?: string[] }>("/documents");
   const grouped = new Map<DocSlotKey, DocRow[]>(
     DOC_SLOTS.map((s) => [s.key, []]));
   for (const doc of existing.data?.documents ?? [])
@@ -924,6 +926,13 @@ function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
     if (sent.added.length || sent.same.length)
       setSkipped((s) => s.filter((k) => k !== slot.key));
     const notes: string[] = [];
+    const moved = sent.sorted.filter((item) => item.kind !== slot.key);
+    if (sent.sorted.length > 1 || moved.length) {
+      const counts = new Map<string, number>();
+      for (const item of sent.sorted) counts.set(item.label, (counts.get(item.label) ?? 0) + 1);
+      notes.push(`Visaly sorted ${sent.sorted.length} ${sent.sorted.length === 1 ? "file" : "files"} by what each one says: ${[...counts].map(([label, n]) => `${n} ${label}`).join(", ")}.` +
+        (moved.length ? ` ${moved.length} moved out of ${slot.title} into the right slot below.` : ""));
+    }
     if (sent.skipped.length)
       notes.push(`${sent.skipped.length} ${sent.skipped.length === 1 ? "file was" : "files were"} left out — Visaly reads PDF, Word and text. Save photos or scans as PDF first, then add them again.`);
     notes.push(...sent.failed, ...sent.warnings);
@@ -937,7 +946,9 @@ function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
       <h2 className="text-lg font-semibold">Your documents</h2>
       <p className="mb-4 mt-1 text-sm text-muted">
         Four slots, every one optional. Add files or a whole folder to
-        the slot they belong in — Visaly reads them, learns your facts
+        any slot — even a mixed folder of CVs, letters and certificates.
+        Visaly reads each file and sorts it into the right slot by what
+        it says, then learns your facts
         and stories, and writes only from what they say. Skip any slot
         you do not have; you can add documents later on the Documents
         page.</p>
@@ -970,10 +981,33 @@ function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
                     <li key={d.name}>
                       <Check className="mr-1 inline size-3.5 text-emerald-600" aria-hidden />
                       {d.name}
+                      {d.primary_cv && <span className="ml-2 chip bg-teal-50 text-teal-800">Main CV</span>}
+                      {d.duplicate_of && <span className="block pl-5 text-xs text-muted">Same text as {d.duplicate_of} — kept, but Visaly reads it once.</span>}
+                      {d.reasons?.length ? <span className="block pl-5 text-xs text-muted">Sorted here because it {d.reasons.join(", ")}.</span> : null}
                       {d.readable === false && (
                         <span className="block pl-5 text-xs text-amber-800">
                           Visaly could read almost no text from this — a
                           scanned image? Save it as a PDF with real text.</span>)}
+                      <span className="mt-1 flex flex-wrap items-center gap-2 pl-5">
+                        <label className="text-xs text-muted">This is
+                          <select aria-label={`Kind of ${d.name}`} value={slot.key}
+                            className="ml-1 rounded-lg border border-line bg-white px-1.5 py-0.5 text-xs"
+                            onChange={async (e) => {
+                              try { await api("/documents/kind", { name: d.name, kind: e.target.value }); existing.reload(); }
+                              catch (err) { toast((err as Error).message, "error"); }
+                            }}>
+                            <option value="cv">a CV</option>
+                            <option value="letter">a cover letter</option>
+                            <option value="certificate">a certificate</option>
+                            <option value="other">something else</option>
+                          </select></label>
+                        {slot.key === "cv" && !d.primary_cv && (
+                          <button type="button" className="text-xs font-semibold text-teal-800 underline"
+                            onClick={async () => {
+                              try { await api("/documents/kind", { name: d.name, primary: true }); existing.reload(); }
+                              catch (err) { toast((err as Error).message, "error"); }
+                            }}>Make this my main CV</button>)}
+                      </span>
                     </li>))}
                 </ul>
               ) : (
@@ -1015,6 +1049,11 @@ function Documents({ reload, nav }: { reload: () => void; nav: DetailsNav }) {
           );
         })}
       </div>
+      {existing.data?.cv_choice_needed && (
+        <div className="mt-4 rounded-2xl bg-amber-50 p-4 text-sm ring-1 ring-inset ring-amber-200" role="status">
+          <h3 className="font-semibold">You gave Visaly more than one CV</h3>
+          <p className="mt-1">Visaly will lead with <strong>{existing.data.primary_cv}</strong> — it looks most current. If another CV is the right main one, use “Make this my main CV” beside it above. Every CV is still read for facts.</p>
+        </div>)}
       <div className={`mt-4 rounded-2xl p-4 text-sm ring-1 ring-inset ${missing.some((s) => s.key === "cv") || noneReadable ? "bg-amber-50 ring-amber-200" : "bg-canvas ring-line"}`}
         role="status" aria-label="What Visaly has and what is missing">
         <h3 className="font-semibold">Before you continue</h3>
@@ -1300,13 +1339,32 @@ function ProfileStep({ status, reload, nav }:
         <p className="mt-2 text-xs text-muted">Write a little more — your role and at least one achievement.</p>)}
     </div>
   );
-  if (running) return (
+  if (running) {
+    const stage = status.build.stage;
+    const stageWords = stage === "reading-documents" || stage === "documents-ready"
+      ? "Reading and sorting your documents"
+      : stage === "checking"
+        ? "Checking the draft against your documents"
+        : `Waiting for ${status.build.host === "codex" ? "Codex" : status.build.host === "claude" ? "Claude" : "your writer"} to analyse${status.build.documents ? ` ${status.build.documents} documents` : " your documents"}${status.build.attempt && status.build.attempt > 1 ? ` (try ${status.build.attempt})` : ""}`;
+    const elapsed = status.build.elapsed ?? 0;
+    const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
+    return (
     <>
       <h2 className="text-lg font-semibold">Your profile</h2>
-      <p className="mt-2 flex items-center gap-3 text-sm" role="status"><Spinner label="Drafting your profile" />Your writer is reading your documents and drafting your profile. This takes a minute or two.</p>
+      <p className="mt-2 flex items-center gap-3 text-sm" role="status">
+        <Spinner label="Drafting your profile" />
+        {stageWords}… <span className="tabular-nums text-muted">{clock}</span></p>
+      <p className="mt-2 text-sm text-muted">
+        One writer call is given up to 4 minutes. If it cannot finish,
+        Visaly says why here and you can try again — nothing is lost,
+        and your documents stay sorted either way.</p>
       <StepFooter nav={nav} primaryDisabled
-        primaryLabel="Building your profile…" />
-    </>);
+        primaryLabel="Building your profile…"
+        secondary={(
+          <button type="button" className="btn btn-ghost"
+            onClick={async () => { await save("/setup/profile/cancel", {}); reload(); }}>
+            Cancel building</button>)} />
+    </>); }
   if (!d) return (
     <>
       <h2 className="text-lg font-semibold">Your profile</h2>
@@ -1315,11 +1373,9 @@ function ProfileStep({ status, reload, nav }:
         <div className="mb-3 rounded-xl bg-rose-50 p-4 text-sm text-rose-800" role="alert">
           <p className="font-semibold">Your profile could not be built.</p>
           <p className="mt-1">{problem}</p>
-          <p className="mt-1">Nothing is lost. Try building again below.
-            If it fails again, check that your CV is in Documents as a
-            readable PDF, Word or text file, and that your writer is
-            signed in — or write your main role and achievements
-            yourself and Visaly will build from your words.</p>
+          <p className="mt-1">Nothing is lost. Try again below, check
+            your CV in Documents, or write your role and achievements
+            yourself.</p>
         </div>)}
       {manualEntry}
       <StepFooter nav={nav} primaryDisabled={busy || savingManual}
