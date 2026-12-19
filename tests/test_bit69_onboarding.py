@@ -62,8 +62,8 @@ class OneScreenOnboarding(unittest.TestCase):
                     "extension/options.js", "extension/popup.js",
                     "extension/service-worker.js",
                     "src/ja/web/handoff.py"):
-            self.assertIn("bit77-1", (ROOT / rel).read_text("utf-8"), rel)
-        self.assertIn('"version": "0.77.1"',
+            self.assertIn("bit78-1", (ROOT / rel).read_text("utf-8"), rel)
+        self.assertIn('"version": "0.78.1"',
                       (ROOT / "extension/manifest.json").read_text("utf-8"))
 
 

@@ -392,7 +392,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
         }
         if url.absoluteString == "about:blank"
             || isLocalDashboard(url) {
-            decisionHandler(.allow)
+            // shouldPerformDownload lives on WKNavigationAction
+            // (macOS 11.3+), never on WKNavigationResponse: a local
+            // download link (export, pack, PDF) becomes a real
+            // WKDownload handled below, not a page navigation.
+            decisionHandler(navigationAction.shouldPerformDownload
+                            ? .download : .allow)
             return
         }
         // Anything else belongs in the person's own browser (or
@@ -541,7 +546,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
                  decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy)
                      -> Void) {
-        if navigationResponse.shouldPerformDownload
+        // Server-initiated downloads: an attachment disposition,
+        // or a type the web view cannot show, becomes a download.
+        // (WKNavigationResponse has no shouldPerformDownload; that
+        // property is on the navigation action, handled above.)
+        let disposition = (navigationResponse.response
+            as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        if disposition.lowercased().contains("attachment")
             || !navigationResponse.canShowMIMEType {
             decisionHandler(.download)
         } else {

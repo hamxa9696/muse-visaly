@@ -278,12 +278,44 @@ def render_info_plist(template_text, executable="Visaly",
 def _run(runner, command):
     """Run a build tool; True only on a clean exit. A tool that
     cannot even start is a build fallback, not a crash."""
+    return _run_detail(runner, command)[0]
+
+
+def _run_detail(runner, command):
+    """(clean exit, first compiler/tool error line). The error line
+    is surfaced in the installer warning and FALLBACK.txt: a native
+    build failure must never be a silent browser fallback (Bit 78:
+    a wrong WKWebView property compiled nowhere and nobody saw why).
+    """
     try:
         done = runner(command, capture_output=True, text=True,
                       check=False, timeout=180)
-    except Exception:
+    except Exception as error:
+        return False, f"{type(error).__name__}: {error}"[:300]
+    if getattr(done, "returncode", 1) == 0:
+        return True, ""
+    text = (getattr(done, "stderr", "") or "") + "\n" + \
+        (getattr(done, "stdout", "") or "")
+    for line in text.splitlines():
+        line = line.strip()
+        if line:
+            return False, line[:300]
+    return False, f"exit {getattr(done, 'returncode', 1)}"
+
+
+_MACHO_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe",
+                 b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce",
+                 b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca")
+
+
+def _is_macho(path):
+    """Native proof: the compiled executable really is a Mach-O
+    binary, not a script or an empty placeholder swiftc left."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(4) in _MACHO_MAGICS
+    except OSError:
         return False
-    return getattr(done, "returncode", 1) == 0
 
 
 _ICONSET_SIZES = [(16, "icon_16x16.png"), (32, "icon_16x16@2x.png"),
@@ -431,6 +463,7 @@ def build_macos_app(dest=None, repo=None, python=None,
         # Native window when swiftc is there; shell fallback else.
         executable = macos_dir / "Visaly"
         native = False
+        compile_error = ""
         swiftc = which("swiftc")
         if swiftc:
             command = [swiftc, "-O", "-o", str(executable),
@@ -441,29 +474,40 @@ def build_macos_app(dest=None, repo=None, python=None,
                 import platform
                 machine = platform.machine()
             if machine in ("arm64", "x86_64"):
-                command += ["-target", f"{machine}-apple-macosx11.0"]
-            native = (_run(runner, command)
-                      and executable.is_file()
-                      and executable.stat().st_size > 0)
+                # WKDownload / shouldPerformDownload need 11.3+
+                command += ["-target", f"{machine}-apple-macosx11.3"]
+            compiled, compile_error = _run_detail(runner, command)
+            native = (compiled and executable.is_file()
+                      and executable.stat().st_size > 0
+                      and _is_macho(executable))
             if not native:
+                if compiled and not compile_error:
+                    compile_error = ("swiftc exited cleanly but left "
+                                     "no native executable")
                 warnings.append(
-                    "swiftc could not compile the native Visaly "
-                    "window, so Visaly.app uses the fallback "
-                    "launcher (its own app-mode window, not a "
-                    "browser tab).")
+                    "THE NATIVE MAC WINDOW WAS NOT BUILT: swiftc "
+                    "could not compile it"
+                    + (f" ({compile_error})" if compile_error else "")
+                    + ". Visaly.app will open in a browser window "
+                    "instead until this is fixed. Send that error "
+                    "line for help, then run install.sh again.")
         else:
+            compile_error = "swiftc was not found"
             warnings.append(
-                "swiftc was not found, so Visaly.app uses the "
-                "fallback launcher (its own app-mode window, not "
-                "a browser tab). Install the Xcode Command Line "
+                "THE NATIVE MAC WINDOW WAS NOT BUILT: swiftc was "
+                "not found, so Visaly.app will open in a browser "
+                "window instead. Install the Xcode Command Line "
                 "Tools (xcode-select --install) and run install.sh "
                 "again for the native window.")
         config = app_config(repo, python, port, native=native)
         if not native:
             executable.write_text(_fallback_launcher(config),
                                   encoding="utf-8")
+            note = _FALLBACK_NOTE
+            if compile_error:
+                note += f"\nCompiler error: {compile_error}\n"
             (resources / "FALLBACK.txt").write_text(
-                _FALLBACK_NOTE, encoding="utf-8")
+                note, encoding="utf-8")
         executable.chmod(0o755)
 
         (resources / CONFIG_NAME).write_text(
@@ -500,6 +544,7 @@ def build_macos_app(dest=None, repo=None, python=None,
         shutil.rmtree(staging, ignore_errors=True)
 
     return {"app": str(dest), "native": native, "icon": icon_kind,
+            "compile_error": compile_error,
             "config": config, "warnings": warnings,
             "message": f"Visaly app ready: {dest} "
                        f"({'native window' if native else 'fallback launcher'}, "
@@ -535,7 +580,10 @@ def main(argv=None, runner=None, which=None):
             for warning in result["warnings"]:
                 print(f"Note: {warning}")
             print(f"  Open Visaly:  open {result['app']}")
-            return 0
+            # Exit 3 = bundle built but NOT native: callers
+            # (install.sh, auto-update) must say so plainly and
+            # never report a silent browser fallback as success.
+            return 0 if result["native"] else 3
         out = write_windows_icon(args.out, repo=args.repo)
         print(f"Visaly shortcut icon ready: {out}")
         return 0

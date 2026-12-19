@@ -22,7 +22,7 @@
 	<key>CFBundleIconFile</key>
 	<string>__VISALY_ICON_FILE__</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>11.0</string>
+	<string>11.3</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>NSPrincipalClass</key>

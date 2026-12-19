@@ -349,21 +349,37 @@ def _refresh(root, runner=None):
             return False, f"Installing the update failed ({error})."
         if done.returncode != 0:
             return False, "Installing the update failed."
+    native_note = ""
     if sys.platform == "darwin":
         app = Path.home() / "Applications" / "Visaly.app"
         if app.is_dir():
             python = venv_python if venv_python.is_file() \
                 else Path(sys.executable)
             try:
-                (runner or subprocess.run)(
+                built = (runner or subprocess.run)(
                     [str(python), "-m", "ja.desktop_app", "build-mac",
                      "--app", str(app), "--repo", str(root),
                      "--python", str(python)],
                     capture_output=True, text=True, timeout=300,
                     env={**os.environ,
                          "PYTHONPATH": str(root / "src")})
+                if getattr(built, "returncode", 1) == 3:
+                    detail = ""
+                    for line in (getattr(built, "stdout", "")
+                                 or "").splitlines():
+                        if "NOT BUILT" in line:
+                            detail = line.strip()[:300]
+                            break
+                    native_note = (" The native Mac window was not "
+                                   "rebuilt, so Visaly.app opens in "
+                                   "a browser window for now."
+                                   + (f" {detail}" if detail else ""))
+                elif getattr(built, "returncode", 1) != 0:
+                    native_note = (" Visaly.app could not be "
+                                   "rebuilt; run install.sh again.")
             except (OSError, subprocess.TimeoutExpired):
-                pass  # the window still opens the refreshed server
+                native_note = (" Visaly.app could not be rebuilt; "
+                               "run install.sh again.")
     try:
         from . import desktop_launch
         code = desktop_launch.refresh_server()
@@ -377,7 +393,8 @@ def _refresh(root, runner=None):
         extension_place.prepare_folder()
     except Exception:
         pass  # guide restages on demand; pairing proof names the build
-    return True, "Updated Visaly is answering and proved its build."
+    return True, ("Updated Visaly is answering and proved "
+                  "its build." + native_note)
 
 
 def apply(root=None, folder=None, runner=None, refresh=None):

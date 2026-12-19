@@ -90,6 +90,16 @@ jobs:
         run: python -m ja.writer_check || [ $? -eq 3 ]
       - name: A brand-new user can start Visaly
         run: python tests/smoke_start.py
+      - name: Native Mac window compiles (real swiftc, both arches)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          for arch in arm64 x86_64; do
+            swiftc -O -o "/tmp/Visaly-$arch" desktop/macos/Visaly.swift \
+              -framework Cocoa -framework WebKit \
+              -target "$arch-apple-macosx11.3"
+            file "/tmp/Visaly-$arch"
+          done
       - name: The real installer works on this computer (Mac and Windows parity)
         shell: bash
         env:
@@ -99,6 +109,9 @@ jobs:
             powershell -ExecutionPolicy Bypass -File .\install.ps1 -Writer none -NoStart
           else
             ./install.sh
+            # CI has swiftc: a browser fallback here is a failure,
+            # never a pass (Bit 78).
+            python3 -c "import json,pathlib,sys; c=json.loads((pathlib.Path.home()/'Applications/Visaly.app/Contents/Resources/visaly-config.json').read_text()); sys.exit(0 if c.get('native') else 'Visaly.app is not native')"
           fi
       - name: Release checksums (integrity manifest for this tree)
         shell: bash

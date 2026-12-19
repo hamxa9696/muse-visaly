@@ -54,7 +54,11 @@ def fake_tools(available, fail=()):
             out = Path(command[command.index("-o") + 1])
         if out is not None:
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"built-by-" + tool.encode())
+            if tool == "swiftc":
+                # Mach-O magic: native proof checks it (Bit 78).
+                out.write_bytes(b"\xcf\xfa\xed\xfe" + b"native")
+            else:
+                out.write_bytes(b"built-by-" + tool.encode())
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     return which, runner, calls
@@ -171,7 +175,7 @@ class MacBuildTests(unittest.TestCase):
             self.assertIn("iconutil", tools)
             self.assertIn("codesign", tools)
             swiftc = calls[tools.index("swiftc")]
-            self.assertIn("arm64-apple-macosx11.0", swiftc)
+            self.assertIn("arm64-apple-macosx11.3", swiftc)
             self.assertIn(str(ROOT / "desktop/macos/Visaly.swift"),
                           swiftc)
             # No staging leftovers beside the bundle.
@@ -208,8 +212,12 @@ class MacBuildTests(unittest.TestCase):
                 tmp, {"swiftc", "sips", "iconutil"}, fail={"swiftc"})
             self.assertFalse(result["native"])
             self.assertEqual(result["icon"], "icns")
-            self.assertTrue(any("could not compile" in w
+            self.assertTrue(any("NOT BUILT" in w and "boom" in w
                                 for w in result["warnings"]))
+            self.assertEqual(result["compile_error"], "boom")
+            note = (_dest / "Contents" / "Resources"
+                    / "FALLBACK.txt").read_text("utf-8")
+            self.assertIn("Compiler error: boom", note)
 
     def test_update_replaces_bundle_preserves_data_outside(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -258,6 +266,15 @@ class MacBuildTests(unittest.TestCase):
                        "buildMenu", "decidePolicyFor",
                        "createWebViewWith"):
             self.assertIn(needle, swift)
+        # Bit 78: shouldPerformDownload is on the navigation
+        # ACTION (macOS 11.3+), never the response — the wrong
+        # receiver compiled nowhere and silently fell back.
+        self.assertIn("navigationAction.shouldPerformDownload", swift)
+        self.assertNotIn("navigationResponse.shouldPerformDownload",
+                         swift)
+        self.assertIn("Content-Disposition", swift)
+        plist = (ROOT / "desktop/macos/Info.plist").read_text("utf-8")
+        self.assertIn("<string>11.3</string>", plist)
         template = (ROOT / "desktop/macos/Info.plist") \
             .read_text("utf-8")
         rendered = desktop_app.render_info_plist(template)

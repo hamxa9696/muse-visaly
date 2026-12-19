@@ -91,9 +91,16 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
     printf '%s already exists and is not Visaly. Move it, then run this again.\n' "$visaly_app" >&2
     exit 2
   fi
-  if ! "$venv/bin/python" -m ja.desktop_app build-mac \
+  app_rc=0
+  "$venv/bin/python" -m ja.desktop_app build-mac \
       --app "$visaly_app" --repo "$root" --python "$venv/bin/python" \
-      --port "${VISALY_PORT:-8765}"; then
+      --port "${VISALY_PORT:-8765}" || app_rc=$?
+  if [[ "$app_rc" == 3 ]]; then
+    # Bundle built but NOT native: say so plainly, never silently
+    # pass a browser fallback off as the desktop app.
+    printf 'Visaly is installed, but the native Mac window was NOT built (see the compiler error above); Visaly.app will open in a browser window until install.sh succeeds natively.\n' >&2
+    partial=1
+  elif [[ "$app_rc" != 0 ]]; then
     printf 'Visaly.app could not be built; Visaly itself is installed. Start it with: %s/visaly\n' "$bin_dir" >&2
     visaly_app=""
     partial=1

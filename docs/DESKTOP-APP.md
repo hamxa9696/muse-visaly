@@ -31,7 +31,16 @@ source is `desktop/macos/Visaly.swift` with
   which opens Visaly in its own app-mode window in the chosen
   Chrome profile (fail-closed, never a bare browser tab) and
   raises a plain alert if the server cannot start. The installer
-  prints which mode was built. Installing the Command Line Tools
+  prints which mode was built, and a non-native build is a plain
+  failure, never a silent pass: the compiler's first error line is
+  printed and saved in `FALLBACK.txt`, `build-mac` exits 3, the
+  installer reports the problem, and auto-update names it too.
+  Native proof requires a real Mach-O executable. CI compiles
+  `Visaly.swift` with real `swiftc` for arm64 and x86_64
+  (target macOS 11.3, the first version with `WKDownload` /
+  `shouldPerformDownload` — a property of `WKNavigationAction`,
+  not `WKNavigationResponse`; Bit 78) and fails if the installed
+  bundle is not native. Installing the Command Line Tools
   (`xcode-select --install`) and re-running `./install.sh`
   upgrades the same bundle to the native window.
 - **Icon** from the product's real `web/public/icon-512.png`: an
