@@ -1,0 +1,52 @@
+[
+  {
+    "bug": "Swift property does not exist, silent browser fallback",
+    "gate": "tests/test_proof_gate.py",
+    "ci": "swiftc -O"
+  },
+  {
+    "bug": "Old server + new UI frozen 0:00 timer",
+    "gate": "tests/test_bit77_single_server.py",
+    "ci": "test_journey_render"
+  },
+  {
+    "bug": "POST body consumed, [object Object] errors",
+    "gate": "tests/test_error_contract.py",
+    "ci": "test_journey_render"
+  },
+  {
+    "bug": "Pairing code copied claim, empty extension box",
+    "gate": "tests/test_bit58_pairing_code.py",
+    "ci": "test_extension_journey_render"
+  },
+  {
+    "bug": "Desk queue vanished, run wedged",
+    "gate": "tests/test_desk.py",
+    "ci": "test_journey_render"
+  },
+  {
+    "bug": "Job opened in walker not real Chrome",
+    "gate": "tests/test_bit68_inline_route.py",
+    "ci": "test_extension_journey_render"
+  },
+  {
+    "bug": "Writer signed-out shadowed ready, GUI PATH",
+    "gate": "tests/test_bit70_writer_discovery.py",
+    "ci": "writer_check"
+  },
+  {
+    "bug": "Profile all-or-nothing verification",
+    "gate": "tests/test_bit62_documents.py",
+    "ci": "test_journey_render"
+  },
+  {
+    "bug": "Trust warnings duplicated legal text",
+    "gate": "tests/test_bit68_inline_route.py",
+    "ci": "test_journey_render"
+  },
+  {
+    "bug": "Extension Done routed to write-yourself not documents",
+    "gate": "tests/test_journey_render.py",
+    "ci": "test_journey_render"
+  }
+]

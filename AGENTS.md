@@ -86,3 +86,14 @@ or more), run locally; there is no server deployment. So:
   and defaults are neutral (e.g. "Northwind Ltd"); everything personal comes from the
   candidate's own onboarding data under `~/job-apply-data`.
 - Text files are read and written as UTF-8 (`encoding="utf-8"`), never the system default.
+
+
+## Proof-first (Bit 79)
+
+A mock can cover branches; only the real thing closes a claim.
+Compiler claims need the compiler, browser claims a browser,
+installer claims the installer on that platform. Classify changes
+with `scripts/proof_gate.py`; a proof that cannot run here is
+UNPROVEN until its CI platform job covers it — never claim it
+locally. No silent fallback. Bit closure criteria and the
+live-only list are in [docs/PROOF-FIRST.md](docs/PROOF-FIRST.md).
