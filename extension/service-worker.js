@@ -16,7 +16,7 @@
 // detect granted/partial/revoked, never grant it silently.
 importScripts("core.js");
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit79-1";
+const BUILD = "bit80-1";
 const ALLOWED = /^[/](pending|panel|done|hello|sent|typed|seen|trace|survival)([/?]|$)/;
 const ALLOWED_APP = /^[/](pending|session|answer|guide|choose|operate|operated|open|decline)[/]APP-[0-9a-f]{6,40}([/?]|$)/;
 
@@ -104,10 +104,42 @@ const sawServer = (state) => {
   }
 };
 
-const call = async (path, body, timeoutMs) => {
-  if (!ALLOWED.test(path || "") && !ALLOWED_APP.test(path || "")) return null;
-  const {port, token} = await pairing();
-  if (!token) { sawServer("unpaired"); return null; }
+// Bit 80: the server can move to a spare number (stale process held
+// 8765, single-server cleanup adopted another). Everyday calls used
+// only the saved number, so a moved server looked dead until the
+// person re-paired. On a down call, rescan every number once
+// (identity first, code only to Visaly), save the proven number and
+// retry. Throttled so a truly closed app is not scanned in a loop.
+let lastRediscover = 0;
+const rediscoverPort = async (token, exceptPort) => {
+  const now = Date.now();
+  if (now - lastRediscover < 30000) return null;
+  lastRediscover = now;
+  const ports = core.pairingPorts(exceptPort)
+    .filter((port) => port !== exceptPort);
+  const probed = await Promise.all(ports.map((port) => probe(port)));
+  for (let i = 0; i < ports.length; i++) {
+    if (probed[i].kind !== "visaly" && probed[i].kind !== "stale-app") {
+      continue;
+    }
+    try {
+      const reply = await timedFetch(
+        "http://127.0.0.1:" + ports[i] + "/api/filler/hello" +
+          "?home=extension&build=" + BUILD,
+        {method: "POST",
+         headers: {"X-Visaly": token, "Content-Type": "application/json"},
+         body: JSON.stringify({})}, 4000);
+      if (reply.status === 200) {
+        await storageSet("local", {port: ports[i]});
+        note("server-moved", "Visaly moved to number " + ports[i] +
+             "; the new number is saved.");
+        return ports[i];
+      }
+    } catch (error) { /* keep scanning */ }
+  }
+  return null;
+};
+const callOn = async (port, token, path, body, timeoutMs) => {
   const mark = path + (path.includes("?") ? "&" : "?") + "home=extension&build=" + BUILD;
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), timeoutMs || 8000);
@@ -119,13 +151,27 @@ const call = async (path, body, timeoutMs) => {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: stop.signal,
     });
-    sawServer(reply.status === 200 ? "ok"
-      : reply.status === 401 || reply.status === 403 || reply.status === 404 ? "wrong-code" : "down");
     return {status: reply.status, json: await reply.json().catch(() => null)};
   } catch (error) {
+    return null;  // down on this number; caller decides rescan/report
+  } finally { clearTimeout(timer); }
+};
+const call = async (path, body, timeoutMs) => {
+  if (!ALLOWED.test(path || "") && !ALLOWED_APP.test(path || "")) return null;
+  const {port, token} = await pairing();
+  if (!token) { sawServer("unpaired"); return null; }
+  let reply = await callOn(port, token, path, body, timeoutMs);
+  if (!reply) {
+    const moved = await rediscoverPort(token, port);
+    if (moved) reply = await callOn(moved, token, path, body, timeoutMs);
+  }
+  if (!reply) {
     sawServer("down");  // Visaly not running / restarting: reconnect is scheduled
     return null;
-  } finally { clearTimeout(timer); }
+  }
+  sawServer(reply.status === 200 ? "ok"
+    : reply.status === 401 || reply.status === 403 || reply.status === 404 ? "wrong-code" : "down");
+  return reply;
 };
 const hello = async (timeoutMs) => {
   const {port, token} = await pairing();
@@ -236,8 +282,13 @@ const pair = async (message) => {
   let sawWrongCode = false;
   let sawStaleApp = null;  // {port, status, appBuild}
   let failure = null;  // {state, status, port, appBuild, stage}
-  for (const port of core.pairingPorts(enteredValid ? entered : saved.port)) {
-    const found = await probe(port);
+  // Bit 80: probe every number at once. Sequential probing took up
+  // to 30s when a firewall dropped (not refused) each number.
+  const ports = core.pairingPorts(enteredValid ? entered : saved.port);
+  const probed = await Promise.all(ports.map((port) => probe(port)));
+  for (let i = 0; i < ports.length; i++) {
+    const port = ports[i];
+    const found = probed[i];
     if (found.kind === "down") continue;
     if (found.kind === "other") {  // never send code
       if (!sawOther) sawOther = {port: port, status: found.status};

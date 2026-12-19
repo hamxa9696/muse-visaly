@@ -48,5 +48,10 @@
     "bug": "Extension Done routed to write-yourself not documents",
     "gate": "tests/test_journey_render.py",
     "ci": "test_journey_render"
+  },
+  {
+    "bug": "App not answering pairing probe none, no wake/self-heal",
+    "gate": "tests/test_bit80_pairing_wake.py",
+    "ci": "test_extension_journey_render"
   }
 ]

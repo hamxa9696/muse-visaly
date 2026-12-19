@@ -5,7 +5,7 @@
 // tab” fallback that always works without a grant.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit79-1";
+const BUILD = "bit80-1";
 $("build").textContent = "Build " + BUILD + " · buttons ready ✓";
 const ask = (message, timeoutMs) => new Promise((resolve) => {
   let done = false;

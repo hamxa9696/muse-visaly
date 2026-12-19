@@ -256,6 +256,27 @@ try {
     Write-Host "No desktop shortcut was made. Start Visaly with: $starter" -ForegroundColor Yellow
 }
 
+# --- visaly:// wake address (Bit 80): the extension's "Open Visaly
+# for me" when the server is down. Per-user registration only; it
+# runs the same official launcher as the desktop button.
+try {
+    $pythonwExe = Join-Path $venv 'Scripts\pythonw.exe'
+    $launcherPyw = Join-Path $root 'scripts\launch_desktop.pyw'
+    if ((Test-Path -LiteralPath $pythonwExe) -and
+        (Test-Path -LiteralPath $launcherPyw)) {
+        $proto = 'HKCU:\Software\Classes\visaly'
+        New-Item -Path $proto -Force | Out-Null
+        Set-ItemProperty -Path $proto -Name '(Default)' -Value 'URL:Visaly'
+        Set-ItemProperty -Path $proto -Name 'URL Protocol' -Value ''
+        $cmdKey = Join-Path $proto 'shell\open\command'
+        New-Item -Path $cmdKey -Force | Out-Null
+        Set-ItemProperty -Path $cmdKey -Name '(Default)' -Value ('"' + $pythonwExe + '" "' + $launcherPyw + '"')
+        Write-Host 'PASS: visaly:// wake address registered for this user.'
+    }
+} catch {
+    Write-Host 'The visaly:// wake address could not be registered; the desktop button still starts Visaly.' -ForegroundColor Yellow
+}
+
 # --- PATH for the user (not the whole computer)
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (-not $userPath) { $userPath = '' }

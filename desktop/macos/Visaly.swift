@@ -70,6 +70,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate,
         return true
     }
 
+    // Bit 80: visaly://open (the extension's "Open Visaly for me"
+    // when the server is down). Waking always re-ensures the
+    // server: the window may be open while the server died.
+    func application(_ application: NSApplication,
+                     open urls: [URL]) {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if !starting {
+            if config == nil { config = VisalyConfig.load() }
+            if config != nil { startAndLoad() }
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication,
                                        hasVisibleWindows flag: Bool)
         -> Bool {

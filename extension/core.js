@@ -333,6 +333,11 @@ globalThis.VisalyExtCore = (() => {
   // the current build on a spare number (Bit 52). Discovery is by
   // identity/hello handshake on each number — the code is still only
   // sent to a service that has shown itself to be Visaly.
+  // Bit 80: waking the app. The Mac app and the Windows installer
+  // register this address; opening it starts Visaly (or brings it
+  // forward) and its launcher ensures the server. Chrome asks the
+  // person once before handing over — that click is theirs.
+  const WAKE_URL = "visaly://open";
   const pairingPorts = (entered) => {
     const ports = [];
     const candidates = [Number(entered)];
@@ -436,20 +441,19 @@ globalThis.VisalyExtCore = (() => {
         next: "In the Visaly app, on the ‘Add Visaly to Chrome’ " +
               "screen, click “Copy the code”. Paste it above, then " +
               "click “Check and save code”."},
-      "not-found": {ok: false, tone: "failure",
+      "not-found": {ok: false, tone: "failure", action: "open-app",
         title: "The Visaly app is not answering.",
         detail: "Nothing answered on the numbers Visaly uses, so " +
                 "your code was not sent anywhere. The Visaly app " +
                 "is closed, or it did not start." + kept,
-        next: "Open Visaly on this computer — Visaly.app in " +
+        next: "Click “Open Visaly for me” below. Chrome may ask " +
+              "first — click Open. Visaly starts, and this page " +
+              "keeps checking by itself and saves your code as " +
+              "soon as Visaly answers; you do not need to click " +
+              "Check again. If nothing opens, open Visaly.app in " +
               "Applications on a Mac, or the Visaly button on " +
-              "your desktop on Windows — and wait for its screen. " +
-              "Then come back here and click “Check and save " +
-              "code” again. If Visaly was already open, close it " +
-              "completely first (Mac: right-click Visaly in the " +
-              "Dock, click Quit; Windows: close the Visaly " +
-              "window), then open it again."},
-      "not-visaly": {ok: false, tone: "failure",
+              "your desktop on Windows, and wait for its screen."},
+      "not-visaly": {ok: false, tone: "failure", action: "open-app",
         title: "That number is not Visaly.",
         detail: "Something else on this computer answered, so your " +
                 "code was not sent there. Visaly itself was not " +
@@ -611,7 +615,7 @@ globalThis.VisalyExtCore = (() => {
   return {HTTPS, CHECK_TIMEOUT_MS, bounded, LOG_CAP, permissionState,
           permissionUx, serverState,
           cleanCode,
-          pairingPorts, isVisalyPage, isVisalyIdentity, olderSide,
+          WAKE_URL, pairingPorts, isVisalyPage, isVisalyIdentity, olderSide,
           diagnostic,
           checkDiagnostic,
           pairingResult, retryDelay,

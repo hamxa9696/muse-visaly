@@ -10,7 +10,7 @@
 // comes from core.js so popup, options and the worker never disagree.
 const $ = (id) => document.getElementById(id);
 const core = globalThis.VisalyExtCore;
-const BUILD = "bit79-1";
+const BUILD = "bit80-1";
 // Script-alive proof, set before anything else can fail: if this line
 // never replaces "starting…", Chrome is running an old/broken copy and
 // the app's Repair button is the next click.
@@ -255,6 +255,42 @@ for (const id of ["token", "port"]) {
     }
   });
 }
+let watching = false;
+const watchForApp = async () => {
+  if (watching) return;
+  watching = true;
+  const until = Date.now() + 90000;
+  showBanner("result", "checking", "Opening Visaly…",
+    "If Chrome asks, click Open. This page checks every few " +
+    "seconds and saves your code by itself as soon as Visaly " +
+    "answers.",
+    "Wait for the green “Code saved” message.");
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const reply = await ask(
+      {op: "pair", code: $("token").value,
+       port: Number($("port").value) || 8765}, 45000);
+    if (reply && reply.ok) {
+      watching = false;
+      $("save").click();  // renders the green proof via the normal path
+      return;
+    }
+    if (reply && reply.state && reply.state !== "not-found" &&
+        reply.state !== "not-visaly") {
+      watching = false;
+      $("save").click();  // a different, named problem: show it plainly
+      return;
+    }
+  }
+  watching = false;
+  showBanner("result", "failure", "Visaly still is not answering.",
+    "Visaly did not start within a minute and a half, so your " +
+    "code was not sent anywhere.",
+    "Open Visaly.app in Applications on a Mac, or the Visaly " +
+    "button on your desktop on Windows. If it opens but this " +
+    "keeps happening, run the Visaly installer again, then " +
+    "click “Check and save code”.");
+};
 $("save").addEventListener("click", async () => {
   if ($("save").disabled) return;
   const port = Number($("port").value);
@@ -298,6 +334,19 @@ $("save").addEventListener("click", async () => {
       } catch { copy.textContent = result.diagnostic; }
     });
     resultBanner.append(line, copy);
+  }
+  if (result.action === "open-app") {
+    // Bit 80: one click wakes Visaly (Chrome asks first), then this
+    // page keeps checking by itself — no second Check click needed.
+    const wake = document.createElement("button");
+    wake.type = "button";
+    wake.className = "primary";
+    wake.textContent = "Open Visaly for me";
+    wake.addEventListener("click", () => {
+      window.location.href = core.WAKE_URL;
+      watchForApp();
+    });
+    resultBanner.appendChild(wake);
   }
   resultBanner.scrollIntoView({block: "nearest"});
   if (result.ok) {
