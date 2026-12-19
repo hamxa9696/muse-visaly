@@ -116,6 +116,9 @@ jobs:
       - name: Proof-first gate (stamps agree, required proofs named)
         shell: bash
         run: python scripts/proof_gate.py --strict
+      - name: Adversarial self-test (hostile fuzz, explorer, mutation score)
+        shell: bash
+        run: python scripts/selftest.py
       - name: Release checksums (integrity manifest for this tree)
         shell: bash
         run: |
