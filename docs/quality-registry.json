@@ -53,5 +53,10 @@
     "bug": "App not answering pairing probe none, no wake/self-heal",
     "gate": "tests/test_bit80_pairing_wake.py",
     "ci": "test_extension_journey_render"
+  },
+  {
+    "bug": "CI Allow grant seeding into Chrome profile storage unreliable; shipped permissions must stay optional",
+    "gate": "tests/test_extension.py",
+    "ci": "test_extension_journey_render"
   }
 ]
