@@ -87,12 +87,14 @@ jobs:
         run: python -m unittest test_extension test_filler test_journey_render test_extension_journey_render -v
         working-directory: tests
       - name: Writer check runs (no writer on this machine is expected)
+        if: ${{ !cancelled() }}
         shell: bash
         run: python -m ja.writer_check || [ $? -eq 3 ]
       - name: A brand-new user can start Visaly
+        if: ${{ !cancelled() }}
         run: python tests/smoke_start.py
       - name: Native Mac window compiles (real swiftc, both arches)
-        if: runner.os == 'macOS'
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
         shell: bash
         run: |
           for arch in arm64 x86_64; do
@@ -102,6 +104,7 @@ jobs:
             file "/tmp/Visaly-$arch"
           done
       - name: The real installer works on this computer (Mac and Windows parity)
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           JA_NO_AUTO_INSTALL: "1"
@@ -115,12 +118,15 @@ jobs:
             python3 -c "import json,pathlib,sys; c=json.loads((pathlib.Path.home()/'Applications/Visaly.app/Contents/Resources/visaly-config.json').read_text()); sys.exit(0 if c.get('native') else 'Visaly.app is not native')"
           fi
       - name: Proof-first gate (stamps agree, required proofs named)
+        if: ${{ !cancelled() }}
         shell: bash
         run: python scripts/proof_gate.py --strict
       - name: Adversarial self-test (hostile fuzz, explorer, mutation score)
+        if: ${{ !cancelled() }}
         shell: bash
         run: python scripts/selftest.py
       - name: Release checksums (integrity manifest for this tree)
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           PYTHONPATH=src python -m ja release manifest --root . --out SHA256SUMS.json

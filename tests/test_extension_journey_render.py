@@ -250,7 +250,16 @@ class ExtensionJourneyTests(unittest.TestCase):
             try:
                 opt = ctx.new_page()
                 watch(opt)
-                opt.goto(f"chrome-extension://{ext}/options.html")
+                try:
+                    opt.goto(f"chrome-extension://{ext}/options.html")
+                except Exception as exc:
+                    # The options page can reload itself on relaunch,
+                    # interrupting our navigation to the same URL
+                    # (seen on macOS CI). We are already heading to
+                    # the right page; wait and continue.
+                    if "interrupted by another navigation" not in str(exc):
+                        raise
+                    opt.wait_for_load_state("load", timeout=15000)
                 opt.wait_for_timeout(2500)
                 self.assertIn("Allow is on", opt.inner_text("#perm-state"))
                 if opt.locator("#continue").is_visible():

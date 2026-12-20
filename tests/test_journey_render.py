@@ -80,6 +80,8 @@ class FreshJourneyTests(unittest.TestCase):
             page.on("console", lambda m: errors.append(m.text)
                     if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("response", lambda r: errors.append(
+                f"HTTP {r.status} {r.url}") if r.status >= 400 else None)
             step_no = [0]
             def shot(name):
                 step_no[0] += 1
@@ -329,7 +331,10 @@ class FreshJourneyTests(unittest.TestCase):
                 page.unroute("**/api/setup")
                 real_errors = [e for e in errors
                                if "favicon" not in e and "422" not in e
-                               and "500" not in e]
+                               and "500" not in e
+                               # the console twin of the HTTP line below
+                               and not e.startswith(
+                                   "Failed to load resource")]
                 self.assertEqual(real_errors, [])
             finally:
                 browser.close()

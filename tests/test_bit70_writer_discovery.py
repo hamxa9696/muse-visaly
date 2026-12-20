@@ -64,7 +64,15 @@ class DiscoveryTests(unittest.TestCase):
             shim = _exe(home / ".npm-global/bin", "codex",
                         "#!/usr/bin/env node\nconsole.log(1)\n")
             node = _exe(home / ".nvm/versions/node/v22.1.0/bin", "node")
-            with mock.patch.object(Path, "home", return_value=home):
+            # Isolate from the real machine: CI Macs have a real
+            # /opt/homebrew/bin/node, which binary() would find first.
+            real_dirs = hosts.candidate_dirs
+            with mock.patch.object(Path, "home", return_value=home), \
+                    mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}), \
+                    mock.patch.object(
+                        hosts, "candidate_dirs",
+                        side_effect=lambda: [d for d in real_dirs()
+                                             if str(d).startswith(tmp)]):
                 self.assertEqual([str(node), str(shim)], hosts.launcher(str(shim)))
 
 
