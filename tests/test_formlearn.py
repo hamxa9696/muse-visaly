@@ -103,7 +103,7 @@ class PlanTests(unittest.TestCase):
                  for name in ("opPrefix", "opKit")]
         raw = [{k: v for k, v in n.items() if k != "i"} for n in self.nodes]
         script = "".join(parts) + f"process.stdout.write(opKit({json.dumps(raw)}));"
-        found = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+        found = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
         self.assertEqual(formlearn.kit_of(self.nodes), found)
 
 

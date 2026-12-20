@@ -46,6 +46,22 @@ def _api(path, body=None):
         return json.loads(reply.read().decode("utf-8"))
 
 
+def _wait_text(page, selector, needle, timeout=20.0):
+    """Poll text: extension-page CSP refuses wait_for_function eval
+    on some Chromium builds (Windows CI)."""
+    deadline = time.monotonic() + timeout
+    last = ""
+    while time.monotonic() < deadline:
+        try:
+            last = page.inner_text(selector)
+        except Exception:
+            last = ""
+        if needle in last:
+            return last
+        page.wait_for_timeout(200)
+    raise AssertionError(f"{needle!r} not in {selector}: {last!r}")
+
+
 @unittest.skipUnless(os.environ.get("JA_TEST_RENDER"),
                      "Set JA_TEST_RENDER for browser tests")
 class ExtensionJourneyTests(unittest.TestCase):
@@ -55,30 +71,53 @@ class ExtensionJourneyTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "src"))
         from ja.web import handoff
         self.binary = str(handoff.browser_binary())
-        (self.data / "bin" / "google-chrome").symlink_to(self.binary)
+        link_name = ("google-chrome.exe" if sys.platform == "win32"
+                     else "google-chrome")
+        (self.data / "bin" / link_name).symlink_to(self.binary)
         env = {**os.environ, "JA_DATA_HOME": str(self.data),
                "VISALY_PORT": str(PORT), "JA_NO_NOTIFY": "1",
                "PYTHONPATH": str(ROOT / "src"), "HOME": str(self.data),
-               "PATH": str(self.data / "bin") + ":" + os.environ["PATH"],
+               "USERPROFILE": str(self.data),
+               "PATH": str(self.data / "bin") + os.pathsep
+               + os.environ["PATH"],
                "NO_PROXY": "127.0.0.1,localhost",
                "no_proxy": "127.0.0.1,localhost"}
         os.environ["JA_DATA_HOME"] = str(self.data)
+        self._log = open(self.data / "server.log", "w",
+                         encoding="utf-8", errors="replace")
         self.server = subprocess.Popen(
             [sys.executable, "-m", "ja.web.app"], env=env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(60):
+            stdout=self._log, stderr=subprocess.STDOUT)
+        for _ in range(120):
+            if self.server.poll() is not None:
+                break
             try:
                 _api("/api/setup")
                 break
             except OSError:
                 time.sleep(0.5)
-        else:
-            self.fail("Visaly did not start")
+        try:
+            _api("/api/setup")
+        except OSError:
+            self._log.flush()
+            tail = (self.data / "server.log").read_text(
+                "utf-8", "replace")[-2000:]
+            self.fail(f"Visaly did not start. Server log:\n{tail}")
         self._seed()
 
     def tearDown(self):
-        self.server.terminate()
-        self.server.wait(timeout=20)
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID",
+                            str(self.server.pid)],
+                           capture_output=True, check=False)
+        else:
+            self.server.terminate()
+        try:
+            self.server.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            self.server.kill()
+            self.server.wait(timeout=20)
+        self._log.close()
 
     def _seed(self):
         _api("/api/setup/start",
@@ -260,8 +299,7 @@ class ExtensionJourneyTests(unittest.TestCase):
                     if "interrupted by another navigation" not in str(exc):
                         raise
                     opt.wait_for_load_state("load", timeout=15000)
-                opt.wait_for_timeout(2500)
-                self.assertIn("Allow is on", opt.inner_text("#perm-state"))
+                _wait_text(opt, "#perm-state", "Allow is on", 20)
                 if opt.locator("#continue").is_visible():
                     opt.click("#continue")
                     opt.wait_for_timeout(1000)
@@ -332,7 +370,10 @@ class ExtensionJourneyTests(unittest.TestCase):
                 form.wait_for_timeout(3000)
                 form.screenshot(path=str(shots / "09-form-before.png"),
                                 full_page=True)
-                reply = pop.evaluate("""async (url) => {
+                worker = (ctx.service_workers[0] if ctx.service_workers
+                          else ctx.wait_for_event("serviceworker",
+                                                  timeout=15000))
+                reply = worker.evaluate("""async (url) => {
                   const tabs = await chrome.tabs.query({});
                   const tab = tabs.find(t => t.url === url);
                   return await chrome.runtime.sendMessage(

@@ -95,7 +95,10 @@ class SetupReadyChoices(unittest.TestCase):
                       "Application" / "chrome.exe")
             chrome.parent.mkdir(parents=True)
             chrome.write_text("", encoding="utf-8")
-            with mock.patch.dict(os.environ, {"LOCALAPPDATA": tmp}):
+            empty = str(Path(tmp) / "empty")
+            with mock.patch.dict(os.environ, {
+                    "LOCALAPPDATA": tmp, "PROGRAMFILES": empty,
+                    "PROGRAMFILES(X86)": empty}):
                 self.assertEqual(setupchecks.chrome_path("windows"),
                                  str(chrome))
 

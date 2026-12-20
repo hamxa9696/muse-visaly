@@ -969,6 +969,7 @@ def writes(args):
 
 
 def main(argv=None):
+    desktop.ensure_std_streams()
     if argv is None:  # the `ja` command itself (not a call from Python)
         rerun = desktop.utf8_rerun("ja", sys.argv[1:])
         if rerun is not None:

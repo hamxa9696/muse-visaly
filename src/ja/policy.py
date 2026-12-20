@@ -5,6 +5,8 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
+from . import desktop
+
 SUBMISSION_MODES = ("auto", "review")
 CONSENT_TEXT = (
     "I authorise Rolecraft to submit applications on my behalf, using only my confirmed "
@@ -58,7 +60,7 @@ def save(folder: Path, data: dict) -> None:
     try:
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", "utf-8")
-        temporary.replace(path)
+        desktop.replace(temporary, path)
     finally:
         os.umask(previous)
 

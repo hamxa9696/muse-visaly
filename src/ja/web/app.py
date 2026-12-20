@@ -2280,6 +2280,7 @@ def main():
     """`visaly`: start the dashboard on this computer and open it in the browser. When it is
     already running, only open it. `--no-browser` starts it without opening a window
     (`python -m ja.web.app` never opens one)."""
+    desktop.ensure_std_streams()
     args = sys.argv[1:]
     show = "--open" in args or (Path(sys.argv[0]).stem.lower() == "visaly" and "--no-browser" not in args)
     args = [a for a in args if a not in ("--open", "--no-browser")]

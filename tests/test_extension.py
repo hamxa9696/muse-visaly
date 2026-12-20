@@ -42,6 +42,22 @@ def _build_module():
     return module
 
 
+def _wait_text(page, selector, needle, timeout=15.0):
+    """Poll text: extension-page CSP (script-src 'self') refuses
+    Playwright's wait_for_function eval on some Chromium builds."""
+    deadline = time.monotonic() + timeout
+    last = ""
+    while time.monotonic() < deadline:
+        try:
+            last = page.inner_text(selector)
+        except Exception:
+            last = ""
+        if needle in last:
+            return last
+        page.wait_for_timeout(200)
+    raise AssertionError(f"{needle!r} not in {selector}: {last!r}")
+
+
 class ExtensionTests(unittest.TestCase):
     def setUp(self):
         self.manifest = json.loads((EXT / "manifest.json").read_text("utf-8"))
@@ -96,8 +112,10 @@ class ExtensionTests(unittest.TestCase):
                              f"{name} stale: run python3 extension/build.py")
         stamp = json.loads((EXT / "build.json").read_text("utf-8"))
         for name, digest in stamp["sources"].items():
+            # Canonical LF bytes: a CRLF checkout is the same bundle.
             self.assertEqual(
-                hashlib.sha256((EXT / name).read_bytes()).hexdigest(), digest)
+                hashlib.sha256((EXT / name).read_text("utf-8")
+                               .encode("utf-8")).hexdigest(), digest)
         self.assertIn(stamp["build"], (EXT / "service-worker.js").read_text("utf-8"))
 
     def test_version_stamp_is_the_same_everywhere(self):
@@ -289,7 +307,7 @@ class ExtensionTests(unittest.TestCase):
         # user-visible checks must carry their 3s bounds + retry.
         for script in sorted(EXT.glob("*.js")):
             done = subprocess.run(["node", "--check", str(script)],
-                                  capture_output=True, text=True,
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace",
                                   timeout=30, check=False)
             self.assertEqual(0, done.returncode,
                              f"{script.name}: {done.stderr}")
@@ -312,7 +330,7 @@ class ExtensionTests(unittest.TestCase):
         harness = Path(__file__).resolve().parent / "extension_harness.js"
         done = subprocess.run(
             ["node", str(harness), str(EXT)],
-            capture_output=True, text=True, timeout=120, check=False)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False)
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
         verdicts = json.loads(done.stdout)
         self.assertGreaterEqual(len(verdicts), 35)
@@ -338,24 +356,18 @@ class ExtensionBrowserTests(unittest.TestCase):
                 ext_id = worker.url.split("/")[2]
                 page = context.new_page()
                 page.goto(f"chrome-extension://{ext_id}/popup.html")
-                page.wait_for_function(
-                    "document.getElementById('status').textContent.includes('Your code is not in yet')",
-                    timeout=10000)
+                _wait_text(page, "#status", "Your code is not in yet", 10)
                 # Script-alive proof: build + buttons ready, prominent.
                 self.assertIn(f"Build {_stamp_build()} · buttons ready ✓",
                               page.inner_text("#build"))
                 # permission state is visible in the popup, grant offered
-                page.wait_for_function(
-                    "document.getElementById('perm').textContent"
-                    ".includes('Allow is not on yet')", timeout=10000)
+                _wait_text(page, "#perm", "Allow is not on yet", 10)
                 self.assertTrue(page.is_visible("#grant"))
                 page.goto(f"chrome-extension://{ext_id}/options.html")
                 body = page.inner_text("body")
                 self.assertIn("Paste the code from the Visaly app here", body)
                 self.assertIn("The code is in the Visaly app", body)
-                page.wait_for_function(
-                    "document.getElementById('perm-state').textContent"
-                    ".includes('Allow is not on yet')", timeout=10000)
+                _wait_text(page, "#perm-state", "Allow is not on yet", 10)
                 self.assertIn(f"Build {_stamp_build()} · buttons ready ✓",
                               page.inner_text("#build"))
                 # Buttons actually work (the live dead-button bug):

@@ -24,9 +24,13 @@ class ParseTests(unittest.TestCase):
 class ProbeTests(unittest.TestCase):
     def test_probe_ok_and_missing(self):
         with TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "codex"
-            exe.write_text("#!/bin/sh\necho codex-cli 1.2.3\n", "utf-8")
-            exe.chmod(0o755)
+            if sys.platform == "win32":  # no shebang exec on Windows
+                exe = Path(tmp) / "codex.cmd"
+                exe.write_text("@echo codex-cli 1.2.3\r\n", "utf-8")
+            else:
+                exe = Path(tmp) / "codex"
+                exe.write_text("#!/bin/sh\necho codex-cli 1.2.3\n", "utf-8")
+                exe.chmod(0o755)
             with mock.patch.object(hosts, "binary", return_value=str(exe)):
                 ok, code, _words, version = hosts.probe("codex")
             self.assertTrue(ok)

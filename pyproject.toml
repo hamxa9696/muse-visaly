@@ -9,7 +9,9 @@ description = "Evidence-backed application documents for Codex and Claude Code"
 requires-python = ">=3.11"
 # truststore: on Windows, Python checks certificates as Windows and its browsers do (see
 # desktop.trust_windows)
-dependencies = ["PyYAML>=6.0.2,<7", "RapidFuzz>=3.9,<4", "truststore>=0.10,<1; sys_platform == 'win32'"]
+# tzdata: Windows ships no IANA time-zone database, so zoneinfo
+# cannot resolve even UTC/Europe/London there without it.
+dependencies = ["PyYAML>=6.0.2,<7", "RapidFuzz>=3.9,<4", "truststore>=0.10,<1; sys_platform == 'win32'", "tzdata>=2024.1; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 render = ["python-docx>=1.1,<2", "pypdf>=6,<8", "cryptography>=44,<52", "playwright>=1.55,<2"]

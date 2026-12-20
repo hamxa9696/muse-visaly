@@ -37,9 +37,14 @@ def main():
     env = {**os.environ, "JA_DATA_HOME": data, "VISALY_PORT": PORT, "JA_NO_NOTIFY": "1",
            "PYTHONIOENCODING": "utf-8",
            "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
-    server = subprocess.Popen([sys.executable, "-m", "ja.web.app"], env=env)
+    log_path = os.path.join(data, "server.log")
+    log = open(log_path, "w", encoding="utf-8", errors="replace")
+    server = subprocess.Popen([sys.executable, "-m", "ja.web.app"], env=env,
+                              stdout=log, stderr=subprocess.STDOUT)
     try:
         for _ in range(60):
+            if server.poll() is not None:
+                break
             try:
                 status = get("/setup")
                 break
@@ -48,7 +53,13 @@ def main():
             except OSError:
                 time.sleep(1)
         else:
-            raise SystemExit("Visaly did not start within a minute.")
+            status = None
+        if server.poll() is not None or status is None:
+            log.flush()
+            with open(log_path, encoding="utf-8", errors="replace") as fh:
+                tail = fh.read()[-2000:]
+            raise SystemExit(
+                f"Visaly did not start within a minute. Server log:\n{tail}")
         assert status["step"] == "start", status
         writers = get("/writers")["writers"]
         assert set(writers) == {"codex", "claude", "local"}, writers
@@ -57,8 +68,17 @@ def main():
         assert "<div id=\"root\">" in page or "id=\"root\"" in page, page[:200]
         print("Visaly starts on a clean computer: set-up, writers and the page answer.")
     finally:
-        server.terminate()
-        server.wait(timeout=20)
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(server.pid)],
+                           capture_output=True, check=False)
+        else:
+            server.terminate()
+        try:
+            server.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=20)
+        log.close()
 
 
 if __name__ == "__main__":

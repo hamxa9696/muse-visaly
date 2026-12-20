@@ -1,2 +1,6 @@
-# cmd.exe reads its scripts with Windows line endings, whoever checked them out
+# One line ending everywhere, whoever checked it out: a CRLF
+# checkout on Windows broke hashes, shell scripts and stamps.
+* text=auto eol=lf
+# cmd.exe reads its scripts with Windows line endings
 *.cmd text eol=crlf
+*.bat text eol=crlf

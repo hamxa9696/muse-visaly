@@ -9,6 +9,7 @@ disclosure/import, typed-answer delivery, and agent performance gates.
 
 import json
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -299,7 +300,10 @@ class TraceTests(unittest.TestCase):
             text = log.read_text("utf-8")
             self.assertNotIn("my secret", text)
             self.assertNotIn("a@b.com", text)
-            self.assertEqual(0o600, stat.S_IMODE(log.stat().st_mode))
+            if sys.platform != "win32":
+                # Windows has no POSIX mode bits (ACLs govern access);
+                # the redaction above is the Windows proof.
+                self.assertEqual(0o600, stat.S_IMODE(log.stat().st_mode))
 
 
 class MailTests(unittest.TestCase):

@@ -124,9 +124,13 @@ class ReleaseDbTests(unittest.TestCase):  # clusters 2, 3, 5
         # make a verified backup of a healthy copy, then corrupt the live db
         healthy = Path(self.tmp.name) / "healthy"
         self._db(healthy, db.SCHEMA_VERSION, rows=["good"])
-        backup = db.backup_database(
-            sqlite3.connect(healthy / "profile.db"), self.folder,
-            db.SCHEMA_VERSION, db.SCHEMA_VERSION)
+        healthy_con = sqlite3.connect(healthy / "profile.db")
+        try:
+            backup = db.backup_database(
+                healthy_con, self.folder,
+                db.SCHEMA_VERSION, db.SCHEMA_VERSION)
+        finally:
+            healthy_con.close()  # Windows: an open db cannot be deleted
         (self.folder / "profile.db").write_bytes(b"not a database at all" * 50)
         result = release.restore(self.folder, backup)
         self.assertTrue(result)
@@ -143,8 +147,12 @@ class ReleaseDbTests(unittest.TestCase):  # clusters 2, 3, 5
         backups_dir = self.folder / "backups"
         backups_dir.mkdir()
         # five old backups so pruning runs; the source is the oldest
-        source = db.backup_database(sqlite3.connect(self.folder / "profile.db"),
-                                    self.folder, db.SCHEMA_VERSION, db.SCHEMA_VERSION)
+        live_con = sqlite3.connect(self.folder / "profile.db")
+        try:
+            source = db.backup_database(live_con, self.folder,
+                                        db.SCHEMA_VERSION, db.SCHEMA_VERSION)
+        finally:
+            live_con.close()  # Windows: restore cannot replace an open db
         for n in range(5):
             (backups_dir / f"profile-v1-before-v2-2020010{n}-000000.db").write_bytes(b"x")
             (backups_dir / f"profile-v1-before-v2-2020010{n}-000000.json").write_text("{}")

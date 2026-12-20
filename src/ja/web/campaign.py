@@ -19,7 +19,7 @@ import uuid
 from datetime import date
 from urllib.parse import parse_qs, urlsplit
 
-from .. import policy, run
+from .. import desktop, policy, run
 from ..portal import VENDORS
 from . import autopilot, fit, fresh, places, state, tasks
 
@@ -45,7 +45,7 @@ def _save(data):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(data, indent=1), "utf-8")
     temporary.chmod(0o600)
-    temporary.replace(path)
+    desktop.replace(temporary, path)
 
 
 def _log(data, text, level="info", country=None):

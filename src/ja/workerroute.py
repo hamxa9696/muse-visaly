@@ -23,6 +23,8 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+
+from . import desktop
 from urllib.parse import urlsplit
 
 from . import policy
@@ -233,7 +235,7 @@ def _save(folder, data):
         fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(json.dumps(data, indent=1, sort_keys=True) + "\n")
-        temporary.replace(path)
+        desktop.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

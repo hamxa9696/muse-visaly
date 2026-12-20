@@ -251,7 +251,8 @@ console.log(JSON.stringify(out));
 """
         done = subprocess.run(
             ["node", "-e", script, str(ROOT / "extension/core.js")],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
         for label in json.loads(done.stdout):
             self.assert_simple(label, "core label")

@@ -210,7 +210,9 @@ def _icon(size, logo=None):
 def build():
     files = generated()
     for name, text in files.items():
-        (ROOT / name).write_text(text, "utf-8")
+        # Bytes, not write_text: on Windows write_text turns LF into
+        # CRLF, and the file then no longer matches its own stamp.
+        (ROOT / name).write_bytes(text.encode("utf-8"))
     (ROOT / "icons").mkdir(exist_ok=True)
     for size in (16, 32, 48, 128):
         (ROOT / "icons" / f"icon{size}.png").write_bytes(_icon(size))
@@ -219,7 +221,8 @@ def build():
         "sources": {name: hashlib.sha256(text.encode("utf-8")).hexdigest()
                     for name, text in sorted(files.items())},
     }
-    (ROOT / "build.json").write_text(json.dumps(stamp, indent=1) + "\n", "utf-8")
+    (ROOT / "build.json").write_bytes(
+        (json.dumps(stamp, indent=1) + "\n").encode("utf-8"))
     return stamp
 
 
@@ -241,7 +244,10 @@ def pack():
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
             info.external_attr = 0o644 << 16
-            bundle.writestr(info, (ROOT / name).read_bytes())
+            data = (ROOT / name).read_bytes()
+            if not name.endswith(".png"):  # same zip from a CRLF checkout
+                data = data.replace(b"\r\n", b"\n")
+            bundle.writestr(info, data)
     return out
 
 

@@ -166,6 +166,11 @@ WEEKDAYS = {"mon": 0, "monday": 0, "tue": 1, "tues": 1, "tuesday": 1,
 
 
 def _zone(name):
+    # UTC must work even where the IANA database is missing (a bare
+    # Windows Python has none; tzdata is a Windows dependency, but the
+    # default zone must never be the thing that breaks first run).
+    if str(name or "UTC") in ("UTC", "Etc/UTC", "GMT", "Etc/GMT"):
+        return timezone.utc
     try:
         return ZoneInfo(str(name or "UTC"))
     except (ZoneInfoNotFoundError, ValueError):

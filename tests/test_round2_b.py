@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import sqlite3
+import sys
 import tempfile
 import threading
 import time
@@ -517,7 +518,10 @@ class Misc(FolderCase):
         try:
             with transaction(self.folder):
                 borrowed = os.umask(0o022)
-                self.assertEqual(0o022, borrowed)
+                if sys.platform != "win32":
+                    # Windows umask knows only read/write bits; 0o022
+                    # has no meaning there. POSIX must be untouched.
+                    self.assertEqual(0o022, borrowed)
             results = []
 
             def work(n):

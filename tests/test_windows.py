@@ -375,7 +375,9 @@ class BrowserTests(unittest.TestCase):
         binary = self.root / "chrome.exe"
         with WIN, mock.patch.object(handoff, "browser_binary", return_value=binary), \
                 mock.patch.object(handoff, "profile", return_value=self.root / "profile"), \
-                mock.patch.object(handoff, "_front"), mock.patch.object(handoff.time, "sleep"), \
+                mock.patch.object(handoff, "_front"), \
+                mock.patch.object(handoff, "_main_pid", return_value=4242), \
+                mock.patch.object(handoff.time, "sleep"), \
                 mock.patch("subprocess.Popen") as popen, mock.patch("subprocess.run") as run:
             handoff.launch("window", "https://jobs.example/apply", self.root / "helper")
             hint = handoff.close_hint()

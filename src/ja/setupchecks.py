@@ -22,7 +22,8 @@ from pathlib import Path
 
 from . import desktop, hosts, setupguide
 
-_CACHE = {"at": 0.0, "value": None, "key": None, "started": 0.0}
+_CACHE = {"at": 0.0, "value": None, "key": None, "started": 0.0,
+          "generation": 0}
 # A hello older than this is history, not proof the extension is
 # still there on the current build; Chrome says hello on start and
 # on every permission change, so a week is generous.
@@ -58,16 +59,18 @@ def probe_version(command, runner=None, timeout=2.5):
 
 def chrome_path(system=None):
     system = system or setupguide.system_name()
-    places = list(setupguide.CHROME_PLACES.get(
-        system, setupguide.CHROME_PLACES["other"]))
+    places = []
     if system == "windows":
-        # Per-user Chrome installs live under LOCALAPPDATA, not
-        # Program Files; missing them said "no Chrome" wrongly.
+        # This computer's own folders first (per-user Chrome lives
+        # under LOCALAPPDATA, and Program Files is not always on C:);
+        # the fixed C: places are only a fallback.
         for base in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
             if os.environ.get(base):
                 places.append(str(Path(os.environ[base]) / "Google"
                                   / "Chrome" / "Application" / "chrome.exe"))
-    elif system == "other":
+    places += list(setupguide.CHROME_PLACES.get(
+        system, setupguide.CHROME_PLACES["other"]))
+    if system == "other":
         places += [str(Path.home() / ".local" / "bin" / "google-chrome"),
                    "/snap/bin/chromium",
                    str(Path.home() / ".local" / "share" / "flatpak"
@@ -186,6 +189,12 @@ def collect(folder=None, profile=None, runner=None, force=False):
                 and _CACHE.get("key") == cache_key
                 and now - _CACHE["at"] < CACHE_SECONDS):
             return _CACHE["value"]
+        # Generation, not the clock, decides who may write the cache:
+        # Windows' monotonic clock ticks coarsely, so an older collect
+        # and a newer one can share a timestamp and the older, slower
+        # one finishing last overwrote the newer proof.
+        _CACHE["generation"] = _CACHE.get("generation", 0) + 1
+        generation = _CACHE["generation"]
     system = setupguide.system_name()
     chrome = chrome_path(system)
     # NEVER run chrome.exe to probe it: on Windows `chrome --version`
@@ -214,9 +223,10 @@ def collect(folder=None, profile=None, runner=None, force=False):
     with _LOCK:
         # An older, slower collect finishing late must not overwrite
         # a newer collect's proof with its stale reading.
-        if now >= _CACHE.get("started", 0.0):
+        if generation >= _CACHE.get("generation", 0):
             _CACHE.update(at=time.monotonic(), value=value,
-                          key=cache_key, started=now)
+                          key=cache_key, started=now,
+                          generation=generation)
     return value
 
 

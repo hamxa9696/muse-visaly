@@ -45,21 +45,47 @@ class FreshJourneyTests(unittest.TestCase):
                "PYTHONPATH": str(ROOT / "src"),
                "NO_PROXY": "127.0.0.1,localhost",
                "no_proxy": "127.0.0.1,localhost"}
+        # Server words go to a log, never DEVNULL: a start failure
+        # must say why (Windows CI once failed with no output at all).
+        self._log = open(Path(self.data) / "server.log", "w",
+                         encoding="utf-8", errors="replace")
         self.server = subprocess.Popen(
             [sys.executable, "-m", "ja.web.app"], env=env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(60):
+            stdout=self._log, stderr=subprocess.STDOUT)
+        for _ in range(120):
+            if self.server.poll() is not None:
+                break
             try:
                 _api("/api/setup")
                 break
             except OSError:
                 time.sleep(0.5)
         else:
-            self.fail("Visaly did not start")
+            pass
+        try:
+            _api("/api/setup")
+        except OSError:
+            self._log.flush()
+            tail = (Path(self.data) / "server.log").read_text(
+                "utf-8", "replace")[-2000:]
+            self.fail(f"Visaly did not start. Server log:\n{tail}")
 
     def tearDown(self):
-        self.server.terminate()
-        self.server.wait(timeout=20)
+        # Kill the tree: on Windows the UTF-8 rerun is a child, and
+        # terminating only the parent leaves the server holding the
+        # port for the next test.
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID",
+                            str(self.server.pid)],
+                           capture_output=True, check=False)
+        else:
+            self.server.terminate()
+        try:
+            self.server.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            self.server.kill()
+            self.server.wait(timeout=20)
+        self._log.close()
 
     def assertPlain(self, page):
         body = page.inner_text("body")
@@ -326,8 +352,8 @@ class FreshJourneyTests(unittest.TestCase):
                     "button", name="Check my documents").click()
                 page.wait_for_selector(
                     "h2:text-is(\"Your documents\")", timeout=10000)
-                self.assertIn("Your CV: 1 file received",
-                              page.inner_text("body"))
+                page.wait_for_selector(
+                    "text=Your CV: 1 file received", timeout=15000)
                 page.unroute("**/api/setup")
                 real_errors = [e for e in errors
                                if "favicon" not in e and "422" not in e

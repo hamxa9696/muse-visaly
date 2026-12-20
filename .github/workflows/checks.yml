@@ -110,7 +110,7 @@ jobs:
           JA_NO_AUTO_INSTALL: "1"
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            powershell -ExecutionPolicy Bypass -File .\install.ps1 -Writer none -NoStart
+            powershell -ExecutionPolicy Bypass -File ./install.ps1 -Writer none -NoStart
           else
             ./install.sh
             # CI has swiftc: a browser fallback here is a failure,

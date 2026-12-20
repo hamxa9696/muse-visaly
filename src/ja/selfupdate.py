@@ -44,6 +44,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import desktop
+
 ALLOWED_ORIGINS = {
     "https://github.com/hamxa9696/muse-visaly",
     "https://github.com/hamxa9696/muse-visaly.git",
@@ -90,7 +92,7 @@ def save_state(state, folder=None):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n",
                          "utf-8")
-    temporary.replace(path)
+    desktop.replace(temporary, path)
     return state
 
 

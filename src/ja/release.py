@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-from . import db
+from . import db, desktop
 
 
 def _sha256(path):
@@ -186,7 +186,7 @@ def _keep_current(folder, current):
         kept.name.replace("before-v", "pre-restore-before-v")))
     if renamed != kept:
         sidecar = kept.with_suffix(".json")
-        kept.rename(renamed)
+        desktop.replace(kept, renamed)
         if sidecar.is_file():
             try:
                 manifest = json.loads(sidecar.read_text("utf-8"))
@@ -195,7 +195,7 @@ def _keep_current(folder, current):
                     sidecar.write_text(json.dumps(manifest, indent=2), "utf-8")
             except (ValueError, OSError):
                 pass
-            sidecar.rename(renamed.with_suffix(".json"))
+            desktop.replace(sidecar, renamed.with_suffix(".json"))
     return renamed
 
 
@@ -248,7 +248,7 @@ def restore(folder, backup):
     current = folder / "profile.db"
     for suffix in ("-wal", "-shm"):
         Path(str(current) + suffix).unlink(missing_ok=True)
-    os.replace(staging, current)
+    desktop.replace(staging, current)
     return {"restored": str(backup), "schema_version": version,
             "previous_kept_as": str(kept) if kept else None}
 

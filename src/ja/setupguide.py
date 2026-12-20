@@ -11,7 +11,7 @@ import os
 import platform
 import shutil
 
-from . import hosts
+from . import desktop, hosts
 import sys
 from pathlib import Path
 
@@ -118,7 +118,7 @@ def save_state(done, root=None):
     path = _state_path(root); path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"done": [k for k in KEYS if k in done]}, indent=1)+"\n", "utf-8")
-    os.replace(tmp, path)
+    desktop.replace(tmp, path)
     try: os.chmod(path, 0o600)
     except OSError: pass
     return load_state(root)
@@ -143,11 +143,12 @@ def chrome_ready(system=None, exists=None):
     Windows install is not on PATH, so looking there said 'no Chrome')."""
     system = system or system_name()
     exists = exists or (lambda p: Path(p).is_file())
-    places = list(CHROME_PLACES.get(system, CHROME_PLACES["other"]))
+    places = []
     if system == "windows":
         for base in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
             if os.environ.get(base):
                 places.append(str(Path(os.environ[base]) / "Google" / "Chrome" / "Application" / "chrome.exe"))
+    places += list(CHROME_PLACES.get(system, CHROME_PLACES["other"]))
     return bool(any(exists(p) for p in places)
                 or shutil.which("google-chrome") or shutil.which("chrome") or shutil.which("chromium"))
 

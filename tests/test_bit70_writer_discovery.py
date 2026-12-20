@@ -41,7 +41,8 @@ class DiscoveryTests(unittest.TestCase):
             home = Path(tmp)
             (home / ".local/bin").mkdir(parents=True)
             with mock.patch.object(Path, "home", return_value=home):
-                path = hosts.augmented_path({"PATH": "/usr/bin:/bin"})
+                path = hosts.augmented_path(
+                    {"PATH": os.pathsep.join(["/usr/bin", "/bin"])})
             self.assertIn(str(home / ".local/bin"), path.split(os.pathsep))
             self.assertIn("/usr/bin", path.split(os.pathsep))
 

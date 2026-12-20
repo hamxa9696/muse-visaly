@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a helper started on Windows opens no console
 
@@ -88,14 +87,29 @@ def utf8_rerun(module, argv, runner=subprocess.call):
         return None
     env = {**os.environ, "PYTHONUTF8": "1", "JA_UTF8_RERUN": "1"}
     try:
-        exe = sys.executable
-        quiet = Path(exe).with_name("pythonw.exe")
-        if quiet.is_file():
-            exe = str(quiet)
-        return runner([exe, "-X", "utf8", "-m", module, *argv], env=env,
-                      **quiet_flags())
+        # Keep the same interpreter flavour: a console python reruns
+        # as itself (its window/output are the caller's), pythonw
+        # reruns as pythonw. Swapping console -> pythonw silently
+        # killed the server start: under pythonw there is no console
+        # for its words, and a start failure vanished (Windows CI:
+        # "Visaly did not start" with no output at all).
+        return runner([sys.executable, "-X", "utf8", "-m", module, *argv],
+                      env=env, **quiet_flags())
     except KeyboardInterrupt:
         return 130
+
+
+def ensure_std_streams():
+    """Under pythonw, sys.stdout/sys.stderr can be None: print() and
+    logging then crash, silently. Point missing streams at devnull so
+    a direct pythonw start still runs (the launcher redirects to its
+    log file, which this leaves untouched)."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name, None) is None:
+            try:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+            except OSError:
+                pass
 
 
 def powershell():

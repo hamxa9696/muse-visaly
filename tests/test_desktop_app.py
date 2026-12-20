@@ -153,7 +153,8 @@ class MacBuildTests(unittest.TestCase):
             self.assertEqual(result["warnings"], [])
             contents = dest / "Contents"
             exe = contents / "MacOS" / "Visaly"
-            self.assertTrue(exe.stat().st_mode & stat.S_IXUSR)
+            if sys.platform != "win32":  # Windows has no exec bit to read
+                self.assertTrue(exe.stat().st_mode & stat.S_IXUSR)
             self.assertTrue((contents / "Resources"
                              / "Visaly.icns").is_file())
             plist = plistlib.loads(
@@ -419,9 +420,11 @@ class InstallerWiringTests(unittest.TestCase):
         self.assertIn('open "%s"', self.sh)
         self.assertIn("not a browser tab", self.sh)
         self.assertNotIn("in your browser", self.sh)
-        done = subprocess.run(["bash", "-n", str(ROOT / "install.sh")],
-                              capture_output=True, text=True)
-        self.assertEqual(done.returncode, 0, done.stderr)
+        if sys.platform != "win32":  # install.sh runs on Mac; CI Mac checks it
+            done = subprocess.run(["bash", "-n", str(ROOT / "install.sh")],
+                                  capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace")
+            self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_install_ps1_icon_and_own_window(self):
         self.assertIn("ja.desktop_app windows-icon", self.ps1)
