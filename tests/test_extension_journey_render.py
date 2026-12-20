@@ -271,38 +271,67 @@ class ExtensionJourneyTests(unittest.TestCase):
             ctx.close()
 
             # Chrome's own Allow prompt is browser UI: seed the grant as
-            # Chrome records it, relaunch the same profile.
-            pref = self.data / "profile" / "Default" / "Preferences"
-            prefs = json.loads(pref.read_text("utf-8"))
-            settings = (prefs.setdefault("extensions", {})
-                        .setdefault("settings", {}).setdefault(ext, {}))
+            # Chrome records it, relaunch the same profile. On CI the
+            # first seed was sometimes ignored (the browser had not
+            # finished letting go of the profile, and its exit flush
+            # overwrote the seed), so seed -> relaunch -> prove with
+            # getAll, retrying the whole cycle, never assuming.
             granted = {
                 "api": ["tabs", "activeTab", "scripting", "storage",
                         "sidePanel"],
                 "explicit_host": ["https://*/*", "http://*/*",
                                   "http://127.0.0.1/*"],
                 "manifest_permissions": [], "scriptable_host": []}
-            for key in ("active_permissions", "granted_permissions",
-                        "runtime_granted_permissions"):
-                settings[key] = json.loads(json.dumps(granted))
-            # Newer Chrome withholds host access until the person
-            # turns it on per site; a seeded grant must clear that
-            # too, or permissions.contains still says no (CI).
-            settings["withholding_permissions"] = False
-            settings["withheld_permissions"] = {
-                "api": [], "explicit_host": [],
-                "manifest_permissions": [], "scriptable_host": []}
-            pref.write_text(json.dumps(prefs), "utf-8")
 
-            ctx = launch()
-            try:
+            def seed_grant():
+                # Wait for Chrome to release the profile lock.
+                for lock in (self.data / "profile" / "lockfile",
+                             self.data / "profile" / "SingletonLock"):
+                    for _ in range(100):
+                        if not lock.exists() and not lock.is_symlink():
+                            break
+                        time.sleep(0.2)
+                for name in ("Preferences", "Secure Preferences"):
+                    pref = self.data / "profile" / "Default" / name
+                    if not pref.is_file():
+                        continue
+                    prefs = json.loads(pref.read_text("utf-8"))
+                    settings = (prefs.setdefault("extensions", {})
+                                .setdefault("settings", {})
+                                .setdefault(ext, {}))
+                    if name == "Secure Preferences" and not settings:
+                        continue  # do not invent a second record
+                    for key in ("active_permissions",
+                                "granted_permissions",
+                                "runtime_granted_permissions"):
+                        settings[key] = json.loads(json.dumps(granted))
+                    # Newer Chrome withholds host access until the
+                    # person turns it on per site; a seeded grant must
+                    # clear that too, or contains still says no.
+                    settings["withholding_permissions"] = False
+                    settings["withheld_permissions"] = {
+                        "api": [], "explicit_host": [],
+                        "manifest_permissions": [], "scriptable_host": []}
+                    pref.write_text(json.dumps(prefs), "utf-8")
+
+            ctx = None
+            seen = {}
+            for _attempt in range(3):
+                seed_grant()
+                ctx = launch()
                 worker = (ctx.service_workers[0] if ctx.service_workers
                           else ctx.wait_for_event("serviceworker",
                                                   timeout=15000))
                 seen = worker.evaluate(
                     "async () => await chrome.permissions.getAll()")
-                self.assertIn("https://*/*", seen.get("origins", []), seen)
-                self.assertIn("tabs", seen.get("permissions", []), seen)
+                if ("https://*/*" in seen.get("origins", [])
+                        and "tabs" in seen.get("permissions", [])):
+                    break
+                ctx.close()
+                ctx = None
+            self.assertIsNotNone(
+                ctx, f"seeded Allow grant never took: getAll={seen}")
+            try:
                 opt = ctx.new_page()
                 watch(opt)
                 try:
