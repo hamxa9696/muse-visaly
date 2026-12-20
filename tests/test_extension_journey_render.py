@@ -268,6 +268,15 @@ class ExtensionJourneyTests(unittest.TestCase):
             opt.wait_for_timeout(3000)
             opt.screenshot(path=str(shots / "05-allow-asking.png"),
                            full_page=True)
+            # Close pages first: a pending Allow prompt can keep the
+            # browser (and its profile lock) alive past ctx.close()
+            # on CI, and the seeded grant then gets overwritten by
+            # the still-running browser's exit flush.
+            for page in list(ctx.pages):
+                try:
+                    page.close()
+                except Exception:
+                    pass
             ctx.close()
 
             # Chrome's own Allow prompt is browser UI: seed the grant as
@@ -324,6 +333,17 @@ class ExtensionJourneyTests(unittest.TestCase):
                                                   timeout=15000))
                 seen = worker.evaluate(
                     "async () => await chrome.permissions.getAll()")
+                pref = self.data / "profile" / "Default" / "Preferences"
+                try:
+                    saved = json.loads(pref.read_text("utf-8"))
+                    record = (saved.get("extensions", {})
+                              .get("settings", {}).get(ext, {}))
+                    print(f"[seed-grant] ext={ext} getAll={seen} "
+                          f"prefs_active={record.get('active_permissions')} "
+                          f"prefs_path={record.get('path')}", flush=True)
+                except Exception as exc:
+                    print(f"[seed-grant] prefs unreadable: {exc}",
+                          flush=True)
                 if ("https://*/*" in seen.get("origins", [])
                         and "tabs" in seen.get("permissions", [])):
                     break
