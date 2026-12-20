@@ -47,6 +47,24 @@ def _api(path, body=None):
         return json.loads(reply.read().decode("utf-8"))
 
 
+def _goto(page, url, timeout=60000):
+    """Goto that survives the extension reopening its options page
+    (install/update after the manifest change) mid-navigation:
+    retry until our navigation wins."""
+    deadline = time.monotonic() + timeout / 1000
+    while True:
+        try:
+            page.goto(url, timeout=timeout)
+            if page.url == url or url.split("?")[0] in page.url:
+                return
+        except Exception as exc:
+            if "interrupted by another navigation" not in str(exc):
+                raise
+        if time.monotonic() > deadline:
+            raise AssertionError(f"could not reach {url}; at {page.url}")
+        page.wait_for_timeout(500)
+
+
 def _wait_text(page, selector, needle, timeout=20.0):
     """Poll text: extension-page CSP refuses wait_for_function eval
     on some Chromium builds (Windows CI)."""
@@ -224,11 +242,11 @@ class ExtensionJourneyTests(unittest.TestCase):
 
             ctx = launch()
             worker = (ctx.service_workers[0] if ctx.service_workers else
-                      ctx.wait_for_event("serviceworker", timeout=15000))
+                      ctx.wait_for_event("serviceworker", timeout=60000))
             ext = worker.url.split("/")[2]
             app = ctx.new_page()
             watch(app)
-            app.goto(BASE + "/")
+            _goto(app, BASE + "/")
             app.wait_for_selector("text=Welcome to Visaly", timeout=20000)
             app.wait_for_timeout(2000)
             app.screenshot(path=str(shots / "01-welcome.png"))
@@ -261,7 +279,7 @@ class ExtensionJourneyTests(unittest.TestCase):
 
             opt = ctx.new_page()
             watch(opt)
-            opt.goto(f"chrome-extension://{ext}/options.html")
+            _goto(opt, f"chrome-extension://{ext}/options.html")
             opt.wait_for_timeout(1500)
             self.assertIn("buttons ready", opt.inner_text("#build"))
             opt.click("#advanced-port summary")
@@ -307,25 +325,25 @@ class ExtensionJourneyTests(unittest.TestCase):
             ctx = launch()
             worker = (ctx.service_workers[0] if ctx.service_workers
                       else ctx.wait_for_event("serviceworker",
-                                              timeout=15000))
-            seen = worker.evaluate(
-                "async () => await chrome.permissions.getAll()")
+                                              timeout=60000))
+            # Chrome may take a moment to pick up the edited manifest
+            # on relaunch (macOS CI flake): poll, don't assert once.
+            seen = {}
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                seen = worker.evaluate(
+                    "async () => await chrome.permissions.getAll()")
+                if ("https://*/*" in seen.get("origins", [])
+                        and "tabs" in seen.get("permissions", [])):
+                    break
+                time.sleep(0.5)
             self.assertIn("https://*/*", seen.get("origins", []), seen)
             self.assertIn("tabs", seen.get("permissions", []), seen)
             try:
                 opt = ctx.new_page()
                 watch(opt)
-                try:
-                    opt.goto(f"chrome-extension://{ext}/options.html")
-                except Exception as exc:
-                    # The options page can reload itself on relaunch,
-                    # interrupting our navigation to the same URL
-                    # (seen on macOS CI). We are already heading to
-                    # the right page; wait and continue.
-                    if "interrupted by another navigation" not in str(exc):
-                        raise
-                    opt.wait_for_load_state("load", timeout=15000)
-                _wait_text(opt, "#perm-state", "Allow is on", 20)
+                _goto(opt, f"chrome-extension://{ext}/options.html")
+                _wait_text(opt, "#perm-state", "Allow is on", 60)
                 if opt.locator("#continue").is_visible():
                     opt.click("#continue")
                     opt.wait_for_timeout(1000)
@@ -336,7 +354,7 @@ class ExtensionJourneyTests(unittest.TestCase):
                 # details/write-yourself screens in between.
                 app = ctx.new_page()
                 watch(app)
-                app.goto(BASE + "/")
+                _goto(app, BASE + "/")
                 app.wait_for_selector("text=Welcome to Visaly",
                                       timeout=20000)
                 app.wait_for_timeout(2500)
@@ -373,14 +391,14 @@ class ExtensionJourneyTests(unittest.TestCase):
                     full_page=True)
                 pop = ctx.new_page()
                 watch(pop)
-                pop.goto(f"chrome-extension://{ext}/popup.html")
+                _goto(pop, f"chrome-extension://{ext}/popup.html")
                 pop.wait_for_timeout(2500)
                 self.assertIn("Allow is on", pop.inner_text("body"))
                 pop.screenshot(path=str(shots / "07-popup.png"),
                                full_page=True)
                 pan = ctx.new_page()
                 watch(pan)
-                pan.goto(f"chrome-extension://{ext}/panel.html")
+                _goto(pan, f"chrome-extension://{ext}/panel.html")
                 pan.wait_for_timeout(2000)
                 self.assertIn("buttons ready", pan.inner_text("body"))
                 pan.screenshot(path=str(shots / "08-panel.png"),
@@ -392,7 +410,7 @@ class ExtensionJourneyTests(unittest.TestCase):
                                               body=HTML))
                 form = ctx.new_page()
                 watch(form)
-                form.goto(FORM)
+                _goto(form, FORM)
                 form.wait_for_timeout(3000)
                 form.screenshot(path=str(shots / "09-form-before.png"),
                                 full_page=True)
@@ -403,13 +421,21 @@ class ExtensionJourneyTests(unittest.TestCase):
                     {op: 'fill-tab', tabId: tab.id, url: tab.url});
                 }""", FORM)
                 self.assertTrue(reply and reply.get("ok"), reply)
-                form.wait_for_timeout(10000)
-                values = form.evaluate(
-                    "({first:document.querySelector('[name=first]').value,"
-                    "email:document.querySelector('[name=email]').value,"
-                    "sponsor:document.querySelector('[name=sponsor]').value,"
-                    "declare:document.querySelector('[name=declare]').checked,"
-                    "submitted:window.submitted})")
+                # Poll for the fill instead of a fixed sleep: slow CI
+                # runners (macOS) can need longer, fast ones finish
+                # sooner. Declaration/submit asserted after.
+                values = {}
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    values = form.evaluate(
+                        "({first:document.querySelector('[name=first]').value,"
+                        "email:document.querySelector('[name=email]').value,"
+                        "sponsor:document.querySelector('[name=sponsor]').value,"
+                        "declare:document.querySelector('[name=declare]').checked,"
+                        "submitted:window.submitted})")
+                    if values.get("first") == "Alex":
+                        break
+                    form.wait_for_timeout(500)
                 self.assertEqual(
                     {"first": "Alex", "email": "alex@example.com",
                      "sponsor": "Yes", "declare": False,
