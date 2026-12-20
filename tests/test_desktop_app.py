@@ -332,6 +332,7 @@ class LauncherWindowTests(unittest.TestCase):
                              {"directory": "Profile 1", "name": "W"}])
         result = desktop_launch.open_dashboard(
             opener=self.opener, helper=helper, platform="win32",
+            chooser=lambda profiles, platform: None,
             edge_finder=lambda _p: "msedge.exe",
             edge_profiles_fn=lambda system=None: [
                 {"directory": "Default", "name": "Edge"}])

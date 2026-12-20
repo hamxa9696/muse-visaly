@@ -797,7 +797,7 @@ def _start_server(runner=None, root=None, log_file=None, port=None):
 def _show_failure(log_file):
     message = ("Visaly could not start. A report was saved: "
                f"{log_file}. Send that file for help.")
-    if sys.platform == "win32":
+    if sys.platform == "win32" and os.environ.get("JA_NO_NOTIFY") != "1":
         try:
             import ctypes
 
@@ -813,7 +813,8 @@ def _show_failure(log_file):
 def _show_open_failure(message, platform=None):
     """Open failures must be visible even under pythonw, where
     stderr goes nowhere."""
-    if (platform or sys.platform) == "win32":
+    if ((platform or sys.platform) == "win32"
+            and os.environ.get("JA_NO_NOTIFY") != "1"):
         try:
             import ctypes
 
@@ -934,6 +935,8 @@ def _choose_profile_dialog(profiles, platform=None, runner=None):
     fallback): ask here instead, once, and remember the answer.
     Returns the picked profile dict or None (cancelled/unavailable).
     Only enumerated name + directory are shown, never an email."""
+    if os.environ.get("JA_NO_NOTIFY") == "1":
+        return None  # automation/CI: never block on a native picker
     platform = platform or sys.platform
     labels = [f"{p['name']} — {p['directory']}" for p in profiles]
     picked = None
