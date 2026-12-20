@@ -300,42 +300,41 @@ class ExtensionJourneyTests(unittest.TestCase):
                         if not lock.exists() and not lock.is_symlink():
                             break
                         time.sleep(0.2)
-                for name in ("Preferences", "Secure Preferences"):
-                    pref = self.data / "profile" / "Default" / name
-                    if not pref.is_file():
-                        print(f"[seed-grant] {name}: missing", flush=True)
-                        continue
-                    prefs = json.loads(pref.read_text("utf-8"))
-                    records = (prefs.setdefault("extensions", {})
-                               .setdefault("settings", {}))
-                    print(f"[seed-grant] {name} records=" + repr({
-                        k: (v.get("path"), v.get("active_permissions"))
-                        for k, v in records.items()}), flush=True)
-                    # Seed our extension's record wherever Chrome put
-                    # it: by id, or by its folder path (on CI the id
-                    # entry in Preferences was an empty shell with no
-                    # path, and Chrome ignored it).
-                    targets = [records.setdefault(ext, {})]
-                    for key, record in records.items():
-                        path = str(record.get("path") or "")
-                        if key != ext and path.replace("\\", "/") \
-                                .rstrip("/").endswith("/extension"):
-                            targets.append(record)
-                    for settings in targets:
-                        for key in ("active_permissions",
-                                    "granted_permissions",
-                                    "runtime_granted_permissions"):
-                            settings[key] = json.loads(
-                                json.dumps(granted))
-                        # Newer Chrome withholds host access until the
-                        # person turns it on per site; a seeded grant
-                        # must clear that too, or contains says no.
-                        settings["withholding_permissions"] = False
-                        settings["withheld_permissions"] = {
-                            "api": [], "explicit_host": [],
-                            "manifest_permissions": [],
-                            "scriptable_host": []}
-                    pref.write_text(json.dumps(prefs), "utf-8")
+                # On Windows/Mac Chrome keeps the extension record in
+                # Secure Preferences, whose integrity check silently
+                # resets any hand-edited grant. The working seed
+                # (proved locally by simulating that layout): put the
+                # real record, grant added, into Preferences and
+                # remove Secure Preferences; Chrome migrates it back
+                # on launch with the grant intact.
+                default = self.data / "profile" / "Default"
+                pref = default / "Preferences"
+                secure = default / "Secure Preferences"
+                prefs = json.loads(pref.read_text("utf-8"))
+                records = (prefs.setdefault("extensions", {})
+                           .setdefault("settings", {}))
+                if secure.is_file():
+                    try:
+                        saved = json.loads(secure.read_text("utf-8"))
+                        real = (saved.get("extensions", {})
+                                .get("settings", {}).get(ext))
+                    except (ValueError, OSError):
+                        real = None
+                    if real and not records.get(ext, {}).get("path"):
+                        records[ext] = real
+                    secure.unlink()
+                settings = records.setdefault(ext, {})
+                for key in ("active_permissions", "granted_permissions",
+                            "runtime_granted_permissions"):
+                    settings[key] = json.loads(json.dumps(granted))
+                # Newer Chrome withholds host access until the person
+                # turns it on per site; a seeded grant must clear
+                # that too, or permissions.contains still says no.
+                settings["withholding_permissions"] = False
+                settings["withheld_permissions"] = {
+                    "api": [], "explicit_host": [],
+                    "manifest_permissions": [], "scriptable_host": []}
+                pref.write_text(json.dumps(prefs), "utf-8")
 
             ctx = None
             seen = {}
