@@ -1214,7 +1214,7 @@ def main(answering=None, starter=None, opener=None, helper=None,
                     ensured and ensured.get("restarted_stale")),
                 "build": ensured.get("build") if ensured else None,
                 "expected": ensured.get("expected") if ensured else None,
-                "log": str(log_file), "url": url}
+                "log": str(log_file)}
     bundle = (Path(app_path) if app_path
               else desktop_app.mac_app_path())
     if (platform == "darwin" and helper is None

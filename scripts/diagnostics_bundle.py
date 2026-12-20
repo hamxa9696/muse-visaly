@@ -2,7 +2,7 @@
 """One-click local diagnostics bundle. No telemetry, no secrets:
 versions, build stamps, OS/Python, server registry shape only.
 Candidate documents, answers, codes and tokens are never read."""
-import json, platform, re, sys
+import json, platform, re
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SECRET = re.compile(r"(token|password|secret|code|key)\s*[:=]\s*\S+", re.I)
