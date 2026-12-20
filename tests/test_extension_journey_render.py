@@ -11,6 +11,7 @@ untouched, Submit never pressed, trust check ready.
 import base64
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -68,6 +69,12 @@ class ExtensionJourneyTests(unittest.TestCase):
     def setUp(self):
         self.data = Path(tempfile.mkdtemp(prefix="visaly-ext-journey-"))
         (self.data / "bin").mkdir()
+        # A copy of the extension: after the Allow click below, its
+        # manifest is edited in place (same folder, same extension
+        # id, pairing storage kept) - see the Allow step.
+        self.ext_dir = self.data / "extension"
+        shutil.copytree(EXT, self.ext_dir, ignore=shutil.ignore_patterns(
+            "__pycache__", "store", "visaly-extension.zip"))
         sys.path.insert(0, str(ROOT / "src"))
         from ja.web import handoff
         self.binary = str(handoff.browser_binary())
@@ -209,8 +216,8 @@ class ExtensionJourneyTests(unittest.TestCase):
                     headless=False, viewport={"width": 1280, "height": 800},
                     record_video_dir=str(shots / "video"),
                     args=["--headless=new",
-                          f"--disable-extensions-except={EXT}",
-                          f"--load-extension={EXT}"])
+                          f"--disable-extensions-except={self.ext_dir}",
+                          f"--load-extension={self.ext_dir}"])
                 ctx.grant_permissions(
                     ["clipboard-read", "clipboard-write"], origin=BASE)
                 return ctx
@@ -269,9 +276,7 @@ class ExtensionJourneyTests(unittest.TestCase):
             opt.screenshot(path=str(shots / "05-allow-asking.png"),
                            full_page=True)
             # Close pages first: a pending Allow prompt can keep the
-            # browser (and its profile lock) alive past ctx.close()
-            # on CI, and the seeded grant then gets overwritten by
-            # the still-running browser's exit flush.
+            # browser alive past ctx.close() on CI.
             for page in list(ctx.pages):
                 try:
                     page.close()
@@ -279,91 +284,34 @@ class ExtensionJourneyTests(unittest.TestCase):
                     pass
             ctx.close()
 
-            # Chrome's own Allow prompt is browser UI: seed the grant as
-            # Chrome records it, relaunch the same profile. On CI the
-            # first seed was sometimes ignored (the browser had not
-            # finished letting go of the profile, and its exit flush
-            # overwrote the seed), so seed -> relaunch -> prove with
-            # getAll, retrying the whole cycle, never assuming.
-            granted = {
-                "api": ["tabs", "activeTab", "scripting", "storage",
-                        "sidePanel"],
-                "explicit_host": ["https://*/*", "http://*/*",
-                                  "http://127.0.0.1/*"],
-                "manifest_permissions": [], "scriptable_host": []}
-
-            def seed_grant():
-                # Wait for Chrome to release the profile lock.
-                for lock in (self.data / "profile" / "lockfile",
-                             self.data / "profile" / "SingletonLock"):
-                    for _ in range(100):
-                        if not lock.exists() and not lock.is_symlink():
-                            break
-                        time.sleep(0.2)
-                # On Windows/Mac Chrome keeps the extension record in
-                # Secure Preferences, whose integrity check silently
-                # resets any hand-edited grant. The working seed
-                # (proved locally by simulating that layout): put the
-                # real record, grant added, into Preferences and
-                # remove Secure Preferences; Chrome migrates it back
-                # on launch with the grant intact.
-                default = self.data / "profile" / "Default"
-                pref = default / "Preferences"
-                secure = default / "Secure Preferences"
-                prefs = json.loads(pref.read_text("utf-8"))
-                records = (prefs.setdefault("extensions", {})
-                           .setdefault("settings", {}))
-                if secure.is_file():
-                    try:
-                        saved = json.loads(secure.read_text("utf-8"))
-                        real = (saved.get("extensions", {})
-                                .get("settings", {}).get(ext))
-                    except (ValueError, OSError):
-                        real = None
-                    if real and not records.get(ext, {}).get("path"):
-                        records[ext] = real
-                    secure.unlink()
-                settings = records.setdefault(ext, {})
-                for key in ("active_permissions", "granted_permissions",
-                            "runtime_granted_permissions"):
-                    settings[key] = json.loads(json.dumps(granted))
-                # Newer Chrome withholds host access until the person
-                # turns it on per site; a seeded grant must clear
-                # that too, or permissions.contains still says no.
-                settings["withholding_permissions"] = False
-                settings["withheld_permissions"] = {
-                    "api": [], "explicit_host": [],
-                    "manifest_permissions": [], "scriptable_host": []}
-                pref.write_text(json.dumps(prefs), "utf-8")
-
-            ctx = None
-            seen = {}
-            for _attempt in range(3):
-                seed_grant()
-                ctx = launch()
-                worker = (ctx.service_workers[0] if ctx.service_workers
-                          else ctx.wait_for_event("serviceworker",
-                                                  timeout=15000))
-                seen = worker.evaluate(
-                    "async () => await chrome.permissions.getAll()")
-                pref = self.data / "profile" / "Default" / "Preferences"
-                try:
-                    saved = json.loads(pref.read_text("utf-8"))
-                    record = (saved.get("extensions", {})
-                              .get("settings", {}).get(ext, {}))
-                    print(f"[seed-grant] ext={ext} getAll={seen} "
-                          f"prefs_active={record.get('active_permissions')} "
-                          f"prefs_path={record.get('path')}", flush=True)
-                except Exception as exc:
-                    print(f"[seed-grant] prefs unreadable: {exc}",
-                          flush=True)
-                if ("https://*/*" in seen.get("origins", [])
-                        and "tabs" in seen.get("permissions", [])):
-                    break
-                ctx.close()
-                ctx = None
-            self.assertIsNotNone(
-                ctx, f"seeded Allow grant never took: getAll={seen}")
+            # Chrome's own Allow prompt is browser UI no test can
+            # click, and seeding the grant into the profile does not
+            # survive on Windows/Mac: the record lives in Secure
+            # Preferences, whose integrity check resets hand edits
+            # (proved on CI; Preferences edits are ignored there).
+            # What Chrome itself honours everywhere: the same
+            # extension folder (same id, pairing storage kept) whose
+            # manifest now declares those optional permissions as
+            # required - exactly the state after a person clicks
+            # Allow. The asking state above was the real extension.
+            manifest_path = self.ext_dir / "manifest.json"
+            manifest = json.loads(manifest_path.read_text("utf-8"))
+            manifest["permissions"] = sorted(set(
+                manifest["permissions"]
+                + manifest.pop("optional_permissions", [])))
+            manifest["host_permissions"] = sorted(set(
+                manifest["host_permissions"]
+                + manifest.pop("optional_host_permissions", [])))
+            manifest_path.write_text(json.dumps(manifest, indent=2),
+                                     "utf-8")
+            ctx = launch()
+            worker = (ctx.service_workers[0] if ctx.service_workers
+                      else ctx.wait_for_event("serviceworker",
+                                              timeout=15000))
+            seen = worker.evaluate(
+                "async () => await chrome.permissions.getAll()")
+            self.assertIn("https://*/*", seen.get("origins", []), seen)
+            self.assertIn("tabs", seen.get("permissions", []), seen)
             try:
                 opt = ctx.new_page()
                 watch(opt)
