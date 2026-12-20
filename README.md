@@ -138,3 +138,7 @@ cd web && npm ci && npx tsc -b && npm run build   # after changing the pages; co
 Use a separate data folder for experiments (`JA_DATA_HOME=/tmp/visaly-test`) and a second port
 (`VISALY_PORT=8799`) to run a second copy beside your own. Contributor rules are in
 [AGENTS.md](AGENTS.md).
+
+## License
+
+Visaly is open source under the [MIT License](LICENSE).
