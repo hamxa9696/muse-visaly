@@ -66,7 +66,8 @@ jobs:
           python -m pip install -e ".[render,web]"
           python -m playwright install chromium
       - name: Unit tests
-        run: python -m unittest discover -s tests -q
+        timeout-minutes: 20
+        run: python -m unittest discover -s tests -v
       - name: Form-filling bench and form zoo (the helper fills every kind of control, in a real browser)
         # run even when an unrelated unit test is red, so the form gate is
         # never silently skipped
