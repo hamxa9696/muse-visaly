@@ -1755,7 +1755,11 @@ def run_answer(body: dict = Body(...)):
 
 @app.get("/api/tasks")
 def task_list():
-    return tasks.listing(60, since=fresh.settings(state.folder())["activity_since"])
+    try:
+        folder = state.folder()
+    except ValueError:
+        return []  # no candidate yet: the dashboard polls from first load
+    return tasks.listing(60, since=fresh.settings(folder)["activity_since"])
 
 
 @app.post("/api/tasks/{task_id}/cancel")

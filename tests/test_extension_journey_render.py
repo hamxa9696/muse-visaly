@@ -276,17 +276,33 @@ class ExtensionJourneyTests(unittest.TestCase):
             prefs = json.loads(pref.read_text("utf-8"))
             settings = (prefs.setdefault("extensions", {})
                         .setdefault("settings", {}).setdefault(ext, {}))
-            for key in ("active_permissions", "granted_permissions"):
-                settings[key] = {
-                    "api": ["tabs", "activeTab", "scripting", "storage",
-                            "sidePanel"],
-                    "explicit_host": ["https://*/*", "http://*/*",
-                                      "http://127.0.0.1/*"],
-                    "manifest_permissions": [], "scriptable_host": []}
+            granted = {
+                "api": ["tabs", "activeTab", "scripting", "storage",
+                        "sidePanel"],
+                "explicit_host": ["https://*/*", "http://*/*",
+                                  "http://127.0.0.1/*"],
+                "manifest_permissions": [], "scriptable_host": []}
+            for key in ("active_permissions", "granted_permissions",
+                        "runtime_granted_permissions"):
+                settings[key] = json.loads(json.dumps(granted))
+            # Newer Chrome withholds host access until the person
+            # turns it on per site; a seeded grant must clear that
+            # too, or permissions.contains still says no (CI).
+            settings["withholding_permissions"] = False
+            settings["withheld_permissions"] = {
+                "api": [], "explicit_host": [],
+                "manifest_permissions": [], "scriptable_host": []}
             pref.write_text(json.dumps(prefs), "utf-8")
 
             ctx = launch()
             try:
+                worker = (ctx.service_workers[0] if ctx.service_workers
+                          else ctx.wait_for_event("serviceworker",
+                                                  timeout=15000))
+                seen = worker.evaluate(
+                    "async () => await chrome.permissions.getAll()")
+                self.assertIn("https://*/*", seen.get("origins", []), seen)
+                self.assertIn("tabs", seen.get("permissions", []), seen)
                 opt = ctx.new_page()
                 watch(opt)
                 try:
@@ -370,10 +386,7 @@ class ExtensionJourneyTests(unittest.TestCase):
                 form.wait_for_timeout(3000)
                 form.screenshot(path=str(shots / "09-form-before.png"),
                                 full_page=True)
-                worker = (ctx.service_workers[0] if ctx.service_workers
-                          else ctx.wait_for_event("serviceworker",
-                                                  timeout=15000))
-                reply = worker.evaluate("""async (url) => {
+                reply = pop.evaluate("""async (url) => {
                   const tabs = await chrome.tabs.query({});
                   const tab = tabs.find(t => t.url === url);
                   return await chrome.runtime.sendMessage(

@@ -170,6 +170,16 @@ class FillSessionTests(unittest.TestCase):
             deadline = time.time() + 10
             while len(opened) < 2 and time.time() < deadline:
                 time.sleep(0.05)
+        # Wait for the resume thread itself to finish: it holds the
+        # database open, and Windows cannot delete the folder under it.
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if handoff._resuming.acquire(blocking=False):
+                handoff._resuming.release()
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("resume thread did not finish")
         self.assertEqual(["APP-bbbbbb", "APP-cccccc"], opened)  # ordered, no stampede
         self.assertEqual("waiting-login",
                          fillsession.get(self.folder, "APP-dddddd")["state"])
