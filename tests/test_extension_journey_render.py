@@ -303,24 +303,38 @@ class ExtensionJourneyTests(unittest.TestCase):
                 for name in ("Preferences", "Secure Preferences"):
                     pref = self.data / "profile" / "Default" / name
                     if not pref.is_file():
+                        print(f"[seed-grant] {name}: missing", flush=True)
                         continue
                     prefs = json.loads(pref.read_text("utf-8"))
-                    settings = (prefs.setdefault("extensions", {})
-                                .setdefault("settings", {})
-                                .setdefault(ext, {}))
-                    if name == "Secure Preferences" and not settings:
-                        continue  # do not invent a second record
-                    for key in ("active_permissions",
-                                "granted_permissions",
-                                "runtime_granted_permissions"):
-                        settings[key] = json.loads(json.dumps(granted))
-                    # Newer Chrome withholds host access until the
-                    # person turns it on per site; a seeded grant must
-                    # clear that too, or contains still says no.
-                    settings["withholding_permissions"] = False
-                    settings["withheld_permissions"] = {
-                        "api": [], "explicit_host": [],
-                        "manifest_permissions": [], "scriptable_host": []}
+                    records = (prefs.setdefault("extensions", {})
+                               .setdefault("settings", {}))
+                    print(f"[seed-grant] {name} records=" + repr({
+                        k: (v.get("path"), v.get("active_permissions"))
+                        for k, v in records.items()}), flush=True)
+                    # Seed our extension's record wherever Chrome put
+                    # it: by id, or by its folder path (on CI the id
+                    # entry in Preferences was an empty shell with no
+                    # path, and Chrome ignored it).
+                    targets = [records.setdefault(ext, {})]
+                    for key, record in records.items():
+                        path = str(record.get("path") or "")
+                        if key != ext and path.replace("\\", "/") \
+                                .rstrip("/").endswith("/extension"):
+                            targets.append(record)
+                    for settings in targets:
+                        for key in ("active_permissions",
+                                    "granted_permissions",
+                                    "runtime_granted_permissions"):
+                            settings[key] = json.loads(
+                                json.dumps(granted))
+                        # Newer Chrome withholds host access until the
+                        # person turns it on per site; a seeded grant
+                        # must clear that too, or contains says no.
+                        settings["withholding_permissions"] = False
+                        settings["withheld_permissions"] = {
+                            "api": [], "explicit_host": [],
+                            "manifest_permissions": [],
+                            "scriptable_host": []}
                     pref.write_text(json.dumps(prefs), "utf-8")
 
             ctx = None
