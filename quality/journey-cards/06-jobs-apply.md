@@ -72,25 +72,25 @@ the part named; the rest remains UNPROVEN.
 
 | # | Checklist item | Covered by |
 |---|---|---|
-| 1 | Double-click or rapid repeated clicks | UNPROVEN |
+| 1 | Double-click or rapid repeated clicks | tests/test_launch_guard.py::test_double_click_and_polling_storm_open_once + ActionButton pending guard (partial: not every button) |
 | 2 | Empty, huge, Unicode or Japanese input; paths with spaces | tests/test_bit82_qa_fixes.py::test_invalid_salary_floors_are_plain_errors_not_silent_keeps (partial: invalid input; huge/Unicode UNPROVEN) |
 | 3 | A slow response (over 3 s) and timeouts | UNPROVEN |
 | 4 | Offline, or the network drops mid-step | tests/test_find_jobs.py::test_a_dropped_page_is_tried_again_then_skipped_without_losing_the_rest (partial: board drop, not candidate offline) |
 | 5 | A permission declined, then granted later | UNPROVEN |
-| 6 | An older version installed, or an old server still running | UNPROVEN |
-| 7 | A second instance of the app running | UNPROVEN |
+| 6 | An older version installed, or an old server still running | tests/test_bit77_single_server.py::test_adopts_newest_and_stops_stale_own (partial: stale server) |
+| 7 | A second instance of the app running | tests/test_bit77_single_server.py::test_adopts_newest_and_stops_stale_own (partial: second instance adopts newest) |
 | 8 | The app is closed or restarted mid-flow | tests/test_fresh_start.py::test_finding_jobs_starts_again_after_a_restart_twice_at_most_and_sending_never (partial) |
 | 9 | Partial failure (some parts succeed) | tests/test_find_jobs.py::test_a_request_still_failing_is_skipped_and_the_rest_is_read |
 | 10 | Back, refresh, or a reopen after a week | UNPROVEN |
 | 11 | Errors shown in human language | tests/test_error_contract.py::test_generic_error_is_plain_and_leaks_nothing (partial: error shape only) |
-| 12 | Every control visibly responds, or is visibly disabled | UNPROVEN |
-| 13 | Every timer or counter actually moves | UNPROVEN |
+| 12 | Every control visibly responds, or is visibly disabled | scripts/sentinels.py dead-button class + tests/test_bit83_sentinels_gate_r.py::test_eight_classes_with_controls (partial: L4 screens hooked) |
+| 13 | Every timer or counter actually moves | scripts/sentinels.py frozen-timer class + tests/test_bit83_sentinels_gate_r.py::test_eight_classes_with_controls (partial) |
 | 14 | Lists have a declared sort order | tests/test_find_jobs.py::test_then_the_newest_postings_with_the_candidates_titles_flagged_or_not |
-| 15 | No message appears twice | UNPROVEN |
+| 15 | No message appears twice | scripts/sentinels.py duplicate class + tests/test_bit83_sentinels_gate_r.py::test_duplicate_is_context_aware (partial) |
 | 16 | External actions open the correct target (the user's Chrome, the user's folder) | UNPROVEN |
-| 17 | Timezone and date edges | UNPROVEN |
+| 17 | Timezone and date edges | tests/test_adjacent.py::test_dst_shift_is_explicit + tests/test_round2_a.py::test_dst_gap_and_ambiguous_slots_refused (partial: scheduling) |
 | 18 | Large data volumes (over 1,000 rows, paging) | UNPROVEN |
-| 19 | Upgrade from N-1 and N-2 with real data | UNPROVEN |
+| 19 | Upgrade from N-1 and N-2 with real data | tests/test_bit83_sentinels_gate_r.py::test_gate_r_harness_passes_and_names_unproven (scripts/gate_r.py upgrade/rollback L3 rehearsal) (partial: synthetic data; real data UNPROVEN) |
 | 20 | Every entry point into the journey works | UNPROVEN |
 
 ## UX contract overrides

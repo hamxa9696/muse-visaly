@@ -1,6 +1,6 @@
 # Installer pinning and signing — the path, and what is UNPROVEN
 
-Status (bit84): **hash-lock landed; installer consumption + signing UNPROVEN.**
+Status (bit85): **hash-lock landed and installers consume it (--require-hashes then --no-deps); signing UNPROVEN.**
 Step 1 below is done in-repo: `requirements.lock` carries sha256
 hashes for every published file of every pin (30/30 pins, 957
 hashes, all platforms), `quality_gate.py` requires them, and CI

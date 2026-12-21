@@ -211,7 +211,7 @@ class FrontendContractTests(unittest.TestCase):
         # bit82 totals were raw 14, onclick-api 13, except-pass 78.
         self.assertLessEqual(totals["raw-async-onclick"], 3)
         self.assertLessEqual(totals["onclick-api-call"], 4)
-        self.assertLessEqual(totals["except-pass"], 78)
+        self.assertLessEqual(totals["except-pass"], 119)  # bit85: detector widened to comment forms; audited total, falls only
         for rel in ("web/src/pages/Settings.tsx", "web/src/pages/Setup.tsx",
                     "web/src/components/Desk.tsx",
                     "web/src/components/FormAnswers.tsx"):

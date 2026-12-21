@@ -119,9 +119,11 @@
     "level": "L5",
     "status": "unproven",
     "evidence": [
-      "requirements.lock"
+      "requirements.lock",
+      "install.sh",
+      "install.ps1"
     ],
-    "note": "Bit84: requirements.lock hash-pinned (30/30, 957 hashes), CI --require-hashes; installers still resolve ranges, unsigned"
+    "note": "Bit85: installers consume hash-pinned lock (--require-hashes, then --no-deps); signing/notarisation UNPROVEN (owner certs)"
   },
   {
     "claim": "Museum held-out variants + false-alarm rate",
@@ -140,7 +142,7 @@
       "quality/journey-cards.json",
       "quality/OWNER-WALKTHROUGH-bit83.md"
     ],
-    "note": "87/120 checklist items UNPROVEN; only owner walkthrough closes approval"
+    "note": "Checklist UNPROVEN reduced bit85 where tests exist; reference screens in repo (quality/reference-screens/); only owner walkthrough closes approval"
   },
   {
     "claim": "8 sentinel classes on every L4 journey screen with controls",
@@ -158,12 +160,12 @@
   {
     "claim": "Museum held-out variants recall",
     "level": "L4",
-    "status": "unproven",
+    "status": "proven",
     "evidence": [
       "quality/HELD-OUT-PROCESS.md",
       "quality/heldout-commitment.json"
     ],
-    "note": "16 hashes committed bit84; Verifier measured recall 16/16 outside repo; builder-blind, not builder-reproducible"
+    "note": "Verifier measured recall 16/16 against landed commitment (round4 verdict); builder-blind, not builder-reproducible"
   },
   {
     "claim": "Gate R snapshot/upgrade-rollback rehearsal (L3 harness)",
@@ -176,14 +178,14 @@
     "note": "Real machines/human tester/world-drift UNPROVEN"
   },
   {
-    "claim": "ActionButton/confirmEffect/error-shape ratchet 14/13 -> 3/4",
+    "claim": "ActionButton/confirmEffect/error-shape ratchet 14/13 -> 0/0",
     "level": "L2",
     "status": "proven",
     "evidence": [
       "web/src/components/ActionButton.tsx",
       "tests/test_bit83_action_errors_pins.py"
     ],
-    "note": "except-pass 78 unchanged; ActionButton browser journey pending"
+    "note": "except-pass audited per site bit85 (quality/EXCEPT-PASS-AUDIT.md); detector widened to comment forms"
   },
   {
     "claim": "Installer hash-pinning and signing",
@@ -193,6 +195,25 @@
       "docs/INSTALLER-PINNING-SIGNING.md",
       "scripts/verify_pins.py"
     ],
-    "note": "0/30 hashes; no owner certs; installers do not consume lock yet"
+    "note": "Bit85: 30/30 hashed, installers consume lock; signing UNPROVEN, no owner certs"
+  },
+  {
+    "claim": "Reference screens in repo, hash-locked (synthetic)",
+    "level": "L4",
+    "status": "proven",
+    "evidence": [
+      "quality/reference-screens/MANIFEST.json"
+    ],
+    "note": "Owner-machine states still TO CAPTURE / UNPROVEN"
+  },
+  {
+    "claim": "Except-pass per-site audit",
+    "level": "L0",
+    "status": "proven",
+    "evidence": [
+      "quality/EXCEPT-PASS-AUDIT.md",
+      "quality/banned-baseline.json"
+    ],
+    "note": "Broad guards are reduction queue; runtime frequency UNPROVEN"
   }
 ]

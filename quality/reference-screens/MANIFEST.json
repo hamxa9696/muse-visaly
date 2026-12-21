@@ -1,0 +1,89 @@
+{
+  "rule": "Reference screens are synthetic-data captures for owner walkthrough comparison; hashes lock the exact images. Owner-machine states remain TO CAPTURE / UNPROVEN.",
+  "screens": [
+    {
+      "file": "01-setup-wide.png",
+      "source": "bit69-shots/01-setup-wide.png",
+      "sha256": "411e7a2557d34e8a0fe33520e3b4b0b43cce5d9e40d6df26f216ea58f1818d14",
+      "bytes": 149515,
+      "data": "synthetic only"
+    },
+    {
+      "file": "01-setup-narrow.png",
+      "source": "bit69-shots/01-setup-narrow.png",
+      "sha256": "a8fbf2cb567681f9b9cbe38c9861a0474fab9cafdca9647af22bf5f64502f4ba",
+      "bytes": 151012,
+      "data": "synthetic only"
+    },
+    {
+      "file": "01-chrome-expanded-wide.png",
+      "source": "bit69-shots/02-chrome-expanded-wide.png",
+      "sha256": "4c56dfdc0cf18ed81b35ea6bb3ada690d2b42f03c9bbfefa6fb6a1d1c8a8ba4b",
+      "bytes": 322046,
+      "data": "synthetic only"
+    },
+    {
+      "file": "02-documents-mixed-sorted.png",
+      "source": "bit62-shots/05-documents-mixed-sorted.png",
+      "sha256": "a002a55bada7c1db9720008760d2693066b2aa98d4ddcf9638ece8a381bbe61a",
+      "bytes": 108771,
+      "data": "synthetic only"
+    },
+    {
+      "file": "03-writer-after-documents.png",
+      "source": "bit63-shots/06-writer-after-documents.png",
+      "sha256": "56966a6681171c04298a4a40c8e1c048ed2bbddbdbaa0607b8ed40212aaa1d66",
+      "bytes": 84454,
+      "data": "synthetic only"
+    },
+    {
+      "file": "03-profile-recovery.png",
+      "source": "bit63-shots/13-profile-recovery.png",
+      "sha256": "a98693c5195f2fe938f0d6275a5efce6be613b1d4ff743df0b53b721f18e052d",
+      "bytes": 67399,
+      "data": "synthetic only"
+    },
+    {
+      "file": "04-extension-done-documents.png",
+      "source": "bit63-shots/06b-extension-done-documents.png",
+      "sha256": "80394c66971f3a1ab9bf71fa1d4e21d9ae7af1bf9e4e5ac68fef23117e56d560",
+      "bytes": 289311,
+      "data": "synthetic only"
+    },
+    {
+      "file": "04-allow-done.png",
+      "source": "bit63-shots/06-allow-done.png",
+      "sha256": "9f66184f23c44257dbcaa84da796da911d1dc571cc341de054be5f74fe71c29f",
+      "bytes": 334665,
+      "data": "synthetic only"
+    },
+    {
+      "file": "05-answer-here.png",
+      "source": "bit68-shots/01-answer-here.png",
+      "sha256": "feb1d4bb9290a4dc8a55f3a48ddae83be9a7cde576da949961d03ad34682964b",
+      "bytes": 180997,
+      "data": "synthetic only"
+    },
+    {
+      "file": "05-answered.png",
+      "source": "bit68-shots/02-answered.png",
+      "sha256": "c5f347381d08f2d7733a158c2e39a6ebaa760323c1442cc328f3de02b7560d05",
+      "bytes": 195550,
+      "data": "synthetic only"
+    },
+    {
+      "file": "06-salary-plain-error.png",
+      "source": "bit63-shots/08-salary-plain-error.png",
+      "sha256": "ee6c922ab17478cf6963b680fb49164938a8336b4ff1266165b8ca1c6e441aef",
+      "bytes": 77900,
+      "data": "synthetic only"
+    },
+    {
+      "file": "06-form-filled.png",
+      "source": "bit63-shots/10-form-filled.png",
+      "sha256": "bafa81d758103b373d8325f456fa958f1c99e3f09d069cd2a1e3d92b89066590",
+      "bytes": 39769,
+      "data": "synthetic only"
+    }
+  ]
+}

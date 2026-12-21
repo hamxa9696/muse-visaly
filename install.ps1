@@ -135,7 +135,9 @@ $venvPython = Join-Path $venv 'Scripts\python.exe'
 Write-Host 'Step 2 of 4: installing Visaly and its parts (a few minutes)...'
 & $venvPython -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) { Write-Host 'pip could not be updated; continuing with the pip that is there.' -ForegroundColor Yellow }
-& $venvPython -m pip install -e "$root[render,web]"
+& $venvPython -m pip install --require-hashes -r (Join-Path $root 'requirements.lock')
+if ($LASTEXITCODE -ne 0) { Stop-Install 'Installing Visaly parts failed the pinned-download check (see above).' 1 }
+& $venvPython -m pip install --no-deps -e "$root"
 if ($LASTEXITCODE -ne 0) { Stop-Install 'Installing Visaly failed (see the messages above).' 1 }
 
 # --- the browser that prints PDFs and opens filled forms

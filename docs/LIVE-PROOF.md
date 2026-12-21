@@ -274,3 +274,15 @@ test folder `%USERPROFILE%\Visaly-muse`, data copy
 `install.ps1` for the test copy; it is only for switching the one
 installed copy, exactly as on Mac. The scorecard, snapshot and fixture
 commands are identical, and the files they make are the same format.
+
+## Bit85 preparation note (2026-12-21)
+
+Prepared, not run: the five-form proof above is unchanged and still
+needs the owner's machines and Chrome. Before starting, update to
+bit85-1 and reload the extension until its pill reads bit85-1.
+Record per form: fill time separate from set-up, fields
+total/filled/parked, documents attached, diagnostic code if any,
+and stop at the first failure with a screenshot. Never submit during
+proof, never share passwords/codes or the data folder. Results close
+Bit 11 only as live evidence; Bit 12 hardening follows from failures.
+Until then both bits are UNPROVEN.

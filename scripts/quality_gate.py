@@ -399,7 +399,7 @@ def gate_r():
 BANNED = {
     "raw-async-onclick": (r"onClick=\{\s*async\b", "web/src", ("*.tsx",)),
     "onclick-api-call": (r"onClick=\{[^}]*\bapi\(", "web/src", ("*.tsx",)),
-    "except-pass": (r"except[^:\n]*:\s*\n\s*pass\b", "src/ja", ("*.py",)),
+    "except-pass": (r"except[^:\n]*:(?:\s*#[^\n]*)?\s*\n\s*pass\b", "src/ja", ("*.py",)),  # bit85: comment-annotated forms count too
 }
 
 

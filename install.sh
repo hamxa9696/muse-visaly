@@ -49,7 +49,8 @@ touch "$venv/.rolecraft-managed"
 "$venv/bin/python" -m pip install --quiet --upgrade pip
 # the engine and the `ja` command, PDF printing, and the Visaly app
 printf 'Step 2 of 4: installing Visaly and its parts (a few minutes)...\n'
-"$venv/bin/python" -m pip install -e "$root[render,web]"
+"$venv/bin/python" -m pip install --require-hashes -r "$root/requirements.lock"
+"$venv/bin/python" -m pip install --no-deps -e "$root"
 if [[ -n "${JA_CHROMIUM:-}" ]]; then
   if ! JA_CHROMIUM="$(command -v "$JA_CHROMIUM")"; then
     printf 'JA_CHROMIUM names a browser that is not on this computer. Fix it or unset it, then run this again.\n' >&2

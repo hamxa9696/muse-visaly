@@ -72,32 +72,32 @@ the part named; the rest remains UNPROVEN.
 
 | # | Checklist item | Covered by |
 |---|---|---|
-| 1 | Double-click or rapid repeated clicks | UNPROVEN |
+| 1 | Double-click or rapid repeated clicks | tests/test_launch_guard.py::test_double_click_and_polling_storm_open_once + ActionButton pending guard (partial: not every button) |
 | 2 | Empty, huge, Unicode or Japanese input; paths with spaces | tests/test_bit82_qa_fixes.py::test_oversized_document_warns_it_was_cut (partial: huge; Unicode/Japanese/paths-with-spaces UNPROVEN — Japanese excluded for now) |
 | 3 | A slow response (over 3 s) and timeouts | UNPROVEN |
-| 4 | Offline, or the network drops mid-step | UNPROVEN |
+| 4 | Offline, or the network drops mid-step | scripts/gate_r.py offline-writer scenario + tests/test_selfupdate.py::test_offline_and_auth_plain_words (partial) |
 | 5 | A permission declined, then granted later | UNPROVEN |
-| 6 | An older version installed, or an old server still running | UNPROVEN |
-| 7 | A second instance of the app running | UNPROVEN |
-| 8 | The app is closed or restarted mid-flow | UNPROVEN |
+| 6 | An older version installed, or an old server still running | tests/test_bit77_single_server.py::test_adopts_newest_and_stops_stale_own (partial: stale server) |
+| 7 | A second instance of the app running | tests/test_bit77_single_server.py::test_adopts_newest_and_stops_stale_own (partial: second instance adopts newest) |
+| 8 | The app is closed or restarted mid-flow | tests/test_fill_sessions.py::test_session_survives_restart_and_never_keeps_a_password_or_code (partial: session, not every screen) |
 | 9 | Partial failure (some parts succeed) | tests/test_bit62_documents.py::test_wrong_source_bad_item_and_synonym_do_not_sink_profile (partial) |
 | 10 | Back, refresh, or a reopen after a week | UNPROVEN |
 | 11 | Errors shown in human language | tests/test_error_contract.py::test_generic_error_is_plain_and_leaks_nothing (partial: error shape only) |
-| 12 | Every control visibly responds, or is visibly disabled | UNPROVEN |
-| 13 | Every timer or counter actually moves | UNPROVEN |
+| 12 | Every control visibly responds, or is visibly disabled | scripts/sentinels.py dead-button class + tests/test_bit83_sentinels_gate_r.py::test_eight_classes_with_controls (partial: L4 screens hooked) |
+| 13 | Every timer or counter actually moves | scripts/sentinels.py frozen-timer class + tests/test_bit83_sentinels_gate_r.py::test_eight_classes_with_controls (partial) |
 | 14 | Lists have a declared sort order | tests/test_bit62_documents.py::test_compile_payload_orders_primary_cv_first_and_maps_kinds (partial: payload order; on-screen list sort UNPROVEN) |
 | 15 | No message appears twice | tests/test_bit62_documents.py::test_multiple_cvs_primary_duplicate_and_override (partial: duplicate documents, not duplicate messages) |
 | 16 | External actions open the correct target (the user's Chrome, the user's folder) | UNPROVEN |
-| 17 | Timezone and date edges | UNPROVEN |
+| 17 | Timezone and date edges | tests/test_adjacent.py::test_dst_shift_is_explicit + tests/test_round2_a.py::test_dst_gap_and_ambiguous_slots_refused (partial: scheduling) |
 | 18 | Large data volumes (over 1,000 rows, paging) | UNPROVEN |
-| 19 | Upgrade from N-1 and N-2 with real data | UNPROVEN |
+| 19 | Upgrade from N-1 and N-2 with real data | tests/test_bit83_sentinels_gate_r.py::test_gate_r_harness_passes_and_names_unproven (scripts/gate_r.py upgrade/rollback L3 rehearsal) (partial: synthetic data; real data UNPROVEN) |
 | 20 | Every entry point into the journey works | UNPROVEN |
 
 ## UX contract overrides
 None. Appendix C applies; Japanese/RTL input is explicitly out of scope for now (owner decision) — checklist item 2 stays partly UNPROVEN, not N/A.
 
 ## Reference screens
-- Existing (outside repo): ~/workspace/visaly-v2/bit62-shots/05-documents-mixed-sorted.png, 11-profile-error-textarea-clear.png
+- In repo (bit85, synthetic, hash-locked): quality/reference-screens/02-documents-mixed-sorted.png (see MANIFEST.json)
 - TO CAPTURE: empty state, reading state, duplicate row, cut-warning row
 
 ## Success observer

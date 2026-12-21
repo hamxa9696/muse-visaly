@@ -58,7 +58,7 @@ class RatchetTests(unittest.TestCase):
         self.assertEqual({}, baseline["counts"]["raw-async-onclick"])
         self.assertEqual({}, baseline["counts"]["onclick-api-call"])
         total = sum(baseline["counts"]["except-pass"].values())
-        self.assertLessEqual(total, 73)
+        self.assertLessEqual(total, 119)  # bit85 widened detector (was 73 comment-blind); see EXCEPT-PASS-AUDIT.md
 
 
 class HashLockTests(unittest.TestCase):

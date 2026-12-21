@@ -2,7 +2,7 @@
   "01-first-run-setup": {
     "title": "First-run set-up",
     "status": "draft-awaiting-owner-approval",
-    "sha256": "3a78be90298b02c045b308768883de8182350400d06ebb36c123f8543a31c19e",
+    "sha256": "849ec5e406b25580d44996a0af455c8115580dd3ebb4b9637990460ef466e5da",
     "evidence": [
       "tests/test_journey_render.py",
       "tests/test_bit82_qa_fixes.py",
@@ -13,7 +13,7 @@
   "02-documents": {
     "title": "Add CV and documents",
     "status": "draft-awaiting-owner-approval",
-    "sha256": "7955b1f30bc27bc2549ae5b1f32dc04e207e6a504fedbe21859a92cbc957890f",
+    "sha256": "f45055a5dd0561da38e38c859acfe397d63268bcb4b8200292bf1702a2378df2",
     "evidence": [
       "tests/test_bit62_documents.py",
       "tests/test_bit82_qa_fixes.py"
@@ -22,7 +22,7 @@
   "03-writer": {
     "title": "Connect writing helper",
     "status": "draft-awaiting-owner-approval",
-    "sha256": "dbc0637dc27bb6c34f390f98013918b3815212f7e71b30229c55cea04483ef4e",
+    "sha256": "7a8f82ae96232963d02edaeef9c9a0988f1e866dc08ff2a51676bf4a0cc5e90a",
     "evidence": [
       "tests/test_bit70_writer_discovery.py",
       "tests/test_bit71_writer_errors.py",
@@ -32,7 +32,7 @@
   "04-extension-pairing-allow": {
     "title": "Add Visaly to Chrome, pair, Allow",
     "status": "draft-awaiting-owner-approval",
-    "sha256": "319d7175eb372f0e57c3b357ca8a9798acf02202982bf5c009c7b7b977efd071",
+    "sha256": "e9f7f1114da3c9d0b69d6574ebd228ad3b602b151b4994840b561c1f6776f1f5",
     "evidence": [
       "tests/test_extension_journey_render.py",
       "tests/test_bit80_pairing_wake.py",
@@ -42,7 +42,7 @@
   "05-form-fill-trust": {
     "title": "Fill a form, trust check, candidate submits",
     "status": "draft-awaiting-owner-approval",
-    "sha256": "2eecd75910d9a1c924e7a88e18a419c34a218d6e6de4959ca8d4329075ec4ab4",
+    "sha256": "13d85ba75ae31d466eb23c094459f43649d640af3955a99916e240a7edd9c975",
     "evidence": [
       "tests/test_bench.py",
       "tests/test_zoo.py",
@@ -53,7 +53,7 @@
   "06-jobs-apply": {
     "title": "Find jobs and prepare applications",
     "status": "draft-awaiting-owner-approval",
-    "sha256": "bdbb0594418bc045d53404c9bc6c99fb10f392b61085604e37976934c4e4d0d2",
+    "sha256": "1282e9f269c181ed37574dc1650b2b92fa4cdce18a1290dec7ebdef05084265f",
     "evidence": [
       "tests/test_journey_render.py",
       "tests/test_bit82_qa_fixes.py",
