@@ -193,7 +193,7 @@ def banned_counts():
                 found = len(re.findall(pattern,
                                        path.read_text("utf-8", "ignore")))
                 if found:
-                    per_file[str(path.relative_to(ROOT))] = found
+                    per_file[path.relative_to(ROOT).as_posix()] = found
         counts[name] = per_file
     return counts
 
