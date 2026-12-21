@@ -125,6 +125,13 @@
       "ci": "test_bench test_zoo",
       "resurrected": "selftest mutation + gate test must catch reintroduction",
       "recall": "gate-present"
+    },
+    {
+      "bug": "Employer confirmation receipt included Visaly's own note text (macOS render flake)",
+      "gate": "tests/test_filler.py",
+      "ci": "test_extension test_filler",
+      "resurrected": "selftest mutation + gate test must catch reintroduction",
+      "recall": "gate-present"
     }
   ],
   "held_out_variants": "UNPROVEN: held-out variants live outside Builder reach (Framework 7.5); none yet",

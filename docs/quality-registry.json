@@ -88,5 +88,10 @@
     "bug": "Browser harness left unclosed server socket; main web chunk 618kB (QA F4)",
     "gate": "tests/test_bit82_qa_fixes.py",
     "ci": "test_bench test_zoo"
+  },
+  {
+    "bug": "Employer confirmation receipt included Visaly's own note text (macOS render flake)",
+    "gate": "tests/test_filler.py",
+    "ci": "test_extension test_filler"
   }
 ]

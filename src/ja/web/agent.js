@@ -253,7 +253,15 @@
       ['text', 'email', 'tel', 'textarea', 'url'].indexOf(el.type) >= 0 &&
       el.getBoundingClientRect().width > 0 && !el.closest('header, nav, footer, [role=search]'));
     if (showing.length > 1) { return; }
-    const text = (document.body.innerText || '').slice(0, 20000);
+    // Visaly's own note is not the employer's words: strip it before
+    // reading the receipt, or a note still on the thank-you page is
+    // recorded as part of the confirmation (bit82 CI flake, macOS).
+    const noteEl = document.getElementById('visaly-note');
+    const noteText = noteEl
+      ? (noteEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
+    let text = (document.body.innerText || '').slice(0, 20000)
+      .replace(/\s+/g, ' ');
+    if (noteText) { text = text.replace(noteText, ' '); }
     const hit = state.receipts.map((test) => test.exec(text))
       .find((found) => found && state.before.indexOf(found[0]) < 0);
     if (!hit) { return; }
