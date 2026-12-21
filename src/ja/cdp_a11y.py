@@ -20,6 +20,9 @@ Graceful absence: the helper path never calls this, and any failure
 three in-page witnesses judge the step exactly as before.
 """
 
+import logging
+
+log = logging.getLogger(__name__)
 QUESTION_ROLES = {
     "textbox", "searchbox", "combobox", "listbox", "radio", "checkbox",
     "switch", "slider", "spinbutton",
@@ -179,5 +182,5 @@ def collect(page, inventories=None):
         if session is not None:
             try:
                 session.detach()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as error:  # noqa: BLE001 - detach is cleanup
+                log.warning("CDP session detach failed: %s", error)

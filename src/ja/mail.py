@@ -17,12 +17,15 @@ import email.policy
 import hashlib
 import imaplib
 import json
+import logging
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 from datetime import UTC, datetime
+
+log = logging.getLogger(__name__)
 from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 from html import unescape
@@ -759,8 +762,8 @@ def check(folder, *, host=None, invoker=hosts.invoke, client_factory=connect):
     if via_app:  # receipts an earlier rule read as interview calls are put right
         try:
             summary["put_right"] = reread_interviews(folder)
-        except Exception:  # noqa: BLE001 - never worth failing the inbox check for
-            pass
+        except Exception as error:  # noqa: BLE001 - inbox check still stands
+            log.warning("interview re-read failed: %s", error)
     return summary
 
 

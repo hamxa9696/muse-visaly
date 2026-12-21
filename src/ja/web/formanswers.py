@@ -6,9 +6,12 @@ bank and are listed here too, so they can be corrected.
 """
 
 import json
+import logging
 
 from .. import desktop, screening
 from . import state
+
+log = logging.getLogger(__name__)
 
 FIELDS = [
     {"key": "salary_floor.CAD", "label": "Expected salary in Canada (CAD a year)", "type": "number"},
@@ -93,8 +96,8 @@ def load():
 
     try:  # empty answers the documents and goals settle are filled in, never changed ones
         autofill.apply_standing(state.folder())
-    except Exception:  # noqa: BLE001, S110 - a half-set-up folder: show what there is
-        pass
+    except Exception as error:  # noqa: BLE001 - show what there is
+        log.warning("standing answers not applied: %s", error)
     filled = autofill.filled_keys(state.folder())
     onboarding, standing, _ = _files()
     values = []

@@ -8,6 +8,7 @@ the payload are inlined, the model needs no tools, and the answer must be one JS
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -23,6 +24,8 @@ from pathlib import Path
 import yaml
 
 from . import desktop
+
+logger = logging.getLogger(__name__)
 
 from .market import skill_root
 
@@ -1306,8 +1309,8 @@ def _log_safely(log, *args):
         return
     try:
         log(*args)
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception as error:  # noqa: BLE001 - answer still stands
+        logger.warning("AI-call log failed: %s", error)
 
 
 def _reached(kind, ref, host, tier, prompt, config, log, invoker):

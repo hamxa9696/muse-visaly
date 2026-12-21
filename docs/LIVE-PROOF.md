@@ -279,7 +279,7 @@ commands are identical, and the files they make are the same format.
 
 Prepared, not run: the five-form proof above is unchanged and still
 needs the owner's machines and Chrome. Before starting, update to
-bit85-1 and reload the extension until its pill reads bit85-1.
+bit86-1 and reload the extension until its pill reads bit86-1.
 Record per form: fill time separate from set-up, fields
 total/filled/parked, documents attached, diagnostic code if any,
 and stop at the first failure with a screenshot. Never submit during

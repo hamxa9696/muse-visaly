@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import re
 import time
 from pathlib import Path
@@ -9,6 +10,8 @@ from . import naming, stage
 from .discovery import safe_url
 from .inputs import digest
 from .values import TRANSLITERATE
+
+log = logging.getLogger(__name__)
 
 VENDORS = {
     "greenhouse": {
@@ -568,8 +571,8 @@ def snapshot(page, package):
     try:
         page.screenshot(path=target, full_page=True, timeout=5_000)
         Path(target).chmod(0o600)
-    except Exception:  # noqa: BLE001, S110 - a missing picture never hides the real reason
-        pass
+    except Exception as error:  # noqa: BLE001 - picture never hides reason
+        log.warning("form snapshot failed: %s", error)
 
 
 def route_application(package, answers, approved, executable, begin, finish):

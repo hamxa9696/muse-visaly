@@ -14,6 +14,7 @@ the employer job boards found so far.
 """
 
 import json
+import logging
 import shutil
 import socket
 import sqlite3
@@ -23,6 +24,8 @@ from contextlib import closing
 
 from .. import policy
 from ..db import data_root
+
+log = logging.getLogger(__name__)
 from . import state
 
 TABLES = ("fill_sessions", "field_events", "form_runs", "sentence_feedback",
@@ -121,8 +124,9 @@ def reset(folder=None):
                         "WHERE application_id IS NOT NULL")
             try:
                 connection.execute("VACUUM")
-            except sqlite3.Error:
-                pass  # the reset itself already committed
+            except sqlite3.Error as error:
+                # the reset itself already committed
+                log.warning("vacuum after reset failed: %s", error)
         finally:
             connection.close()
         dashboard = data.get("dashboard", {})

@@ -26,6 +26,7 @@ the document parks with the reason instead of failing.
 """
 
 import json
+import logging
 import re
 import zipfile
 from email.message import EmailMessage
@@ -33,6 +34,8 @@ from pathlib import Path
 
 from . import adjacent, ledger, screening, values
 from .portal import input_key
+
+log = logging.getLogger(__name__)
 
 SIGNATURE = re.compile(
     r"signature|sign (below|here|and date)|signed by|e-?sign\b", re.IGNORECASE)
@@ -296,8 +299,8 @@ def inspect_pdf(path):
         text = ""
         try:
             text = "".join(page.extract_text() or "" for page in reader.pages)
-        except Exception:  # noqa: BLE001, S110 - unreadable is the finding
-            pass
+        except Exception as error:  # noqa: BLE001 - unreadable is the finding
+            log.warning("PDF text unreadable: %s", error)
         why = ("this looks like a scanned/image-only PDF with no fillable "
                "fields: it needs your eyes (Visaly does not guess at scans)"
                if len(text.strip()) < 40 else

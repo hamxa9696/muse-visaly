@@ -48,10 +48,19 @@ class Bit85(unittest.TestCase):
                 self.assertIsNone(entry["false_alarm_rate"])
 
     def test_checklist_unproven_reduced(self):
+        # Bit86 correction: bit85 counted only bare "| UNPROVEN |" rows
+        # (32) and understated the marked rows. Count every checklist
+        # row whose Covered-by cell contains UNPROVEN: 43 at bit86
+        # (34 full + 9 partial naming a remainder), down from 87
+        # explicitly marked at bit83 draft by the same method.
+        import re
         remaining = 0
         for card in (ROOT / "quality/journey-cards").glob("*.md"):
-            remaining += card.read_text().count("| UNPROVEN |")
-        self.assertLessEqual(remaining, 32)  # was 87 at bit83
+            for match in re.finditer(r"^\| \d+ \| .+? \| (.+?) \|$",
+                                     card.read_text(), re.M):
+                if "UNPROVEN" in match.group(1):
+                    remaining += 1
+        self.assertLessEqual(remaining, 43)
 
     def test_ledger_cites_verifier_heldout(self):
         claims = json.loads((ROOT / "quality/claims.json").read_text())
@@ -61,9 +70,10 @@ class Bit85(unittest.TestCase):
         self.assertIn("16/16", held[0]["note"])
 
     def test_stamps_bit85(self):
-        self.assertIn("bit85-1", (ROOT / "web/src/build.ts").read_text())
+        # Stamp moved on at bit86; see test_bit86_round6.StampTests.
+        self.assertIn("bit86-1", (ROOT / "web/src/build.ts").read_text())
         manifest = json.loads((ROOT / "extension/manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.85.1")
+        self.assertEqual(manifest["version"], "0.86.1")
 
 
 if __name__ == "__main__":

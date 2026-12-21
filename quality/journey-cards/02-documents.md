@@ -73,7 +73,7 @@ the part named; the rest remains UNPROVEN.
 | # | Checklist item | Covered by |
 |---|---|---|
 | 1 | Double-click or rapid repeated clicks | tests/test_launch_guard.py::test_double_click_and_polling_storm_open_once + ActionButton pending guard (partial: not every button) |
-| 2 | Empty, huge, Unicode or Japanese input; paths with spaces | tests/test_bit82_qa_fixes.py::test_oversized_document_warns_it_was_cut (partial: huge; Unicode/Japanese/paths-with-spaces UNPROVEN — Japanese excluded for now) |
+| 2 | Empty, huge, Unicode or Japanese input; paths with spaces | tests/test_bit82_qa_fixes.py::test_oversized_document_warns_it_was_cut + tests/test_bit86_round6.py::test_unicode_name_in_folder_with_spaces_sorts (partial: huge/Unicode/paths-with-spaces proven bit86; Japanese UNPROVEN — excluded for now) |
 | 3 | A slow response (over 3 s) and timeouts | UNPROVEN |
 | 4 | Offline, or the network drops mid-step | scripts/gate_r.py offline-writer scenario + tests/test_selfupdate.py::test_offline_and_auth_plain_words (partial) |
 | 5 | A permission declined, then granted later | UNPROVEN |

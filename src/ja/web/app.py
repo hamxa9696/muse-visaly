@@ -7,6 +7,7 @@ web page elsewhere can't drive it (DNS-rebinding and cross-site protection).
 import glob
 import hashlib
 import json
+import logging
 import os
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -27,6 +28,8 @@ from ..writer import crystalbank
 from . import (assistant, autopilot, campaign, daily, decline, desk, errors, firstrun, formanswers, fresh, handoff, inbox, places, sources, state,
                tasks, vault)
 
+log = logging.getLogger(__name__)
+
 PORT = int(os.environ.get("VISALY_PORT") or 8765)  # another port only for a second copy (tests)
 handoff.PORT = PORT
 STATIC = Path(__file__).parent / "static"
@@ -42,8 +45,8 @@ async def lifespan(_app):
             firstrun.writer_details()  # the local writer's state: kept five minutes
             stats()
             campaign.batches()  # reads every ad once to see which jobs fit the CV
-        except Exception:  # noqa: BLE001, S110 - no candidate yet
-            pass
+        except Exception as error:  # noqa: BLE001 - no candidate yet
+            log.warning("warm-up skipped: %s", error)
 
     threading.Thread(target=warm, name="visaly-warm", daemon=True).start()
 

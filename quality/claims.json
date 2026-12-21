@@ -91,7 +91,7 @@
     "evidence": [
       "quality/journey-cards.json"
     ],
-    "note": "Verifier rendered re-check done round2"
+    "note": "Checklist rows explicitly marked UNPROVEN 43 (34 full + 9 partial naming a remainder; bit85 claimed 32 bare rows, corrected bit86); reference screens in repo; only owner walkthrough closes approval"
   },
   {
     "claim": "Human tester pass",
@@ -142,7 +142,7 @@
       "quality/journey-cards.json",
       "quality/OWNER-WALKTHROUGH-bit83.md"
     ],
-    "note": "Checklist UNPROVEN reduced bit85 where tests exist; reference screens in repo (quality/reference-screens/); only owner walkthrough closes approval"
+    "note": "Checklist rows explicitly marked UNPROVEN 43 (34 full + 9 partial naming a remainder; bit85 claimed 32 bare rows, corrected bit86); reference screens in repo; only owner walkthrough closes approval"
   },
   {
     "claim": "8 sentinel classes on every L4 journey screen with controls",
@@ -185,7 +185,7 @@
       "web/src/components/ActionButton.tsx",
       "tests/test_bit83_action_errors_pins.py"
     ],
-    "note": "except-pass audited per site bit85 (quality/EXCEPT-PASS-AUDIT.md); detector widened to comment forms"
+    "note": "except-pass audited per site (quality/EXCEPT-PASS-AUDIT.md); detector counts comment and same-line forms and is AST cross-checked in the gate; 120 -> 104 bit86 via recorded logging"
   },
   {
     "claim": "Installer hash-pinning and signing",

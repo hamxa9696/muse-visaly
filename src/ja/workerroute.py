@@ -17,6 +17,7 @@ timestamps only, in the candidate's own folder.
 """
 
 import json
+import logging
 import os
 import secrets
 import threading
@@ -28,6 +29,8 @@ from . import desktop
 from urllib.parse import urlsplit
 
 from . import policy
+
+log = logging.getLogger(__name__)
 
 DEFAULT_MIN_SPACING = 90          # seconds between starts on one host
 MAX_SPACING = 3600
@@ -100,8 +103,8 @@ def walker_blocked(folder, url, now=None):
         if structure.has_trait(Path(folder), host, "walker_blocked",
                                now=datetime.fromtimestamp(now, timezone.utc)):
             return True
-    except Exception:  # noqa: BLE001 - no trait store, fall through to the file
-        pass
+    except Exception as error:  # noqa: BLE001 - no trait store, fall through
+        log.warning("trait store unreadable for %s: %s", host, error)
     try:
         known = json.loads((Path(folder) / "robot-checks.json").read_text("utf-8"))
     except (OSError, ValueError):
@@ -324,8 +327,9 @@ def note_warning(folder, url, *, blocked=False, kind="", headers=None,
             from . import structure
 
             structure.note_trait(Path(folder), host, "walker_blocked")
-        except Exception:  # noqa: BLE001 - pacing memory above still holds
-            pass
+        except Exception as error:  # noqa: BLE001 - pacing memory still holds
+            log.warning("walker-blocked trait not noted for %s: %s",
+                        host, error)
     if kind:
         from . import blocks
 
@@ -395,8 +399,9 @@ def profile_options(folder):
             profile = json.loads(row["profile_json"]) if row else {}
             locale = str(profile.get("local_locale")
                          or profile.get("english_locale") or "")
-        except Exception:  # noqa: BLE001 - defaults below are honest
-            pass
+        except Exception as error:  # noqa: BLE001 - defaults below are honest
+            log.warning("profile locale unreadable, using defaults: %s",
+                        error)
     options = {}
     if locale:
         options["locale"] = locale

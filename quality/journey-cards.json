@@ -13,7 +13,7 @@
   "02-documents": {
     "title": "Add CV and documents",
     "status": "draft-awaiting-owner-approval",
-    "sha256": "f45055a5dd0561da38e38c859acfe397d63268bcb4b8200292bf1702a2378df2",
+    "sha256": "d76685c308f1090f50a60cc18230be851a0ebdf3ff26442ea4b68fb383207d71",
     "evidence": [
       "tests/test_bit62_documents.py",
       "tests/test_bit82_qa_fixes.py"

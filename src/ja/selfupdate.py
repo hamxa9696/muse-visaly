@@ -36,6 +36,7 @@ fast-forward/origin checks above. That limit is stated, not hidden.
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -46,6 +47,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import desktop
+
+log = logging.getLogger(__name__)
 
 ALLOWED_ORIGINS = {
     "https://github.com/hamxa9696/muse-visaly",
@@ -82,8 +85,8 @@ def load_state(folder=None):
         data = json.loads(path.read_text("utf-8"))
         if isinstance(data, dict):
             return data
-    except Exception:
-        pass
+    except Exception as error:  # noqa: BLE001 - corrupt state reads empty
+        log.warning("update state unreadable, starting empty: %s", error)
     return {}
 
 
@@ -207,8 +210,8 @@ def check(root=None, folder=None, runner=None, fetch=True):
         try:
             result["remote_build"] = str(
                 json.loads(shown).get("build") or "")
-        except Exception:
-            pass
+        except Exception as error:  # noqa: BLE001 - build name is a label
+            log.warning("remote build unreadable: %s", error)
     if remote == head:
         result.update(state="current", message=(
             f"Visaly is up to date ({result['current_build'] or 'current build'})."))
@@ -470,8 +473,8 @@ def apply(root=None, folder=None, runner=None, refresh=None):
                 try:
                     (refresh or _refresh)(root, runner=runner) \
                         if refresh else _refresh(root, runner=runner)
-                except Exception:
-                    pass
+                except Exception as error:  # noqa: BLE001 - rollback stands
+                    log.warning("refresh after rollback failed: %s", error)
         result = {"ok": False, "state": "rolled-back" if rolled
                   else "failed", "at": _now(),
                   "from_commit": previous, "to_commit": target,

@@ -1,146 +1,160 @@
 {
-  "exhibits": [
-    {
-      "bug": "Swift property does not exist, silent browser fallback",
-      "gate": "tests/test_proof_gate.py",
-      "ci": "swiftc -O",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Old server + new UI frozen 0:00 timer",
-      "gate": "tests/test_bit77_single_server.py",
-      "ci": "test_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "POST body consumed, [object Object] errors",
-      "gate": "tests/test_error_contract.py",
-      "ci": "test_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Pairing code copied claim, empty extension box",
-      "gate": "tests/test_bit58_pairing_code.py",
-      "ci": "test_extension_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Desk queue vanished, run wedged",
-      "gate": "tests/test_desk.py",
-      "ci": "test_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Job opened in walker not real Chrome",
-      "gate": "tests/test_bit68_inline_route.py",
-      "ci": "test_extension_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Writer signed-out shadowed ready, GUI PATH",
-      "gate": "tests/test_bit70_writer_discovery.py",
-      "ci": "writer_check",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Profile all-or-nothing verification",
-      "gate": "tests/test_bit62_documents.py",
-      "ci": "test_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Trust warnings duplicated legal text",
-      "gate": "tests/test_bit68_inline_route.py",
-      "ci": "test_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Extension Done routed to write-yourself not documents",
-      "gate": "tests/test_journey_render.py",
-      "ci": "test_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "App not answering pairing probe none, no wake/self-heal",
-      "gate": "tests/test_bit80_pairing_wake.py",
-      "ci": "test_extension_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "CI Allow grant seeding into Chrome profile storage unreliable; shipped permissions must stay optional",
-      "gate": "tests/test_extension.py",
-      "ci": "test_extension_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Trust-check said Ready to submit for a nonexistent application (QA F1)",
-      "gate": "tests/test_bit82_qa_fixes.py",
-      "ci": "scripts/selftest.py",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Cancelling a nonexistent task returned ok:true (QA F2)",
-      "gate": "tests/test_bit82_qa_fixes.py",
-      "ci": "scripts/selftest.py",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Invalid salary floors silently kept the old value (QA F2)",
-      "gate": "tests/test_bit82_qa_fixes.py",
-      "ci": "ci_unittest.py discover",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Oversized document silently truncated at reading limit (QA F2)",
-      "gate": "tests/test_bit82_qa_fixes.py",
-      "ci": "ci_unittest.py discover",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Set-up Step 1 copy contradicted itself; slow-API spinner had no words (QA F3)",
-      "gate": "tests/test_bit82_qa_fixes.py",
-      "ci": "test_journey_render",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Browser harness left unclosed server socket; main web chunk 618kB (QA F4)",
-      "gate": "tests/test_bit82_qa_fixes.py",
-      "ci": "test_bench test_zoo",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Employer confirmation receipt included Visaly's own note text (macOS render flake)",
-      "gate": "tests/test_filler.py",
-      "ci": "test_extension test_filler",
-      "resurrected": "selftest mutation + gate test must catch reintroduction",
-      "recall": "gate-present"
-    },
-    {
-      "bug": "Filler loader placeholder check flaked when the random token contained '__' (~1%/run, Verifier round 3)",
-      "gate": "tests/test_filler.py",
-      "ci": "ci_unittest.py discover",
-      "resurrected": "gate test must catch a bare '__' placeholder check",
-      "recall": "gate-present"
-    }
-  ],
-  "held_out_variants": "16 builder-blind variants committed by hash (quality/heldout-commitment.json); Verifier-measured recall 16/16, not builder-reproducible",
-  "false_alarm_rate": "UNPROVEN: not yet measured over time"
+ "exhibits": [
+  {
+   "bug": "Swift property does not exist, silent browser fallback",
+   "gate": "tests/test_proof_gate.py",
+   "ci": "swiftc -O",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Old server + new UI frozen 0:00 timer",
+   "gate": "tests/test_bit77_single_server.py",
+   "ci": "test_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "POST body consumed, [object Object] errors",
+   "gate": "tests/test_error_contract.py",
+   "ci": "test_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Pairing code copied claim, empty extension box",
+   "gate": "tests/test_bit58_pairing_code.py",
+   "ci": "test_extension_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Desk queue vanished, run wedged",
+   "gate": "tests/test_desk.py",
+   "ci": "test_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Job opened in walker not real Chrome",
+   "gate": "tests/test_bit68_inline_route.py",
+   "ci": "test_extension_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Writer signed-out shadowed ready, GUI PATH",
+   "gate": "tests/test_bit70_writer_discovery.py",
+   "ci": "writer_check",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Profile all-or-nothing verification",
+   "gate": "tests/test_bit62_documents.py",
+   "ci": "test_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Trust warnings duplicated legal text",
+   "gate": "tests/test_bit68_inline_route.py",
+   "ci": "test_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Extension Done routed to write-yourself not documents",
+   "gate": "tests/test_journey_render.py",
+   "ci": "test_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "App not answering pairing probe none, no wake/self-heal",
+   "gate": "tests/test_bit80_pairing_wake.py",
+   "ci": "test_extension_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "CI Allow grant seeding into Chrome profile storage unreliable; shipped permissions must stay optional",
+   "gate": "tests/test_extension.py",
+   "ci": "test_extension_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Trust-check said Ready to submit for a nonexistent application (QA F1)",
+   "gate": "tests/test_bit82_qa_fixes.py",
+   "ci": "scripts/selftest.py",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Cancelling a nonexistent task returned ok:true (QA F2)",
+   "gate": "tests/test_bit82_qa_fixes.py",
+   "ci": "scripts/selftest.py",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Invalid salary floors silently kept the old value (QA F2)",
+   "gate": "tests/test_bit82_qa_fixes.py",
+   "ci": "ci_unittest.py discover",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Oversized document silently truncated at reading limit (QA F2)",
+   "gate": "tests/test_bit82_qa_fixes.py",
+   "ci": "ci_unittest.py discover",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Set-up Step 1 copy contradicted itself; slow-API spinner had no words (QA F3)",
+   "gate": "tests/test_bit82_qa_fixes.py",
+   "ci": "test_journey_render",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Browser harness left unclosed server socket; main web chunk 618kB (QA F4)",
+   "gate": "tests/test_bit82_qa_fixes.py",
+   "ci": "test_bench test_zoo",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Employer confirmation receipt included Visaly's own note text (macOS render flake)",
+   "gate": "tests/test_filler.py",
+   "ci": "test_extension test_filler",
+   "resurrected": "selftest mutation + gate test must catch reintroduction",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Filler loader placeholder check flaked when the random token contained '__' (~1%/run, Verifier round 3)",
+   "gate": "tests/test_filler.py",
+   "ci": "ci_unittest.py discover",
+   "resurrected": "gate test must catch a bare '__' placeholder check",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Except-pass gate detector missed same-line 'except OSError: pass' (setupguide.py:123, AST 120 vs gate 119, Verifier round 5)",
+   "gate": "tests/test_bit86_round6.py",
+   "ci": "ci_unittest.py discover",
+   "resurrected": "gate test must catch detector/count regression",
+   "recall": "gate-present"
+  },
+  {
+   "bug": "Checklist UNPROVEN count claimed 32 bare rows; marked rows are 43 (34 full + 9 partial naming a remainder, Verifier round 5)",
+   "gate": "tests/test_bit86_round6.py",
+   "ci": "ci_unittest.py discover",
+   "resurrected": "gate test must catch detector/count regression",
+   "recall": "gate-present"
+  }
+ ],
+ "held_out_variants": "16 builder-blind variants committed by hash (quality/heldout-commitment.json); Verifier-measured recall 16/16, not builder-reproducible",
+ "false_alarm_rate": "UNPROVEN: not yet measured over time"
 }

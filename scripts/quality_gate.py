@@ -41,6 +41,7 @@ Exit 0 = machinery checks pass (UNPROVEN items are named, not hidden;
 --strict additionally fails while any claim is UNPROVEN).
 """
 import argparse
+import ast
 import hashlib
 import importlib.util
 import json
@@ -165,6 +166,36 @@ def card_problems(slug, entry, body):
     return bad
 
 
+
+def checklist_counts():
+    """Recount Appendix B rows from the cards themselves.
+
+    A row is full UNPROVEN when its Covered-by cell starts with
+    UNPROVEN (bare or with a reason), partial when it maps to a test
+    but says partial, and partial_unproven when that partial also
+    names an UNPROVEN remainder. marked_unproven (full + partial
+    naming a remainder) is the count reports must cite; bit85 cited
+    only the 32 bare "| UNPROVEN |" rows and understated it.
+    """
+    counts = {"total": 0, "mapped": 0, "partial": 0,
+              "partial_unproven": 0, "full_unproven": 0}
+    for path in sorted((QUALITY / "journey-cards").glob("*.md")):
+        for match in re.finditer(r"^\| (\d+) \| (.+?) \| (.+?) \|$",
+                                 path.read_text("utf-8"), re.M):
+            covered = match.group(3).strip()
+            counts["total"] += 1
+            if covered.startswith("UNPROVEN"):
+                counts["full_unproven"] += 1
+            elif "partial" in covered.lower():
+                counts["partial"] += 1
+                if "UNPROVEN" in covered:
+                    counts["partial_unproven"] += 1
+            else:
+                counts["mapped"] += 1
+    counts["marked_unproven"] = (counts["full_unproven"]
+                                 + counts["partial_unproven"])
+    return counts
+
 def journey_cards():
     manifest = load("journey-cards.json")
     bad = []
@@ -175,6 +206,13 @@ def journey_cards():
             continue
         bad += card_problems(slug, entry, path.read_text("utf-8"))
     check(f"journey-cards x{len(manifest)}", not bad, "; ".join(bad))
+    counts = checklist_counts()
+    print(f"[quality] checklist rows {counts['total']}: "
+          f"{counts['mapped']} mapped, {counts['partial']} partial "
+          f"({counts['partial_unproven']} naming an UNPROVEN remainder), "
+          f"{counts['full_unproven']} full UNPROVEN; rows explicitly "
+          f"marked UNPROVEN {counts['marked_unproven']} "
+          f"(bit85 claimed 32 bare rows; corrected bit86)")
     drafts = [s for s, e in manifest.items()
               if e.get("status") != "owner-approved"]
     if drafts:
@@ -399,7 +437,11 @@ def gate_r():
 BANNED = {
     "raw-async-onclick": (r"onClick=\{\s*async\b", "web/src", ("*.tsx",)),
     "onclick-api-call": (r"onClick=\{[^}]*\bapi\(", "web/src", ("*.tsx",)),
-    "except-pass": (r"except[^:\n]*:(?:\s*#[^\n]*)?\s*\n\s*pass\b", "src/ja", ("*.py",)),  # bit85: comment-annotated forms count too
+    # bit85: comment-annotated forms count too. bit86: same-line
+    # "except OSError: pass" counts too (setupguide.py:123 was the
+    # 120th AST site the bit85 regex missed); banned_patterns()
+    # cross-checks this detector against an independent AST count.
+    "except-pass": (r"except[^:\n]*:(?:\s*#[^\n]*)?(?:\s*\n\s*|\s+)pass\b", "src/ja", ("*.py",)),
 }
 
 
@@ -419,8 +461,27 @@ def banned_counts():
     return counts
 
 
+def ast_except_pass_count():
+    total = 0
+    for path in sorted((ROOT / "src/ja").rglob("*.py")):
+        if "static" in path.parts:
+            continue
+        tree = ast.parse(path.read_text("utf-8", "ignore"))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.ExceptHandler)
+                    and len(node.body) == 1
+                    and isinstance(node.body[0], ast.Pass)):
+                total += 1
+    return total
+
+
 def banned_patterns(update=False):
     counts = banned_counts()
+    detector = sum(counts["except-pass"].values())
+    independent = ast_except_pass_count()
+    check(f"except-pass-detector-agrees-with-ast {detector}={independent}",
+          detector == independent,
+          "gate regex and AST disagree; a form is hiding from one")
     baseline_path = QUALITY / "banned-baseline.json"
     if update or not baseline_path.exists():
         baseline_path.write_text(json.dumps(

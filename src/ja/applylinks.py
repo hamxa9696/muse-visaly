@@ -11,11 +11,14 @@ Anything else, or any doubt, returns the link unchanged.
 """
 
 import json
+import logging
 import re
 from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from . import netguard
+
+log = logging.getLogger(__name__)
 
 AGENT = {"User-Agent": "Mozilla/5.0 (Macintosh) Rolecraft"}
 BOARD_IN_PAGE = re.compile(r"greenhouse\.io/(?:embed/job_board(?:/js)?\?for=|embed/job_app\?for=)?([a-z0-9_-]+)", re.I)
@@ -44,8 +47,8 @@ def _boards(url, company):
             board = match.group(1).lower()
             if board not in NOT_BOARDS and board not in seen:
                 seen.append(board)
-    except Exception:  # noqa: BLE001 - fall back to the company name
-        pass
+    except Exception as error:  # noqa: BLE001 - fall back to the company name
+        log.warning("board lookup failed, using company name: %s", error)
     name = re.sub(r"[^a-z0-9]", "", (company or "").lower())
     for guess in (name, name.removesuffix("inc"), name.removesuffix("ltd")):
         if guess and guess not in seen:
