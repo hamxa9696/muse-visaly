@@ -70,7 +70,7 @@ jobs:
           python -m playwright install chromium
       - name: Unit tests
         timeout-minutes: 20
-        run: python -m unittest discover -s tests -v
+        run: python scripts/ci_unittest.py discover -s tests -v
       - name: Form-filling bench and form zoo (the helper fills every kind of control, in a real browser)
         # run even when an unrelated unit test is red, so the form gate is
         # never silently skipped
@@ -78,7 +78,7 @@ jobs:
         env:
           JA_TEST_RENDER: "1"
           PYTHONPATH: ../src
-        run: python -m unittest test_bench test_zoo -v
+        run: python ../scripts/ci_unittest.py test_bench test_zoo -v
         working-directory: tests
       - name: Extension and filler in a real browser (render gate)
         # the unpacked extension loads and its buttons answer, and the
@@ -87,7 +87,7 @@ jobs:
         env:
           JA_TEST_RENDER: "1"
           PYTHONPATH: ../src
-        run: python -m unittest test_extension test_filler test_journey_render test_extension_journey_render -v
+        run: python ../scripts/ci_unittest.py test_extension test_filler test_journey_render test_extension_journey_render -v
         working-directory: tests
       - name: Writer check runs (no writer on this machine is expected)
         if: ${{ !cancelled() }}
