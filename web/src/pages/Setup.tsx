@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, useApi, type Task } from "../api";
 import { Spinner, useToast } from "../components/ui";
+import ActionButton from "../components/ActionButton";
 import ExtensionInstall from "../components/ExtensionInstall";
 import WriterPicker from "../components/WriterPicker";
 import { fromDrop, fromInput, send, summary, type Picked } from "../files";
@@ -720,12 +721,12 @@ function StepMark({ state }: { state: GuideStep["state"] }) {
 
 /** Look around first: search jobs now, finish set-up before applying. */
 function SkipButton({ reload }: { reload: () => void }) {
-  const toast = useToast();
   return (
-    <button className="btn btn-ghost h-9 text-sm" title="Search and look at jobs now. Visaly prepares and sends applications once set-up is finished."
-      onClick={async () => { try { await api("/setup/skip", {}); reload(); } catch (e) { toast((e as Error).message, "error"); } }}>
+    <ActionButton className="btn btn-ghost h-9 text-sm" title="Search and look at jobs now. Visaly prepares and sends applications once set-up is finished."
+      pendingLabel="Skipping…" successLabel="Skipped"
+      action={async () => { await api("/setup/skip", {}); reload(); }}>
       Skip for now: look at jobs first
-    </button>
+    </ActionButton>
   );
 }
 
@@ -1016,11 +1017,11 @@ function Documents({ status, reload, nav }:
                             <option value="other">something else</option>
                           </select></label>
                         {slot.key === "cv" && !d.primary_cv && (
-                          <button type="button" className="text-xs font-semibold text-teal-800 underline"
-                            onClick={async () => {
-                              try { await api("/documents/kind", { name: d.name, primary: true }); existing.reload(); }
-                              catch (err) { toast((err as Error).message, "error"); }
-                            }}>Make this my main CV</button>)}
+                          <ActionButton className="text-xs font-semibold text-teal-800 underline"
+                            pendingLabel="Making it your main CV…" successLabel="Main CV"
+                            action={async () => {
+                              await api("/documents/kind", { name: d.name, primary: true }); existing.reload();
+                            }}>Make this my main CV</ActionButton>)}
                       </span>
                     </li>))}
                 </ul>
@@ -1440,11 +1441,16 @@ function ProfileStep({ status, reload, nav }:
       <StepFooter nav={nav} primaryDisabled
         primaryLabel="Building your profile…"
         secondary={(
-          <button type="button" className="btn btn-ghost"
-            onClick={async () => {
+          <ActionButton className="btn btn-ghost"
+            pendingLabel="Cancelling…" successLabel="Cancelled"
+            action={async () => {
+              // Direct api, not save(): save() swallows failure into
+              // a toast and returns false, which would let this
+              // button claim "Cancelled" for a cancel that failed.
               setLiveBuild((prev) => ({ ...prev, stage: "cancelling" }));
-              await save("/setup/profile/cancel", {}); reload(); }}>
-            Cancel building</button>)} />
+              try { await api("/setup/profile/cancel", {}); }
+              finally { reload(); } }}>
+            Cancel building</ActionButton>)} />
     </>); }
   if (!d) return (
     <>

@@ -5,6 +5,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ago, api, useApi } from "../api";
+import { confirmEffect } from "../confirmEffect";
+import ActionButton from "./ActionButton";
 import { Empty, LoadError, Spinner, flag, folderApp, onWindows, statusLabel, useToast } from "./ui";
 
 type Tone = "teal" | "amber" | "green" | "grey";
@@ -286,13 +288,13 @@ function TrustCheck({ row, reload }: { row: NeedRow; reload: () => void }) {
                     <span className="mt-1.5 flex flex-wrap items-start gap-2">
                       <textarea rows={2} value={draft} autoFocus onChange={(e) => setDraft(e.target.value)}
                         aria-label={`Edit your answer to ${item.label}`} className="input min-h-[44px] min-w-56 flex-1" />
-                      <button className="btn btn-primary h-9 px-3" onClick={async () => {
-                        try {
+                      <ActionButton className="btn btn-primary h-9 px-3"
+                        pendingLabel="Saving…" successLabel="Saved"
+                        action={async () => {
                           await api(`/applications/${row.app_id}/answer-inline`, { answers: { [item.label]: draft } });
                           toast("Your answer now stands. The check above has been updated.");
                           setEditing(null); reload();
-                        } catch (e) { toast((e as Error).message, "error"); }
-                      }}>Save my answer</button>
+                        }}>Save my answer</ActionButton>
                       <button className="btn btn-ghost h-9 px-3" onClick={() => setEditing(null)}>Cancel</button>
                     </span>
                   ) : (
@@ -317,7 +319,6 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
   const toast = useToast();
   const [busy, setBusy] = useState<Action | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [copied, setCopied] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const filling = !!row.tab && ["opening", "filling", "queued"].includes(row.tab.state);
@@ -435,15 +436,15 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
                     <span className="mt-1.5 flex flex-wrap items-start gap-2">
                       <textarea rows={2} value={draft} onChange={(e) => setDraft(e.target.value)}
                         aria-label={`Edit your answer to ${a.label}`} className="input min-h-[44px] min-w-56 flex-1" />
-                      <button className="btn btn-primary h-9 px-3" onClick={async () => {
-                        try {
+                      <ActionButton className="btn btn-primary h-9 px-3"
+                        pendingLabel="Saving…" successLabel="Saved"
+                        action={async () => {
                           await api(`/applications/${row.app_id}/answer-inline`,
                             { answers: { [a.label]: draft } });
                           toast(draft.trim() ? "Your answer now stands. Visaly puts it in the form."
                             : "Answer cleared: that question is left for you again.");
                           setEditing(null); reload();
-                        } catch (e) { toast((e as Error).message, "error"); }
-                      }}>Save my answer</button>
+                        }}>Save my answer</ActionButton>
                       <button className="btn btn-ghost h-9 px-3" onClick={() => setEditing(null)}>Cancel</button>
                     </span>
                   ) : (
@@ -451,12 +452,13 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
                   )}
                 </div>
                 <button onClick={() => { setEditing(a.label); setDraft(a.value); }} className="btn btn-ghost h-8 shrink-0 px-2.5 text-xs" aria-label={`Edit the answer to ${a.label}`}>Edit</button>
-                <button onClick={async () => {
-                  try { await navigator.clipboard.writeText(a.value); setCopied(a.label); }
-                  catch { toast("Copy did not work. Select the answer and copy it yourself.", "error"); }
-                }} className="btn btn-ghost h-8 shrink-0 px-2.5 text-xs" aria-label={`Copy the answer to ${a.label}`}>
-                  {copied === a.label ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}{copied === a.label ? "Copied" : "Copy"}
-                </button>
+                <ActionButton className="btn btn-ghost h-8 shrink-0 px-2.5 text-xs"
+                  aria-label={`Copy the answer to ${a.label}`}
+                  pendingLabel="Copying…" successLabel="Copied"
+                  errorFallback="Copy did not work. Select the answer and copy it yourself."
+                  action={async () => { await navigator.clipboard.writeText(a.value); }}>
+                  <Copy className="size-3.5" />Copy
+                </ActionButton>
               </li>
             ))}
           </ul>
@@ -478,11 +480,11 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
           </button>
         ))}
         {row.code !== "confirm" && !unique.includes("sent") && <button onClick={() => act("sent")} disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink">I already sent it</button>}
-        <button disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink"
-          onClick={async () => {
-            try { await api(`/applications/${row.app_id}/dismiss`, {}); toast("Set aside. A new run can bring it back."); reload(); }
-            catch (e) { toast((e as Error).message, "error"); }
-          }}>Set aside</button>
+        <ActionButton disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink"
+          pendingLabel="Setting aside…" successLabel="Set aside"
+          action={async () => {
+            await api(`/applications/${row.app_id}/dismiss`, {}); toast("Set aside. A new run can bring it back."); reload();
+          }}>Set aside</ActionButton>
         {(view.declines?.length ?? 0) > 0 && (
           <select value="" disabled={!!busy} aria-label={`Decline ${row.company}, ${row.title}`}
             onChange={async (e) => {
@@ -490,12 +492,15 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
               e.target.value = "";
               if (!reason) return;
               const labelText = view.declines!.find((d) => d.code === reason)?.label;
-              if (!window.confirm(`Decline ${row.company} — ${row.title}? Reason: ${labelText}. Visaly will not send it.`)) return;
-              try {
-                await api(`/applications/${row.app_id}/decline`, { reason });
-                toast(`Declined: ${view.declines!.find((d) => d.code === reason)?.label}. Visaly will not send it.`);
-                reload();
-              } catch (err) { toast((err as Error).message, "error"); }
+              const done = await confirmEffect({
+                confirm: `Decline ${row.company} — ${row.title}? Reason: ${labelText}. Visaly will not send it.`,
+                effect: async () => {
+                  await api(`/applications/${row.app_id}/decline`, { reason });
+                  toast(`Declined: ${labelText}. Visaly will not send it.`);
+                  reload();
+                },
+              });
+              if (done.status === "error") toast(done.error.userMessage, "error");
             }}
             className="h-10 rounded-xl border border-line bg-transparent px-2.5 text-[13px] font-medium text-muted hover:text-ink">
             <option value="">Decline this job…</option>
@@ -503,13 +508,12 @@ function NeedCard({ row, view, reload }: { row: NeedRow; view: DeskView; reload:
           </select>
         )}
         {row.status?.host && (
-          <button disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink"
-            onClick={async () => {
-              try {
-                await api("/settings/structure/forget", { host: row.status!.host });
-                toast(`Visaly has forgotten what it learned about ${row.status!.host}. Your answers are untouched.`);
-              } catch (e) { toast((e as Error).message, "error"); }
-            }}>Forget what Visaly learned about this site</button>
+          <ActionButton disabled={!!busy} className="h-10 rounded-xl px-2.5 text-[13px] font-medium text-muted hover:text-ink"
+            pendingLabel="Forgetting…" successLabel="Forgotten"
+            action={async () => {
+              await api("/settings/structure/forget", { host: row.status!.host });
+              toast(`Visaly has forgotten what it learned about ${row.status!.host}. Your answers are untouched.`);
+            }}>Forget what Visaly learned about this site</ActionButton>
         )}
         <span className="ml-auto"><Docs row={row} /></span>
       </div>

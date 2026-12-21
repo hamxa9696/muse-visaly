@@ -1,0 +1,94 @@
+{
+  "rule": "Counters move only via sentinels.py record/false-alarm calls (render test: VISALY_SENTINEL_STATS=1). A finding is a false alarm only when a human adjudicates it so; false_alarm_rate = false_alarms / findings, null until the first finding.",
+  "sentinels": {
+    "raw-text": {
+      "runs": 13,
+      "findings": 0,
+      "false_alarms": 0,
+      "false_alarm_rate": null,
+      "last_screen": "profile-recovery",
+      "controls": {
+        "positive": "pass",
+        "negative": "pass"
+      }
+    },
+    "dead-button": {
+      "runs": 13,
+      "findings": 0,
+      "false_alarms": 0,
+      "false_alarm_rate": null,
+      "last_screen": "profile-recovery",
+      "controls": {
+        "positive": "pass",
+        "negative": "pass"
+      }
+    },
+    "frozen-timer": {
+      "runs": 13,
+      "findings": 0,
+      "false_alarms": 0,
+      "false_alarm_rate": null,
+      "last_screen": "profile-recovery",
+      "controls": {
+        "positive": "pass",
+        "negative": "pass"
+      }
+    },
+    "duplicate": {
+      "runs": 13,
+      "findings": 0,
+      "false_alarms": 0,
+      "false_alarm_rate": null,
+      "last_screen": "profile-recovery",
+      "controls": {
+        "positive": "pass",
+        "negative": "pass"
+      }
+    },
+    "console-network": {
+      "runs": 13,
+      "findings": 0,
+      "false_alarms": 0,
+      "false_alarm_rate": null,
+      "last_screen": "profile-recovery",
+      "controls": {
+        "positive": "pass",
+        "negative": "pass"
+      }
+    },
+    "layout": {
+      "runs": 13,
+      "findings": 0,
+      "false_alarms": 0,
+      "false_alarm_rate": null,
+      "last_screen": "profile-recovery",
+      "controls": {
+        "positive": "pass",
+        "negative": "pass"
+      }
+    },
+    "sort": {
+      "runs": 13,
+      "findings": 0,
+      "false_alarms": 0,
+      "false_alarm_rate": null,
+      "last_screen": "profile-recovery",
+      "controls": {
+        "positive": "pass",
+        "negative": "pass"
+      }
+    },
+    "performance": {
+      "runs": 13,
+      "findings": 0,
+      "false_alarms": 0,
+      "false_alarm_rate": null,
+      "last_screen": "profile-recovery",
+      "controls": {
+        "positive": "pass",
+        "negative": "pass"
+      }
+    }
+  },
+  "updated_at": "2026-12-21T10:50:58+00:00"
+}

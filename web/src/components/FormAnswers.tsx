@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Search, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, useApi } from "../api";
+import ActionButton from "./ActionButton";
 import { LoadError, Spinner, useToast } from "./ui";
 
 type Field = { key: string; label: string; type: "number" | "text" | "yesno"; hint?: string; value: any; filled?: boolean };
@@ -74,10 +75,11 @@ export default function FormAnswers() {
           <div className="max-w-xl">
             <h2 className="text-[17px] font-semibold">Your standing answers</h2>
             <p className="mt-0.5 text-sm text-muted">Application forms keep asking these. Answer once and Visaly uses them on every form. Empty ones are filled from your CV, your goals and market pay for your roles; check them.</p>
-            <button disabled={filling} className="btn btn-ghost mt-3 h-9" onClick={async () => {
-              try { await api("/fill/details", {}); await api("/fill/salary", {}); await api("/fill/common", {}).catch(() => undefined); setWatchingFill(true); reloadFill(); toast("Visaly is reading your documents and market pay"); }
-              catch (e) { toast((e as Error).message, "error"); }
-            }}>{filling ? <><Spinner className="size-3.5" />Filling from your documents…</> : <><Sparkles className="size-4" />Fill from my documents and market pay</>}</button>
+            <ActionButton disabled={filling} className="btn btn-ghost mt-3 h-9"
+              pendingLabel="Starting…" successLabel="Started"
+              action={async () => {
+                await api("/fill/details", {}); await api("/fill/salary", {}); await api("/fill/common", {}).catch(() => undefined); setWatchingFill(true); reloadFill(); toast("Visaly is reading your documents and market pay");
+              }}>{filling ? <><Spinner className="size-3.5" />Filling from your documents…</> : <><Sparkles className="size-4" />Fill from my documents and market pay</>}</ActionButton>
             {Object.values(fill?.jobs ?? {}).filter((j) => j.state === "failed" && j.error).slice(0, 1).map((j) => <p key="e" className="mt-1.5 text-xs text-rose-700">{j.error}</p>)}
           </div>
           <div className="min-w-[200px]">

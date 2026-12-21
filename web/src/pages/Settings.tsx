@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { KeyRound, PenLine, RefreshCw, ShieldCheck, Shapes } from "lucide-react";
 import { api, useApi } from "../api";
 import { LoadError, PageHeader, Spinner, useToast } from "../components/ui";
+import ActionButton from "../components/ActionButton";
 import ExtensionInstall from "../components/ExtensionInstall";
 import WriterPicker from "../components/WriterPicker";
 
@@ -20,7 +21,6 @@ type Settings = {
 
 
 function Places({ saved, onSaved }: { saved: string[]; onSaved: () => void }) {
-  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState(saved.join(", "));
   useEffect(() => { setText(saved.join(", ")); }, [saved.join(", ")]); // eslint-disable-line
@@ -33,21 +33,19 @@ function Places({ saved, onSaved }: { saved: string[]; onSaved: () => void }) {
         <input id="places" autoComplete="off" className="input min-w-0 flex-1" value={text} disabled={busy}
           onChange={(e) => setText(e.target.value)} placeholder="Scotland"
           onKeyDown={(e) => { if (e.key === "Enter" && changed && !busy) e.currentTarget.nextElementSibling?.dispatchEvent(new MouseEvent("click", { bubbles: true })); }} />
-        <button type="button" className="btn btn-primary min-h-10" disabled={!changed || busy}
+        <ActionButton className="btn btn-primary min-h-10" disabled={!changed}
           title={!changed ? "Nothing changed yet." : undefined}
-          onClick={async () => {
-            if (busy) return; setBusy(true);
-            try { await api("/settings/places", { places: text.split(",") }); onSaved(); }
-            catch (e) { toast((e as Error).message, "error"); }
-            finally { setBusy(false); }
-          }}>{busy ? "Saving…" : "Save"}</button>
+          pendingLabel="Saving…" successLabel="Saved" resetKey={text}
+          onStateChange={(state) => setBusy(state === "pending")}
+          action={async () => {
+            await api("/settings/places", { places: text.split(",") }); onSaved();
+          }}>Save</ActionButton>
       </div>
     </div>
   );
 }
 
 function Countries({ saved, choices, onSaved }: { saved: string[]; choices: { code: string; name: string }[]; onSaved: () => void }) {
-  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState(saved);
   useEffect(() => { setPicked(saved); }, [saved.join()]); // eslint-disable-line
@@ -61,7 +59,7 @@ function Countries({ saved, choices, onSaved }: { saved: string[]; choices: { co
         {choices.map((c) => {
           const on = picked.includes(c.code);
           return (
-            <button key={c.code} type="button" aria-pressed={on} onClick={() => toggle(c.code)}
+            <button key={c.code} type="button" aria-pressed={on} disabled={busy} onClick={() => toggle(c.code)}
               className={`min-h-9 rounded-full px-3 py-1 text-xs ring-1 ring-inset ${on ? "bg-teal-700 text-white ring-teal-700" : "bg-white text-ink ring-line hover:bg-black/[.03]"}`}>
               {on && <span className="mr-1 tabular-nums">{picked.indexOf(c.code) + 1}</span>}{c.name}
             </button>
@@ -70,14 +68,13 @@ function Countries({ saved, choices, onSaved }: { saved: string[]; choices: { co
       </div>
       <div className="mt-2 flex justify-end">
         {picked.length === 0 && <span className="mr-3 self-center text-xs text-muted">Pick at least one country.</span>}
-        <button type="button" className="btn btn-primary min-h-10" disabled={!changed || picked.length === 0 || busy}
+        <ActionButton className="btn btn-primary min-h-10" disabled={!changed || picked.length === 0}
           title={picked.length === 0 ? "Pick at least one country." : !changed ? "Nothing changed yet." : undefined}
-          onClick={async () => {
-            if (busy) return; setBusy(true);
-            try { await api("/settings/countries", { countries: picked }); onSaved(); }
-            catch (e) { toast((e as Error).message, "error"); }
-            finally { setBusy(false); }
-          }}>{busy ? "Saving…" : "Save countries"}</button>
+          pendingLabel="Saving…" successLabel="Saved" resetKey={picked.join()}
+          onStateChange={(state) => setBusy(state === "pending")}
+          action={async () => {
+            await api("/settings/countries", { countries: picked }); onSaved();
+          }}>Save countries</ActionButton>
       </div>
     </div>
   );

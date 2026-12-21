@@ -1,0 +1,6 @@
+{
+  "committed": [],
+  "committed_at": null,
+  "rule": "Hashes only. Variant content lives outside the repo (VISALY_HELDOUT_DIR); never copy variants into the repository. Process: quality/HELD-OUT-PROCESS.md.",
+  "status": "UNPROVEN"
+}

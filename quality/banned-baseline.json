@@ -2,20 +2,13 @@
   "rule": "Counts may only fall. New raw async handlers or silent except-pass fail quality_gate; lower the baseline in the same change that removes them.",
   "counts": {
     "raw-async-onclick": {
-      "web/src/components/Desk.tsx": 5,
       "web/src/components/ExtensionInstall.tsx": 1,
-      "web/src/components/FormAnswers.tsx": 1,
       "web/src/components/Layout.tsx": 1,
-      "web/src/components/WriterPicker.tsx": 1,
-      "web/src/pages/Settings.tsx": 2,
-      "web/src/pages/Setup.tsx": 3
+      "web/src/components/WriterPicker.tsx": 1
     },
     "onclick-api-call": {
-      "web/src/components/Desk.tsx": 4,
-      "web/src/components/FormAnswers.tsx": 1,
       "web/src/pages/Activity.tsx": 1,
-      "web/src/pages/Settings.tsx": 5,
-      "web/src/pages/Setup.tsx": 2
+      "web/src/pages/Settings.tsx": 3
     },
     "except-pass": {
       "src/ja/db.py": 1,

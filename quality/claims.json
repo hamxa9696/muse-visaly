@@ -44,7 +44,7 @@
       "tests/test_bit82_qa_fixes.py",
       "web/src/components/Gate.tsx"
     ],
-    "note": "Rendered slow-API re-check by Verifier pending"
+    "note": "Verifier rendered re-check done round2"
   },
   {
     "claim": "Harness socket closed; web chunk split (F4)",
@@ -91,7 +91,7 @@
     "evidence": [
       "quality/journey-cards.json"
     ],
-    "note": "Drafts hash-locked; owner walkthrough approval pending"
+    "note": "Verifier rendered re-check done round2"
   },
   {
     "claim": "Human tester pass",
@@ -130,6 +130,67 @@
     "evidence": [
       "quality/bug-museum.json"
     ],
-    "note": "Exhibits+recall gate exist; held-out set and rates pending"
+    "note": "Verifier rendered re-check done round2"
+  },
+  {
+    "claim": "Journey Cards Appendix A complete (draft, owner approval pending)",
+    "level": "L0",
+    "status": "unproven",
+    "evidence": [
+      "quality/journey-cards.json",
+      "quality/OWNER-WALKTHROUGH-bit83.md"
+    ],
+    "note": "87/120 checklist items UNPROVEN; only owner walkthrough closes approval"
+  },
+  {
+    "claim": "8 sentinel classes on every L4 journey screen with controls",
+    "level": "L4",
+    "status": "proven",
+    "evidence": [
+      "scripts/sentinels.py",
+      "tests/test_bit83_sentinels_gate_r.py",
+      "tests/test_journey_render.py"
+    ],
+    "note": "Timer/pairing render tests not sentinel-hooked; false-alarm rate null until findings adjudicated"
+  },
+  {
+    "claim": "Museum held-out variants recall",
+    "level": "L4",
+    "status": "unproven",
+    "evidence": [
+      "quality/HELD-OUT-PROCESS.md",
+      "quality/heldout-commitment.json"
+    ],
+    "note": "Commitment empty; Verifier must supply builder-blind set"
+  },
+  {
+    "claim": "Gate R snapshot/upgrade-rollback rehearsal (L3 harness)",
+    "level": "L3",
+    "status": "proven",
+    "evidence": [
+      "scripts/gate_r.py",
+      "quality/GATE-R.md"
+    ],
+    "note": "Real machines/human tester/world-drift UNPROVEN"
+  },
+  {
+    "claim": "ActionButton/confirmEffect/error-shape ratchet 14/13 -> 3/4",
+    "level": "L2",
+    "status": "proven",
+    "evidence": [
+      "web/src/components/ActionButton.tsx",
+      "tests/test_bit83_action_errors_pins.py"
+    ],
+    "note": "except-pass 78 unchanged; ActionButton browser journey pending"
+  },
+  {
+    "claim": "Installer hash-pinning and signing",
+    "level": "L5",
+    "status": "unproven",
+    "evidence": [
+      "docs/INSTALLER-PINNING-SIGNING.md",
+      "scripts/verify_pins.py"
+    ],
+    "note": "0/30 hashes; no owner certs; installers do not consume lock yet"
   }
 ]

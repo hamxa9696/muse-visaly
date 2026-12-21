@@ -24,7 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .. import (desktop, discovery, keystore, library, naming, policy, run, sponsors,
                 structure, tracking)
 from ..writer import crystalbank
-from . import (assistant, autopilot, campaign, daily, decline, desk, firstrun, formanswers, fresh, handoff, inbox, places, sources, state,
+from . import (assistant, autopilot, campaign, daily, decline, desk, errors, firstrun, formanswers, fresh, handoff, inbox, places, sources, state,
                tasks, vault)
 
 PORT = int(os.environ.get("VISALY_PORT") or 8765)  # another port only for a second copy (tests)
@@ -63,46 +63,43 @@ app = FastAPI(title="Visaly", lifespan=lifespan, docs_url=None, redoc_url=None)
 
 # --- shared error contract ---------------------------------------------------------------
 # Every error response, from every path (handlers, validation, the
-# middleware, unexpected crashes), is {"detail": "<plain words>"}: the
-# detail is ALWAYS a plain string the dashboard can show as-is. It is
-# never FastAPI's default validation list, never a dict, never empty,
-# and an unexpected crash never leaks its message, type or paths.
-PLAIN_ERROR = ("Something went wrong in Visaly. Try again. "
-               "If it keeps happening, restart Visaly.")
-PLAIN_BAD_REQUEST = "That could not be read. Check it and try again."
+# middleware, unexpected crashes), is the shared shape from
+# ja.web.errors: {"code": <machine name>, "userMessage": "<plain
+# words>", "detail": "<plain words>"}. The detail is ALWAYS a plain
+# string the dashboard can show as-is (backward compatible with
+# older bundles): never FastAPI's default validation list, never a
+# dict, never empty, and an unexpected crash never leaks its
+# message, type or paths.
+PLAIN_ERROR = errors.PLAIN_ERROR
+PLAIN_BAD_REQUEST = errors.PLAIN_BAD_REQUEST
 
 
 def _plain_detail(detail, fallback=PLAIN_BAD_REQUEST):
     """Coerce any error detail to one plain string (see contract above)."""
-    if isinstance(detail, str):
-        return detail if detail.strip() else fallback
-    if isinstance(detail, (list, tuple)):
-        parts = [part for part in
-                 (_plain_detail(item, "") for item in detail) if part]
-        return "; ".join(parts) or fallback
-    if isinstance(detail, dict):
-        for key in ("msg", "message", "detail", "error"):
-            if key in detail:
-                text = _plain_detail(detail[key], "")
-                if text:
-                    return text
-        return fallback
-    if detail is None:
-        return fallback
-    return str(detail).strip() or fallback
+    return errors.plain_detail(detail, fallback)
 
 
 def _error_response(status, detail, fallback=PLAIN_BAD_REQUEST,
-                    headers=None, **extra):
-    body = {"detail": _plain_detail(detail, fallback), **extra}
+                    headers=None, code=None, user_message=None, **extra):
+    body = errors.error_body(
+        code, user_message if user_message is not None
+        else _plain_detail(detail, fallback),
+        detail=_plain_detail(detail, fallback), status=status, **extra)
     return JSONResponse(body, status_code=status,
                         headers={**SECURITY_HEADERS, **(headers or {})})
+
+
+@app.exception_handler(errors.ApiError)
+def api_error(_request, error):
+    return _error_response(error.status, error.detail, code=error.code,
+                           user_message=error.user_message)
 
 
 @app.exception_handler(tasks.SetupNeeded)
 def setup_needed(_request, error):
     """Applying before set-up is finished: say what is still needed (searching never asks)."""
-    return _error_response(409, str(error), setup_needed=True)
+    return _error_response(409, str(error), code="setup_needed",
+                           setup_needed=True)
 
 
 @app.exception_handler(RequestValidationError)
@@ -124,7 +121,7 @@ def validation_error(_request, error):
                   + " and try again.")
     else:
         detail = PLAIN_BAD_REQUEST
-    return _error_response(422, detail)
+    return _error_response(422, detail, code="invalid_request")
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -134,8 +131,11 @@ def http_error(_request, error):
         detail = "Not found."
     elif error.status_code == 405 and detail in (None, "Method Not Allowed"):
         detail = "That way of asking is not used here. Reload Visaly and try again."
-    return _error_response(error.status_code, detail,
-                           headers=getattr(error, "headers", None))
+    return _error_response(
+        error.status_code, detail,
+        code=getattr(error, "error_code", None),
+        user_message=getattr(error, "user_message", None),
+        headers=getattr(error, "headers", None))
 
 
 @app.exception_handler(Exception)
@@ -143,7 +143,8 @@ def unexpected_error(_request, _error):
     """An unexpected crash: plain words only. The real error stays in
     the server log (Starlette re-raises after this response); its
     message, type and file paths never reach the dashboard."""
-    return _error_response(500, PLAIN_ERROR, fallback=PLAIN_ERROR)
+    return _error_response(500, PLAIN_ERROR, fallback=PLAIN_ERROR,
+                           code="unexpected_error")
 
 
 MAX_BODY = 32_000_000  # a 20 MB document, base64-encoded, with headroom (Bit 27)
@@ -260,10 +261,16 @@ async def local_only(request: Request, call_next):
     return response
 
 
-def fail(message, code=400):
+def fail(message, code=400, error_code=None, user_message=None):
     # Coerced through the shared contract: a list/dict/None message
     # from some helper still reaches the dashboard as plain words.
-    raise HTTPException(code, _plain_detail(message))
+    # The exception's detail stays that plain string (older readers);
+    # error_code/user_message ride along for the shared shape.
+    shaped = HTTPException(code, _plain_detail(message))
+    shaped.error_code = errors.clean_code(error_code, code)
+    shaped.user_message = _plain_detail(
+        user_message if user_message is not None else message)
+    raise shaped
 
 
 def _explicit_click(body, flag, message):
@@ -870,7 +877,8 @@ def application_sent(app_id: str):
     folder = state.folder()
     docs = folder / "applications" / app_id
     if not docs.is_dir() or "/" in app_id or ".." in app_id:
-        fail("Unknown application.", 404)
+        fail("Unknown application.", 404,
+             error_code="unknown_application")
     saved = state.loads((docs / "answers.json").read_text("utf-8"), {}) if (
         docs / "answers.json").is_file() else {}
     given = saved.get("answers") or {}
@@ -992,7 +1000,8 @@ def fill(name: str, body: dict = Body(default={})):
             countries = []
     if not countries:
         fail("Pick the countries you want to work in first (Goals), then "
-             "estimate from market pay.")
+             "estimate from market pay.",
+             error_code="salary_countries_missing")
     payload = {"countries": countries}
     roles = body.get("roles") or body.get("role_families")
     if autofill.normalize_roles(roles):
@@ -1203,7 +1212,8 @@ def write(app_id: str, body: dict = Body(default={})):
         row = connection.execute("SELECT job_id FROM applications WHERE id=?",
                                  (app_id,)).fetchone()
     if not row:
-        fail("Unknown application.", 404)
+        fail("Unknown application.", 404,
+             error_code="unknown_application")
     return {"task": tasks.add("write", row["job_id"], {"preview": bool(body.get("preview")),
                                                        "app_id": app_id})}
 
@@ -1401,7 +1411,8 @@ def handoff_fill(app_id: str):
 def reveal_files(app_id: str):
     """Show the CV and cover letter in Finder under their readable names, ready to drag in."""
     if not handoff.APP_ID.fullmatch(app_id):
-        fail("Unknown application.", 404)
+        fail("Unknown application.", 404,
+             error_code="unknown_application")
     folder = state.folder() / "applications" / app_id
     shown = None
     for name in ("letter.pdf", "cv.pdf"):
@@ -1691,7 +1702,8 @@ def trust_check(app_id: str):
     # F1 (bit82): a deleted/stale/unknown application must refuse
     # plainly like its neighbours, never default to "Ready to submit".
     if not re.fullmatch(r"[\w][\w.-]*", app_id) or ".." in app_id:
-        fail("Unknown application.", 404)
+        fail("Unknown application.", 404,
+             error_code="unknown_application")
     try:
         folder = state.folder()
     except ValueError as error:
@@ -1706,7 +1718,8 @@ def trust_check(app_id: str):
         except Exception:  # noqa: BLE001 - no readable record: unknown
             known = False
     if not known:
-        fail("Unknown application.", 404)
+        fail("Unknown application.", 404,
+             error_code="unknown_application")
     check = desk.trust_for(app_id)
     return {**check, "export": trustcheck.export_markdown(check)}
 
@@ -1787,7 +1800,7 @@ def task_cancel(task_id: str):
     # not exist is a plain 404, never ok:true.
     result = tasks.cancel(task_id)
     if result.get("status") == "unknown":
-        fail("Unknown task.", 404)
+        fail("Unknown task.", 404, error_code="unknown_task")
     return {"ok": bool(result.get("cancelled")), **result}
 
 
@@ -2150,7 +2163,13 @@ def setup_start(body: dict = Body(...)):
 
 @app.post("/api/setup/answers")
 def setup_answers(body: dict = Body(...)):
-    return firstrun.answers(body)
+    try:
+        return firstrun.answers(body)
+    except ValueError as error:
+        # Salary refusals (F2) get their own stable code; the plain
+        # words and the detail string are unchanged.
+        fail(str(error), error_code="salary_invalid"
+             if "salary" in str(error).lower() else "answers_invalid")
 
 
 @app.post("/api/setup/profile")
@@ -2167,7 +2186,10 @@ def setup_profile_status():
 
 @app.post("/api/setup/profile/cancel")
 def setup_profile_cancel():
-    return firstrun.cancel_build()
+    try:
+        return firstrun.cancel_build()
+    except ValueError as error:
+        fail(str(error), error_code="profile_cancel_failed")
 
 
 @app.post("/api/setup/profile/manual")

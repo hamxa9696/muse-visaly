@@ -2,9 +2,14 @@
 """Framework v5 Phase 0-1 machinery gate (bit82).
 
 Deterministic checks, stdlib only, no network:
-- Journey Cards exist, carry the required sections, and match their
-  hash-locked manifest (drafts until the product owner approves the
-  walkthrough; approval itself is reported UNPROVEN, never faked).
+- Journey Cards exist, carry every Framework v5 Appendix A section
+  (tier, goal, entry points, per-step idle/loading/empty/partial/
+  error/success/recovery states, effects/proof observer table,
+  performance budget, Appendix B Petty Bug Checklist x20 each mapped
+  to an existing test id or UNPROVEN, UX overrides, reference
+  screens), and match their hash-locked manifest (drafts until the
+  product owner approves the walkthrough; approval itself is
+  reported UNPROVEN, never faked).
 - Claims ledger is generated from quality/claims.json plus the
   evidence artifacts on disk; a "proven" claim whose evidence is
   missing fails. UNPROVEN claims are listed with reasons.
@@ -14,12 +19,20 @@ Deterministic checks, stdlib only, no network:
   bug, or fires on clean input, fails the gate.
 - Bug Museum: every bug-to-gate registry entry has an exhibit whose
   gate file exists (recall), and selftest mutations are present.
+- Bit83 workstream B: the eight snapshot sentinel classes
+  (scripts/sentinels.py) pass their controls and their false-alarm
+  stats file is well-formed; the museum held-out commitment is
+  hashes-only and honestly UNPROVEN while empty; the Gate R harness
+  and design doc name all six machine snapshots.
 - Banned-pattern ratchet: raw async onClick / onClick-api-call /
   except-pass counts may only fall below quality/banned-baseline.json.
 - Mock-above-L1 demotion: mock/route-fulfil counts in journey/render
   suites may not exceed quality/mock-demotions.json; recorded parts
   are demoted to L1 in the ledger.
-- Dependency lock: requirements.lock pins every direct dependency.
+- Dependency lock: requirements.lock pins every direct dependency,
+- Pins: scripts/verify_pins.py verifies the Python lock and the
+  web lock's integrity hashes (hash-locking/signing UNPROVEN,
+  see docs/INSTALLER-PINNING-SIGNING.md).
 
 Usage: quality_gate.py [--strict] [--ledger] [--update-baseline]
 --ledger rewrites quality/claims-ledger.md from the artifacts.
@@ -29,6 +42,7 @@ Exit 0 = machinery checks pass (UNPROVEN items are named, not hidden;
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -50,10 +64,105 @@ def load(name):
     return json.loads((QUALITY / name).read_text("utf-8"))
 
 
-# --- Journey Cards -----------------------------------------------------------
-CARD_SECTIONS = ("## Person", "## Journey", "## States",
+# --- Journey Cards (Framework v5 Appendix A) ---------------------------------
+CARD_SECTIONS = ("## Person", "## Goal", "## Entry points", "## Journey",
+                 "## Steps and states", "## States",
+                 "## Effects and proof", "## Performance budget",
+                 "## Petty Bug Checklist (Appendix B)",
+                 "## UX contract overrides", "## Reference screens",
                  "## Success observer", "## Failure in plain words",
-                 "## Never", "## Evidence tests")
+                 "## Never", "## Evidence tests",
+                 "## Approved by / date / hash")
+CARD_STATES = ("idle", "loading", "empty", "partial", "error",
+               "success", "recovery")
+# Appendix B, verbatim: every card answers all 20, each mapped to an
+# existing test id (tests/<file>.py::test_<name>) or UNPROVEN.
+# "N/A" needs product-owner approval, so the gate rejects it.
+PETTY_CHECKLIST = (
+    "Double-click or rapid repeated clicks",
+    "Empty, huge, Unicode or Japanese input; paths with spaces",
+    "A slow response (over 3 s) and timeouts",
+    "Offline, or the network drops mid-step",
+    "A permission declined, then granted later",
+    "An older version installed, or an old server still running",
+    "A second instance of the app running",
+    "The app is closed or restarted mid-flow",
+    "Partial failure (some parts succeed)",
+    "Back, refresh, or a reopen after a week",
+    "Errors shown in human language",
+    "Every control visibly responds, or is visibly disabled",
+    "Every timer or counter actually moves",
+    "Lists have a declared sort order",
+    "No message appears twice",
+    "External actions open the correct target "
+    "(the user's Chrome, the user's folder)",
+    "Timezone and date edges",
+    "Large data volumes (over 1,000 rows, paging)",
+    "Upgrade from N-1 and N-2 with real data",
+    "Every entry point into the journey works",
+)
+
+
+def card_problems(slug, entry, body):
+    """Appendix A completeness for one card; [] means complete."""
+    bad = []
+    if hashlib.sha256(body.encode()).hexdigest() != entry["sha256"]:
+        bad.append(f"{slug}: hash drift (update manifest deliberately)")
+    for section in CARD_SECTIONS:
+        if section not in body:
+            bad.append(f"{slug}: no {section}")
+    if not re.search(r"^JOURNEY: .+TIER: (Critical|Standard|Cosmetic)\s*$",
+                     body, re.M):
+        bad.append(f"{slug}: no JOURNEY/TIER line (Appendix A)")
+    if not re.search(r"^USER GOAL: \S", body, re.M):
+        bad.append(f"{slug}: no USER GOAL line (Appendix A)")
+    if entry.get("status") != "owner-approved" and "DRAFT" not in body:
+        bad.append(f"{slug}: unapproved card must say DRAFT")
+    # Every step specifies every visible state.
+    steps = re.split(r"^### Step \d+: ", body, flags=re.M)[1:]
+    if not steps:
+        bad.append(f"{slug}: no steps under Steps and states")
+    for number, step in enumerate(steps, 1):
+        for state in CARD_STATES:
+            if not re.search(rf"^- {state}: \S", step, re.M):
+                bad.append(f"{slug}: step {number} has no {state} state")
+    # Effects/proof observer table has at least one claim row.
+    effects = body.split("## Effects and proof", 1)[-1] \
+        .split("\n## ", 1)[0]
+    if not re.search(r"^\| .+ \| .+ \|$", effects, re.M) or \
+            effects.count("\n|") < 3:
+        bad.append(f"{slug}: effects/proof table has no claim rows")
+    # Petty Bug Checklist: all 20 items, mapped or UNPROVEN, never N/A.
+    rows = {}
+    for match in re.finditer(r"^\| (\d+) \| (.+?) \| (.+?) \|$",
+                             body, re.M):
+        rows[int(match.group(1))] = (match.group(2), match.group(3))
+    for number, item in enumerate(PETTY_CHECKLIST, 1):
+        row = rows.get(number)
+        if row is None or row[0] != item:
+            bad.append(f"{slug}: checklist {number} missing/misworded")
+            continue
+        covered = row[1].strip()
+        if covered.startswith("UNPROVEN"):
+            continue
+        if covered.startswith("N/A"):
+            bad.append(f"{slug}: checklist {number} N/A needs owner "
+                       "approval")
+            continue
+        ids = re.findall(r"(tests/[\w./-]+\.py)::(test_\w+)", covered)
+        if not ids:
+            bad.append(f"{slug}: checklist {number} maps to no test id "
+                       "and is not UNPROVEN")
+        for test_file, test_name in ids:
+            path = ROOT / test_file
+            if not path.is_file() or \
+                    f"def {test_name}" not in path.read_text("utf-8"):
+                bad.append(f"{slug}: checklist {number} test missing "
+                           f"{test_file}::{test_name}")
+    for evidence in entry.get("evidence", []):
+        if not (ROOT / evidence).exists():
+            bad.append(f"{slug}: evidence missing {evidence}")
+    return bad
 
 
 def journey_cards():
@@ -64,15 +173,7 @@ def journey_cards():
         if not path.is_file():
             bad.append(f"{slug}: missing")
             continue
-        body = path.read_text("utf-8")
-        if hashlib.sha256(body.encode()).hexdigest() != entry["sha256"]:
-            bad.append(f"{slug}: hash drift (update manifest deliberately)")
-        for section in CARD_SECTIONS:
-            if section not in body:
-                bad.append(f"{slug}: no {section}")
-        for evidence in entry.get("evidence", []):
-            if not (ROOT / evidence).exists():
-                bad.append(f"{slug}: evidence missing {evidence}")
+        bad += card_problems(slug, entry, path.read_text("utf-8"))
     check(f"journey-cards x{len(manifest)}", not bad, "; ".join(bad))
     drafts = [s for s, e in manifest.items()
               if e.get("status") != "owner-approved"]
@@ -172,6 +273,120 @@ def bug_museum():
           "; ".join(bad))
     print("[quality] UNPROVEN: museum held-out variants + "
           "false-alarm rate (see quality/bug-museum.json)")
+
+
+# --- Bit83 B: sentinel classes, held-out commitment, Gate R -------------------
+def _load_script(name):
+    spec = importlib.util.spec_from_file_location(
+        f"quality_gate_{name}", ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+SENTINEL_CLASSES = ("raw-text", "dead-button", "frozen-timer",
+                    "duplicate", "console-network", "layout", "sort",
+                    "performance")
+GATE_R_SCENARIOS = ("fresh", "dirty-stale", "port-conflict",
+                    "locked-down", "upgrade-rollback", "offline-writer")
+
+
+def sentinel_classes():
+    bad = []
+    try:
+        module = _load_script("sentinels")
+    except Exception as error:
+        check("sentinel-classes x8 controls+stats", False, str(error))
+        return
+    if tuple(module.CLASSES) != SENTINEL_CLASSES:
+        bad.append(f"classes {module.CLASSES} != {SENTINEL_CLASSES}")
+    for name, (positive, negative) in module.run_controls().items():
+        if not positive:
+            bad.append(f"{name}: missed planted bug (control)")
+        if not negative:
+            bad.append(f"{name}: false alarm on clean input (control)")
+    stats_path = QUALITY / "sentinel-stats.json"
+    if not stats_path.is_file():
+        bad.append("quality/sentinel-stats.json missing")
+    else:
+        stats = json.loads(stats_path.read_text("utf-8"))
+        entries = stats.get("sentinels") or {}
+        for name in SENTINEL_CLASSES:
+            entry = entries.get(name)
+            if entry is None:
+                bad.append(f"stats missing {name}")
+                continue
+            for counter in ("runs", "findings", "false_alarms"):
+                if not isinstance(entry.get(counter), int) \
+                        or entry[counter] < 0:
+                    bad.append(f"stats {name}.{counter} not a count")
+            rate = entry.get("false_alarm_rate")
+            expected = (round(entry["false_alarms"] / entry["findings"], 4)
+                        if entry.get("findings") else None)
+            if rate != expected:
+                bad.append(f"stats {name} false_alarm_rate {rate} "
+                           f"!= {expected}")
+            controls = entry.get("controls") or {}
+            if controls.get("positive") != "pass" \
+                    or controls.get("negative") != "pass":
+                bad.append(f"stats {name} controls not recorded pass")
+    check("sentinel-classes x8 controls+stats", not bad, "; ".join(bad))
+
+
+def museum_heldout():
+    bad = []
+    for path in ("scripts/museum_heldout.py",
+                 "quality/HELD-OUT-PROCESS.md",
+                 "quality/heldout-commitment.json"):
+        if not (ROOT / path).is_file():
+            bad.append(f"missing {path}")
+    committed = []
+    if not bad:
+        manifest = load("heldout-commitment.json")
+        committed = manifest.get("committed") or []
+        if committed and manifest.get("status") != "COMMITTED":
+            bad.append("commitment has variants but status not COMMITTED")
+        if not committed and manifest.get("status") != "UNPROVEN":
+            bad.append("empty commitment must say UNPROVEN")
+        for entry in committed:
+            if not re.fullmatch(r"[0-9a-f]{64}",
+                                str(entry.get("sha256") or "")):
+                bad.append(f"{entry.get('id')}: sha256 not a hash")
+            leaked = {"snapshot", "text", "content"} & set(entry)
+            if leaked:
+                bad.append(f"{entry.get('id')}: variant content in repo "
+                           f"({sorted(leaked)})")
+        process = (ROOT / "quality/HELD-OUT-PROCESS.md").read_text("utf-8")
+        for phrase in ("VISALY_HELDOUT_DIR", "builder-blind",
+                       "Never store variants in the repo"):
+            if phrase.lower() not in process.lower():
+                bad.append(f"HELD-OUT-PROCESS.md missing {phrase!r}")
+    check(f"museum-heldout commitment x{len(committed)}", not bad,
+          "; ".join(bad))
+    if not committed:
+        print("[quality] UNPROVEN: museum held-out recall (no variants "
+              "committed; quality/HELD-OUT-PROCESS.md)")
+
+
+def gate_r():
+    bad = []
+    for path in ("scripts/gate_r.py", "quality/GATE-R.md"):
+        if not (ROOT / path).is_file():
+            bad.append(f"missing {path}")
+    if not bad:
+        harness = (ROOT / "scripts/gate_r.py").read_text("utf-8")
+        design = (ROOT / "quality/GATE-R.md").read_text("utf-8")
+        for scenario in GATE_R_SCENARIOS:
+            if scenario not in harness:
+                bad.append(f"gate_r.py missing scenario {scenario}")
+            if scenario not in design:
+                bad.append(f"GATE-R.md missing scenario {scenario}")
+        if "UNPROVEN" not in design:
+            bad.append("GATE-R.md does not name UNPROVEN remainder")
+    check(f"gate-r harness x{len(GATE_R_SCENARIOS)} snapshots", not bad,
+          "; ".join(bad))
+    print("[quality] UNPROVEN: Gate R real-data/real-machine/human "
+          "remainder (quality/GATE-R.md)")
 
 
 # --- Banned-pattern ratchet ---------------------------------------------------
@@ -275,6 +490,25 @@ def dependency_lock():
           "; ".join(bad))
 
 
+# --- Dependency pins ------------------------------------------------------------
+def dependency_pins():
+    """verify_pins.py as a gate check: broken pins fail here, and
+    the UNPROVEN hash/signing state is named on every run."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "verify_pins", ROOT / "scripts" / "verify_pins.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    problems, notes, counts = module.verify(root=ROOT)
+    check(f"dependency-pins python={counts['python_pins']} "
+          f"hashed={counts['python_hashed']}", not problems,
+          "; ".join(problems))
+    for note in notes:
+        print(f"[quality] {note}")
+    print("[quality] UNPROVEN: installer signing/notarisation "
+          "(owner certificates; docs/INSTALLER-PINNING-SIGNING.md)")
+
+
 # --- Claims ledger -------------------------------------------------------------
 def ledger_text():
     claims = load("claims.json")
@@ -339,10 +573,14 @@ def main():
     args = parser.parse_args()
     journey_cards()
     sentinels()
+    sentinel_classes()
     bug_museum()
+    museum_heldout()
+    gate_r()
     banned_patterns(update=args.update_baseline)
     mock_demotions()
     dependency_lock()
+    dependency_pins()
     unproven = claims_ledger(write=args.ledger)
     if FAILURES:
         print("QUALITY GATE FAIL", FAILURES)

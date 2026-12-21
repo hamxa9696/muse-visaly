@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Visaly form filler",
-  "version": "0.82.1",
+  "version": "0.83.1",
   "description": "Fills application forms Visaly opened, in your own browser, from Visaly on this computer. It never presses Submit.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "storage", "sidePanel"],

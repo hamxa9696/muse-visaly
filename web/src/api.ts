@@ -1,88 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { parseErrorShape, plainError, VisalyError } from "./errors";
 
-const PLAIN_FALLBACK = "Something went wrong. Try again.";
-const TECHNICAL_KEYS = new Set(["type", "code", "status", "status_code",
-  "loc", "ctx", "url", "input", "stack"]);
-const MESSAGE_KEYS = ["detail", "message", "msg", "error", "reason",
-  "description", "title", "summary"] as const;
-
-function asSentence(text: string): string {
-  return /[.!?…]$/.test(text) ? text : `${text}.`;
-}
-
-function humanField(key: string): string {
-  const words = key.replace(/[_-]+/g, " ")
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim().toLowerCase();
-  return words ? words[0].toUpperCase() + words.slice(1) : "";
-}
-
-/** The field a validation error is about, from a FastAPI-style
- *  `loc` path (["body", "email"] -> "Email"); "" when there is none. */
-function locField(loc: unknown): string {
-  if (!Array.isArray(loc)) return "";
-  const parts = loc.filter((p): p is string => typeof p === "string")
-    .filter((p) => !["body", "query", "path", "header", "cookie"].includes(p))
-    .map(humanField).filter(Boolean);
-  return parts.join(" ");
-}
-
-function plainPart(value: unknown, depth: number, seen: Set<object>): string {
-  if (value == null || depth > 5) return "";
-  if (typeof value === "string") {
-    const text = value.replace(/\[object Object\]/g, " ").replace(/\s+/g, " ").trim();
-    return ["", "null", "undefined"].includes(text.toLowerCase()) ? "" : text;
-  }
-  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
-  if (typeof value === "boolean" || typeof value === "bigint") return String(value);
-  if (typeof value !== "object") return "";
-  if (seen.has(value)) return "";
-  seen.add(value);
-  try {
-    if (value instanceof Error) {
-      return plainPart(value.message, depth + 1, seen)
-        || plainPart((value as { detail?: unknown }).detail, depth + 1, seen)
-        || plainPart((value as { cause?: unknown }).cause, depth + 1, seen);
-    }
-    if (Array.isArray(value)) {
-      const parts = [...new Set(value
-        .map((item) => plainPart(item, depth + 1, seen)).filter(Boolean))];
-      return parts.map(asSentence).join(" ");
-    }
-    const record = value as Record<string, unknown>;
-    // One validation error: { loc: ["body", "email"], msg: "...", type: "..." }
-    const said = plainPart(record.msg ?? record.message, depth + 1, seen);
-    if (said && "loc" in record) {
-      const field = locField(record.loc);
-      return field ? `${field}: ${said}` : said;
-    }
-    for (const key of MESSAGE_KEYS) {
-      if (key in record) {
-        const text = plainPart(record[key], depth + 1, seen);
-        if (text) return text;
-      }
-    }
-    // A field-by-field object: { email: ["..."], name: "..." }
-    const parts: string[] = [];
-    for (const [key, item] of Object.entries(record)) {
-      if (TECHNICAL_KEYS.has(key)) continue;
-      const text = plainPart(item, depth + 1, seen);
-      if (text) parts.push(asSentence(`${humanField(key)}: ${text}`));
-    }
-    return [...new Set(parts)].join(" ");
-  } finally {
-    seen.delete(value);
-  }
-}
-
-/** Any error shape — a plain string, a list of validation errors, an
- *  object with detail/message/msg/error, a field-by-field object, an
- *  Error, or nothing at all — as one plain sentence a person can read.
- *  Never "[object Object]", never blank: `fallback` speaks instead. */
-export function plainError(value: unknown, fallback: string = PLAIN_FALLBACK): string {
-  return plainPart(value, 0, new Set())
-    || plainPart(fallback, 0, new Set())
-    || PLAIN_FALLBACK;
-}
+export { plainError } from "./errors";
+export type { ErrorShape } from "./errors";
 
 export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   // Bounded end to end: a wedged local server — headers sent but the
@@ -106,9 +26,9 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
       // `detail` is usually Visaly's own sentence, but a validation
       // failure sends a list or an object instead: normalize every
       // shape to plain words, never "[object Object]".
-      const detail = data && typeof data === "object" && "detail" in data
-        ? data.detail : data;
-      const err = new Error(plainError(detail, `Request failed (${res.status}). Try again.`));
+      const shape = parseErrorShape(data,
+        `Request failed (${res.status}). Try again.`, res.status);
+      const err = new VisalyError(shape, res.status);
       (err as any).fromServer = true;  // Visaly's own words, kept as-is
       throw err;
     }

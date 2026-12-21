@@ -9,6 +9,7 @@ fresh data folder, real server, real Chromium, mocked extension
 hello, details Continue through the sections, and error injection
 asserting plain words — never "[object Object]" — on screen.
 """
+import importlib.util
 import json
 import os
 import subprocess
@@ -20,6 +21,14 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# Framework v5 universal sentinels (bit83): every screen this journey
+# screenshots is checked by all eight classes over a live snapshot.
+_spec = importlib.util.spec_from_file_location(
+    "visaly_sentinels", ROOT / "scripts" / "sentinels.py")
+sentinels = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sentinels)
+
 PORT = 8871
 BASE = f"http://127.0.0.1:{PORT}"
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -87,11 +96,23 @@ class FreshJourneyTests(unittest.TestCase):
             self.server.wait(timeout=20)
         self._log.close()
 
-    def assertPlain(self, page):
+    def assertPlain(self, page, errors=None, screen=""):
         body = page.inner_text("body")
         self.assertNotIn("[object Object]", body)
         self.assertNotIn("TASK_FAILED", body)
         self.assertNotIn("undefined", body.split("Visaly")[0][-200:])
+        # All eight sentinel classes over a live page snapshot
+        # (controls/timers/layout/lists/perf collected in-page;
+        # console + network errors the journey has seen so far).
+        snapshot = page.evaluate(sentinels.SNAPSHOT_JS)
+        snapshot["name"] = screen or snapshot.get("name") or ""
+        snapshot["console_errors"] = list(errors or [])
+        findings = sentinels.run_all(snapshot)
+        if os.environ.get("VISALY_SENTINEL_STATS"):
+            sentinels.record_run(findings, screen=snapshot["name"])
+        self.assertEqual(
+            [], [f"{f['sentinel']}: {f['detail']}" for f in findings],
+            f"sentinel findings on screen {screen!r}")
 
     def test_fresh_journey_details_continue_and_plain_errors(self):
         from playwright.sync_api import sync_playwright
@@ -113,7 +134,7 @@ class FreshJourneyTests(unittest.TestCase):
                 step_no[0] += 1
                 page.screenshot(
                     path=str(shots / f"{step_no[0]:02d}-{name}.png"))
-                self.assertPlain(page)
+                self.assertPlain(page, errors, name)
             try:
                 page.goto(BASE + "/")
                 page.wait_for_selector("text=Welcome to Visaly",
@@ -142,6 +163,11 @@ class FreshJourneyTests(unittest.TestCase):
                 page.wait_for_selector(
                     "text=Write the email address you apply with.",
                     timeout=10000)
+                # The 422 above was injected by this test; the
+                # console-network sentinel judges real errors only.
+                errors[:] = [e for e in errors if "422" not in e
+                             and not e.startswith(
+                                 "Failed to load resource")]
                 shot("plain-error-toast")
                 page.unroute("**/api/setup/start")
 
@@ -269,6 +295,10 @@ class FreshJourneyTests(unittest.TestCase):
                 self.assertTrue(page.get_by_role(
                     "button", name="Try the estimate again")
                     .first.is_visible())
+                # Injected 500, as above: not a sentinel finding.
+                errors[:] = [e for e in errors if "500" not in e
+                             and not e.startswith(
+                                 "Failed to load resource")]
                 shot("salary-plain-error")
                 page.unroute("**/api/fill/salary")
 
