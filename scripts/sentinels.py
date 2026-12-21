@@ -64,6 +64,7 @@ Exit 0 = no findings / controls pass; 1 = findings or control failure.
 """
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -128,8 +129,17 @@ def sentinel_dead_button(snapshot):
         href = control.get("href")
         rect = control.get("rect") or {}
         if not label:
+            where = ""
+            if rect:
+                where = (f" at {rect.get('x', 0):.0f},"
+                         f"{rect.get('y', 0):.0f} "
+                         f"{rect.get('width', 0):.0f}x"
+                         f"{rect.get('height', 0):.0f}")
+            cls = str(control.get("class_name") or "")[:60]
             findings.append(_finding(
-                "dead-button", f"unnamed visible {tag}"))
+                "dead-button",
+                f"unnamed visible {tag}{where}"
+                + (f" class={cls!r}" if cls else "")))
         elif href is not None and str(href).strip() in (
                 "", "#", "javascript:void(0)", "javascript:;"):
             findings.append(_finding(
@@ -570,8 +580,15 @@ SNAPSHOT_JS = r"""
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && s.display !== 'none'
-      && s.visibility !== 'hidden';
+    if (!(r.width > 0 && r.height > 0 && s.display !== 'none'
+      && s.visibility !== 'hidden')) return false;
+    // Closed <details> children keep rects in Chromium but are
+    // not shown (bit84 pairing screen false positive).
+    if (el.checkVisibility) {
+      return el.checkVisibility(
+        {checkOpacity: true, checkVisibilityCSS: true});
+    }
+    return true;
   };
   const rect = (el) => { const r = el.getBoundingClientRect();
     return {x: r.x, y: r.y, width: r.width, height: r.height}; };
@@ -594,7 +611,7 @@ SNAPSHOT_JS = r"""
     href: el.tagName === 'A' ? el.getAttribute('href') : null,
     parent_id: parentId(el),
     region: (el.closest('footer,nav,header,main') || {}).tagName || null,
-    rect: rect(el),
+    rect: rect(el), class_name: el.className || '',
   }));
   const messages = [...document.querySelectorAll(
     "[role='alert'], [class*='toast']")].filter(visible)
@@ -690,6 +707,29 @@ SNAPSHOT_JS = r"""
   };
 }
 """
+
+
+def check_page(page, screen="", errors=None, classes=None):
+    """Run the sentinels over one live Playwright page (bit 84).
+
+    Every L4 screen — app journey, timer, pairing, extension
+    options/popup/panel, employer-form fixtures — goes through
+    this one hook, so no screen is sentinel-free by accident.
+    ``classes`` narrows which findings are returned (employer
+    fixtures own their layout/duplicates; Visaly owns the raw
+    words and console errors it injects there). Stats recording
+    still counts the full run when VISALY_SENTINEL_STATS is set.
+    Returns the findings list; the caller asserts it empty.
+    """
+    snapshot = page.evaluate(SNAPSHOT_JS)
+    snapshot["name"] = screen or snapshot.get("name") or ""
+    snapshot["console_errors"] = list(errors or [])
+    findings = run_all(snapshot)
+    if os.environ.get("VISALY_SENTINEL_STATS"):
+        record_run(findings, screen=snapshot["name"])
+    if classes is not None:
+        findings = [f for f in findings if f["sentinel"] in classes]
+    return findings
 
 
 def main(argv=None):

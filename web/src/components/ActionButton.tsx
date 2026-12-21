@@ -26,7 +26,8 @@ import { parseErrorShape, type ErrorShape } from "../errors";
 
 export type ActionState = "idle" | "pending" | "success" | "error";
 
-type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
+type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>,
+  "onClick" | "onError"> & {
   action: () => Promise<unknown> | unknown;
   /** Words while pending. Defaults to "Working…". */
   pendingLabel?: ReactNode;

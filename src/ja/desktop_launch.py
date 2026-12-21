@@ -43,6 +43,7 @@ shortcut) are not supported: they do not record launches and may
 open Chrome without naming a profile, which is exactly what makes
 Chrome ask the person to pick one.
 """
+import contextlib
 import inspect
 import json
 import os
@@ -1138,8 +1139,13 @@ def main(answering=None, starter=None, opener=None, helper=None,
             try:         # app kills a slow launcher, and killing an
                 from . import selfupdate  # update mid-merge corrupts
                 selfupdate.maybe_update_on_launch()
-            except Exception:
-                pass
+            except Exception as error:
+                # Bit 84: named in the launcher log, never silent.
+                # (Log itself unwritable: opening must not block.)
+                with contextlib.suppress(OSError):
+                    with open(log_file, "a", encoding="utf-8") as log:
+                        log.write("Update check on open failed: "
+                                  f"{error}\n")
     if answering is None:
         # Bit 51: identity proof, stale own server restarted. The
         # injected-answering path below stays for older tests.

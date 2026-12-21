@@ -99,7 +99,15 @@ class HelperRulesTests(unittest.TestCase):
             agent = (folder / "agent.js").read_text("utf-8")
             fill = (folder / "fill.js").read_text("utf-8")
             self.assertIn(f'BUILD = "{build}"', loader)
-            self.assertNotIn("__", loader)
+            # No placeholder survives. The random token's alphabet
+            # contains "_", so a bare "__" check flakes whenever the
+            # token itself contains "__" (~1% of runs, Verifier
+            # round 3): strip the token value, then check.
+            token = re.search(r'TOKEN = "([^"]+)"', loader).group(1)
+            self.assertNotIn("__", loader.replace(token, ""))
+            for placeholder in ("__PORT__", "__TOKEN__", "__HOME__",
+                                "__BUILD__"):
+                self.assertNotIn(placeholder, loader)
             self.assertNotIn("reload", loader)  # a helper that reloads itself stays dead
             self.assertTrue(fill.startswith("globalThis.visalyFill = async (data) => {"))
             for code in (loader, agent, fill):

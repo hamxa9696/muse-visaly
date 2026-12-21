@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { ago, api, plainError as plainShape, useApi, type Task } from "../api";
+import ActionButton from "../components/ActionButton";
 import { Empty, LoadError, PageHeader, Spinner } from "../components/ui";
 import { taskLabel } from "./Today";
 
@@ -47,7 +48,12 @@ export default function Activity() {
                   </div>
                 </div>
                 <span className="text-[11px] text-faint">{ago(t.finished_at || t.created_at)}</span>
-                {(t.status === "queued" || t.status === "running") && <button onClick={() => api(`/tasks/${t.id}/cancel`, {}).then(reload, reload)} className="btn btn-quiet size-8 px-0" title="Cancel" aria-label={`Cancel ${taskLabel(t)}`}><X className="size-4" /></button>}
+                {(t.status === "queued" || t.status === "running") && <ActionButton className="btn btn-quiet size-8 px-0" title="Cancel" aria-label={`Cancel ${taskLabel(t)}`}
+                  pendingLabel={<X className="size-4" aria-hidden />}
+                  successLabel={<X className="size-4" aria-hidden />}
+                  onSuccess={reload} onError={reload}
+                  action={async () => { await api(`/tasks/${t.id}/cancel`, {}); }}>
+                  <X className="size-4" /></ActionButton>}
               </div>
             ))}
           </div>

@@ -85,7 +85,11 @@ class QualityGateTests(unittest.TestCase):
                 .splitlines():
             line = line.strip()
             if line and not line.startswith("#"):
-                self.assertIn("==", line)
+                # Bit 84: pin lines carry ==; hash lines carry the
+                # sha256 of every published file.
+                self.assertTrue("==" in line
+                                or line.startswith("--hash=sha256:"),
+                                line)
         ci = (ROOT / ".github/workflows/checks.yml").read_text("utf-8")
         self.assertIn("requirements.lock", ci)
         self.assertIn("quality_gate.py", ci)

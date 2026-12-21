@@ -93,5 +93,10 @@
     "bug": "Employer confirmation receipt included Visaly's own note text (macOS render flake)",
     "gate": "tests/test_filler.py",
     "ci": "test_extension test_filler"
+  },
+  {
+    "bug": "Filler loader placeholder check flaked when the random token contained '__' (~1%/run, Verifier round 3)",
+    "gate": "tests/test_filler.py",
+    "ci": "ci_unittest.py discover"
   }
 ]

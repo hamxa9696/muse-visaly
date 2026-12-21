@@ -104,12 +104,7 @@ class FreshJourneyTests(unittest.TestCase):
         # All eight sentinel classes over a live page snapshot
         # (controls/timers/layout/lists/perf collected in-page;
         # console + network errors the journey has seen so far).
-        snapshot = page.evaluate(sentinels.SNAPSHOT_JS)
-        snapshot["name"] = screen or snapshot.get("name") or ""
-        snapshot["console_errors"] = list(errors or [])
-        findings = sentinels.run_all(snapshot)
-        if os.environ.get("VISALY_SENTINEL_STATS"):
-            sentinels.record_run(findings, screen=snapshot["name"])
+        findings = sentinels.check_page(page, screen, errors)
         self.assertEqual(
             [], [f"{f['sentinel']}: {f['detail']}" for f in findings],
             f"sentinel findings on screen {screen!r}")
@@ -409,6 +404,10 @@ class FreshJourneyTests(unittest.TestCase):
             browser = play.chromium.launch(headless=True)
             try:
                 page = browser.new_page()
+                errors = []
+                page.on("console", lambda m: errors.append(m.text)
+                        if m.type == "error" else None)
+                page.on("pageerror", lambda e: errors.append(str(e)))
                 shots = Path(os.environ.get(
                     "JA_JOURNEY_SHOTS", "/tmp/visaly-journey-shots"))
                 shots.mkdir(parents=True, exist_ok=True)
@@ -435,10 +434,13 @@ class FreshJourneyTests(unittest.TestCase):
                     "text=Waiting for Codex to analyse 3 documents",
                     timeout=15000)
                 page.screenshot(path=str(shots / "profile-timer-0.png"))
+                self.assertPlain(page, errors, "profile-timer-0")
                 page.wait_for_selector("text=0:02", timeout=6000)
                 page.screenshot(path=str(shots / "profile-timer-2.png"))
+                self.assertPlain(page, errors, "profile-timer-2")
                 page.wait_for_selector("text=0:05", timeout=6000)
                 page.screenshot(path=str(shots / "profile-timer-5.png"))
+                self.assertPlain(page, errors, "profile-timer-5")
                 self.assertTrue(page.get_by_role(
                     "button", name="Cancel building").is_visible())
             finally:
@@ -500,6 +502,7 @@ class FreshJourneyTests(unittest.TestCase):
                     "text=Your code worked before", timeout=15000)
                 self.assertTrue(page.locator("[data-pairing-code]").is_visible())
                 page.screenshot(path=str(shots / "08-old-hello-code-visible.png"))
+                self.assertPlain(page, errors, "08-old-hello-code-visible")
                 page.get_by_role("button", name="Copy the code").click()
                 page.wait_for_selector(
                     "text=Code copied and checked", timeout=10000)
@@ -522,6 +525,7 @@ class FreshJourneyTests(unittest.TestCase):
                     "button", name="Or jump to: Add Visaly to Chrome").click()
                 page.wait_for_selector("[data-pairing-code]", timeout=15000)
                 page.screenshot(path=str(shots / "09-fresh-paired-code-visible.png"))
+                self.assertPlain(page, errors, "09-fresh-paired-code-visible")
 
                 # Extension storage cleared: empty state + paste success.
                 ext_page = context.new_page()
@@ -556,12 +560,16 @@ class FreshJourneyTests(unittest.TestCase):
                     "text=No code saved in this extension yet", timeout=10000)
                 ext_page.screenshot(
                     path=str(shots / "10-extension-empty-code.png"))
+                self.assertPlain(ext_page, errors,
+                                 "10-extension-empty-code")
                 ext_page.locator("#token").fill(clipped)
                 ext_page.locator("#save").click()
                 ext_page.wait_for_selector(
                     "text=Code saved. Visaly is answering", timeout=10000)
                 ext_page.screenshot(
                     path=str(shots / "11-extension-code-saved.png"))
+                self.assertPlain(ext_page, errors,
+                                 "11-extension-code-saved")
                 self.assertEqual(errors, [])
             finally:
                 browser.close()

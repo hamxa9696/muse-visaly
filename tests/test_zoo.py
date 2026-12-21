@@ -13,6 +13,7 @@ Static manifest tests run everywhere, browser or not.
 """
 
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -27,6 +28,16 @@ from ja import forms, ledger
 from ja.web import handoff
 
 ZOO = Path(__file__).parent / "zoo"
+ROOT = Path(__file__).resolve().parents[1]
+# Framework v5 universal sentinels (bit84): every zoo fixture page
+# is sentinel-checked after the fill. Fixtures model employer
+# forms, so their own layout/duplicates/unnamed controls are
+# recorded in stats but not asserted; raw machine words and
+# console errors are Visaly's to own on any page it touches.
+_spec = importlib.util.spec_from_file_location(
+    "visaly_sentinels", ROOT / "scripts" / "sentinels.py")
+sentinels = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sentinels)
 MANIFEST = json.loads((ZOO / "manifest.json").read_text("utf-8"))
 FIXTURES = MANIFEST["fixtures"]
 SHARED = ((Path(__file__).parent / "bench" / "bench.js").read_text("utf-8") + "\n" +
@@ -202,6 +213,14 @@ class ZooTests(unittest.TestCase):
             self.assertTrue(summary.get("required_unaccounted"),
                             f"required parked must be named: {summary}")
         self.assertNotEqual("SENT", page.title())  # it never presses Submit
+        findings = sentinels.check_page(
+            page, f"zoo-{fixture['id']}", errors,
+            classes=("raw-text", "console-network"))
+        with self.subTest(sentinels=fixture["id"]):
+            self.assertEqual(
+                [], [f"{f['sentinel']}: {f['detail']}"
+                     for f in findings],
+                f"sentinel findings on zoo fixture {fixture['id']!r}")
         self.scores[fixture["id"]] = (held, len(want["read"]))
         self.timings[fixture["id"]] = round(time.time() - started, 1)
 

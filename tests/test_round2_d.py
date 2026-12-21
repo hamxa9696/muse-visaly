@@ -83,8 +83,12 @@ class ErrorStates(unittest.TestCase):
         jobs = read("web/src/pages/Jobs.tsx")
         self.assertIn("sourcesError", jobs)
         layout = read("web/src/components/Layout.tsx")
-        finish = layout[layout.index("const finish"):]
-        self.assertIn("catch", finish[:400])
+        # Bit 84: Finish set-up is an ActionButton; its failure is
+        # shown in plain words, never swallowed.
+        finish = layout[layout.index("Finish set-up") - 600:]
+        self.assertIn("ActionButton", layout)
+        self.assertIn("onError", finish[:600])
+        self.assertIn("toast(e.userMessage", finish[:600])
 
 
 class SetupFlow(unittest.TestCase):

@@ -121,7 +121,7 @@
     "evidence": [
       "requirements.lock"
     ],
-    "note": "CI/dev lock exists; installers still resolve ranges, unsigned"
+    "note": "Bit84: requirements.lock hash-pinned (30/30, 957 hashes), CI --require-hashes; installers still resolve ranges, unsigned"
   },
   {
     "claim": "Museum held-out variants + false-alarm rate",
@@ -130,7 +130,7 @@
     "evidence": [
       "quality/bug-museum.json"
     ],
-    "note": "Verifier rendered re-check done round2"
+    "note": "Held-out committed bit84 (Verifier recall 16/16); false-alarm rate still unmeasured"
   },
   {
     "claim": "Journey Cards Appendix A complete (draft, owner approval pending)",
@@ -149,9 +149,11 @@
     "evidence": [
       "scripts/sentinels.py",
       "tests/test_bit83_sentinels_gate_r.py",
-      "tests/test_journey_render.py"
+      "tests/test_journey_render.py",
+      "tests/test_extension_journey_render.py",
+      "tests/test_zoo.py"
     ],
-    "note": "Timer/pairing render tests not sentinel-hooked; false-alarm rate null until findings adjudicated"
+    "note": "Bit84: timer/pairing/extension/zoo screens hooked too; false-alarm rate null until findings adjudicated"
   },
   {
     "claim": "Museum held-out variants recall",
@@ -161,7 +163,7 @@
       "quality/HELD-OUT-PROCESS.md",
       "quality/heldout-commitment.json"
     ],
-    "note": "Commitment empty; Verifier must supply builder-blind set"
+    "note": "16 hashes committed bit84; Verifier measured recall 16/16 outside repo; builder-blind, not builder-reproducible"
   },
   {
     "claim": "Gate R snapshot/upgrade-rollback rehearsal (L3 harness)",

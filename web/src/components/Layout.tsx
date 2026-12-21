@@ -7,6 +7,7 @@ import { NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom"
 import { useApi, type Task } from "../api";
 import { useQueue } from "../queue";
 import { isLive, useRun } from "../run";
+import ActionButton from "./ActionButton";
 import Assistant from "./Assistant";
 import { Spinner, modKey, useToast } from "./ui";
 import { taskLabel } from "../pages/Today";
@@ -17,7 +18,6 @@ import type { SetupStatus } from "../pages/Setup";
 function SetupBanner() {
   const { data } = useApi<SetupStatus>("/setup", 30000);
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
   if (data && !data.skipped && data.done && data.knowledge && data.knowledge !== "confirmed") return (
     <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm ring-1 ring-inset ring-amber-200/70">
       <p className="min-w-[220px] flex-1 text-ink/80">
@@ -27,18 +27,17 @@ function SetupBanner() {
     </div>
   );
   if (!data?.skipped) return null;
-  const finish = async () => {
-    if (busy) return;
-    setBusy(true);
-    try { await api("/setup/resume", {}); window.location.reload(); }
-    catch (e) { toast((e as Error).message, "error"); setBusy(false); }
-  };
   return (
     <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm ring-1 ring-inset ring-amber-200/70">
       <p className="min-w-[220px] flex-1 text-ink/80">
         <b className="font-semibold">You can search and look at jobs.</b> To prepare and send applications, Visaly still needs {(data.missing ?? []).join("; ") || "a few set-up steps"}.
       </p>
-      <button onClick={finish} disabled={busy} className="btn btn-primary h-9">{busy ? "Opening set-up…" : "Finish set-up"}</button>
+      <ActionButton className="btn btn-primary h-9" pendingLabel="Opening set-up…"
+        showError={false}
+        onError={(e) => toast(e.userMessage, "error")}
+        action={async () => {
+          await api("/setup/resume", {}); window.location.reload();
+        }}>Finish set-up</ActionButton>
     </div>
   );
 }
@@ -51,7 +50,6 @@ function UpdateBanner() {
     last_result?: { ok: boolean; message: string } | null;
   }>("/update", 30000);
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
   if (data?.applying) return (
     <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-teal-50 px-4 py-3 text-sm ring-1 ring-inset ring-teal-200/70" role="status">
       <p className="min-w-[220px] flex-1 text-ink/80">
@@ -69,15 +67,13 @@ function UpdateBanner() {
           : data.message}
       </p>
       {data.can_apply ? (
-        <button disabled={busy} className="btn btn-primary h-9" onClick={async () => {
-          if (busy) return;
-          setBusy(true);
-          try {
+        <ActionButton className="btn btn-primary h-9" pendingLabel="Starting update…"
+          showError={false}
+            onError={(e) => toast(e.userMessage, "error")}
+          action={async () => {
             const done = await api<{ message: string }>("/update/apply", {});
             toast(done.message); reload();
-          } catch (e) { toast((e as Error).message, "error"); }
-          finally { setBusy(false); }
-        }}>{busy ? "Starting update…" : "Update now"}</button>
+          }}>Update now</ActionButton>
       ) : (
         <NavLink to="/settings" className="btn btn-primary h-9">See why in Settings</NavLink>
       )}

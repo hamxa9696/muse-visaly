@@ -132,11 +132,17 @@ class ErrorHelperTests(unittest.TestCase):
 
 class VerifyPinsTests(unittest.TestCase):
     def test_real_locks_verify_and_hashes_named_unproven(self):
+        # Bit 84: hashes landed, so no UNPROVEN hash note remains;
+        # every pin must carry hashes under --require-hashes.
         verify_pins = load_script("verify_pins")
-        problems, notes, counts = verify_pins.verify(root=ROOT)
+        problems, notes, counts = verify_pins.verify(
+            root=ROOT, require_hashes=True)
         self.assertEqual([], problems)
         self.assertGreaterEqual(counts["python_pins"], 30)
-        self.assertTrue(any("UNPROVEN" in note for note in notes), notes)
+        self.assertEqual(counts["python_pins"],
+                         counts["python_hashed"])
+        self.assertFalse(any("UNPROVEN" in note for note in notes),
+                         notes)
 
     def test_planted_broken_pins_are_caught(self):
         verify_pins = load_script("verify_pins")

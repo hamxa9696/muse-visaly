@@ -149,10 +149,15 @@ function StructureLearning() {
       </label>
       {data.sharing && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button type="button" className="btn min-h-10" disabled={!!busy} onClick={() => run("preview", async () => {
-            const seen = await api<{ lines: string[] }>("/settings/structure/export-preview");
-            setPreview(seen.lines);
-          })}>{busy === "preview" ? "Loading…" : "Preview export"}</button>
+          <ActionButton className="btn min-h-10" disabled={!!busy}
+            pendingLabel="Loading…" successLabel="Preview export"
+            showError={false}
+            onStateChange={(state) => setBusy(state === "pending" ? "preview" : "")}
+            onError={(e) => { toast(e.userMessage, "error"); reload(); }}
+            action={async () => {
+              const seen = await api<{ lines: string[] }>("/settings/structure/export-preview");
+              setPreview(seen.lines);
+            }}>Preview export</ActionButton>
           <button type="button" className="btn btn-primary min-h-10" disabled={!!busy} onClick={exportPack}>{busy === "export" ? "Saving…" : "Export pack file"}</button>
           <label className={`btn min-h-10 ${busy ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
             Import pack file
@@ -167,23 +172,30 @@ function StructureLearning() {
           {data.hosts.map((site) => (
             <li key={site.host} className="flex items-center justify-between py-2 text-sm">
               <span>{site.host} · {site.entries} {site.entries === 1 ? "lesson" : "lessons"}</span>
-              <button type="button" className="btn min-h-10" disabled={!!busy} onClick={() => run(`forget-${site.host}`, async () => {
-                await api("/settings/structure/forget", { host: site.host }); reload();
-                toast(`Forgot what Visaly learned on ${site.host}`);
-              })}>{busy === `forget-${site.host}` ? "Forgetting…" : "Forget this site"}</button>
+              <ActionButton className="btn min-h-10" disabled={!!busy}
+                pendingLabel="Forgetting…" successLabel="Forget this site"
+                showError={false}
+                onStateChange={(state) => setBusy(state === "pending" ? `forget-${site.host}` : "")}
+                onError={(e) => { toast(e.userMessage, "error"); reload(); }}
+                action={async () => {
+                  await api("/settings/structure/forget", { host: site.host }); reload();
+                  toast(`Forgot what Visaly learned on ${site.host}`);
+                }}>Forget this site</ActionButton>
             </li>
           ))}
         </ul>
       )}
       {data.entries > 0 && (
-        <button type="button" className="btn mt-3 min-h-10" disabled={!!busy} onClick={() => {
-          if (window.confirm("Forget everything Visaly learned about forms?")) {
-            run("forget-all", async () => {
-              await api("/settings/structure/forget", { all: true }); setPreview(null); reload();
-              toast("Forgot all learned form structure");
-            });
-          }
-        }}>{busy === "forget-all" ? "Forgetting…" : "Forget everything learned"}</button>
+        <ActionButton className="btn mt-3 min-h-10" disabled={!!busy}
+          pendingLabel="Forgetting…" successLabel="Forget everything learned"
+          confirm="Forget everything Visaly learned about forms?"
+          showError={false}
+          onStateChange={(state) => setBusy(state === "pending" ? "forget-all" : "")}
+          onError={(e) => { toast(e.userMessage, "error"); reload(); }}
+          action={async () => {
+            await api("/settings/structure/forget", { all: true }); setPreview(null); reload();
+            toast("Forgot all learned form structure");
+          }}>Forget everything learned</ActionButton>
       )}
     </section>
   );
@@ -201,13 +213,6 @@ function Updates() {
   const { data, error, reload } = useApi<UpdateStatus>("/update", 5000);
   const toast = useToast();
   const [busy, setBusy] = useState("");
-  const run = async (name: string, fn: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(name);
-    try { await fn(); }
-    catch (e) { toast((e as Error).message, "error"); }
-    finally { setBusy(""); reload(); }
-  };
   return (
     <section className="card mb-4 p-5">
       <h2 className="mb-1 flex items-center gap-2 font-semibold">
@@ -238,36 +243,51 @@ function Updates() {
           {([["notify", "Tell me, I click Update"],
              ["auto", "Update automatically on open"],
              ["off", "Never check"]] as const).map(([value, label]) => (
-            <button key={value} type="button" aria-pressed={data.mode === value}
+            <ActionButton key={value} aria-pressed={data.mode === value}
               disabled={!!busy || data.applying}
-              onClick={() => run("mode", async () => {
+              pendingLabel={label} successLabel={label}
+              showError={false}
+              onStateChange={(state) => setBusy(state === "pending" ? "mode" : "")}
+              onSuccess={reload}
+              onError={(e) => { toast(e.userMessage, "error"); reload(); }}
+              action={async () => {
                 await api("/update/mode", { mode: value });
                 toast(value === "auto"
                   ? "Visaly will update itself when it opens"
                   : value === "off" ? "Update checks are off"
                   : "Visaly will tell you when an update is ready");
-              })}
+              }}
               className={`btn min-h-10 ${data.mode === value ? "btn-primary" : ""}`}>
               {label}
-            </button>
+            </ActionButton>
           ))}
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" className="btn min-h-10"
+          <ActionButton className="btn min-h-10"
             disabled={!!busy || data.applying || data.mode === "off"}
             title={data.mode === "off" ? "Update checks are off." : undefined}
-            onClick={() => run("check", async () => { await api("/update/check", {}); })}>
-            {busy === "check" ? "Checking…" : "Check for updates now"}
-          </button>
+            pendingLabel="Checking…" successLabel="Check for updates now"
+            showError={false}
+            onStateChange={(state) => setBusy(state === "pending" ? "check" : "")}
+            onSuccess={reload}
+            onError={(e) => { toast(e.userMessage, "error"); reload(); }}
+            action={async () => { await api("/update/check", {}); }}>
+            Check for updates now
+          </ActionButton>
           {data.can_apply && (
-            <button type="button" className="btn btn-primary min-h-10"
+            <ActionButton className="btn btn-primary min-h-10"
               disabled={!!busy || data.applying}
-              onClick={() => run("apply", async () => {
+              pendingLabel="Updating…" successLabel="Update now"
+              showError={false}
+              onStateChange={(state) => setBusy(state === "pending" ? "apply" : "")}
+              onSuccess={reload}
+              onError={(e) => { toast(e.userMessage, "error"); reload(); }}
+              action={async () => {
                 const done = await api<{ message: string }>("/update/apply", {});
                 toast(done.message);
-              })}>
+              }}>
               {data.applying ? "Updating…" : "Update now"}
-            </button>
+            </ActionButton>
           )}
         </div>
         <p className="mt-2 text-xs text-faint">

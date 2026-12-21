@@ -33,6 +33,7 @@ There is no publisher signing yet (docs/RELEASE.md): trust comes
 from the person's own git credentials to the private repo plus the
 fast-forward/origin checks above. That limit is stated, not hidden.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -290,11 +291,25 @@ def status(folder=None, root=None, check_if_stale=False, runner=None):
             "message": state.get("message", "")}
 
 
+def _record_check_failure(folder, error, when):
+    """Bit 84: a failed update check is recorded where the
+    Updates screen reads it, never silently swallowed. If the
+    state file itself is unwritable there is nothing left to
+    record in, and opening Visaly must not block on it."""
+    with contextlib.suppress(Exception):
+        state = load_state(folder)
+        state.update(
+            state="check-failed", checked_at=_now(),
+            message=(f"Visaly could not check for updates {when} "
+                     f"({error}). Nothing was changed."))
+        save_state(state, folder)
+
+
 def _quiet_check(root, folder, runner):
     try:
         check(root=root, folder=folder, runner=runner)
-    except Exception:
-        pass
+    except Exception as error:
+        _record_check_failure(folder, error, "just now")
 
 
 def _backup_databases(folder):
@@ -390,13 +405,18 @@ def _refresh(root, runner=None):
     if code != 0:
         return False, ("The updated Visaly did not prove itself. "
                        "Close Visaly completely, then open it again.")
+    extension_note = ""
     try:
         from . import extension_place
         extension_place.prepare_folder()
-    except Exception:
-        pass  # guide restages on demand; pairing proof names the build
+    except Exception as error:
+        # Guide restages on demand, but the failure is named, not
+        # swallowed (bit 84).
+        extension_note = (f" The extension folder could not be "
+                          f"restaged yet ({error}); the set-up guide "
+                          "will prepare it when you open it.")
     return True, ("Updated Visaly is answering and proved "
-                  "its build." + native_note)
+                  "its build." + native_note + extension_note)
 
 
 def apply(root=None, folder=None, runner=None, refresh=None):
@@ -488,7 +508,8 @@ def maybe_update_on_launch(root=None, folder=None, runner=None,
             return apply(root=root, folder=folder, runner=runner,
                          refresh=refresh)
         return found
-    except Exception:
+    except Exception as error:
+        _record_check_failure(folder, error, "on open")
         return None
 
 

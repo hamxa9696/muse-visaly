@@ -9,6 +9,7 @@ waiting application form filled by the extension — declaration left
 untouched, Submit never pressed, trust check ready.
 """
 import base64
+import importlib.util
 import json
 import os
 import shutil
@@ -22,6 +23,12 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Framework v5 universal sentinels (bit84): every screen this
+# journey screenshots is checked by all eight classes.
+_spec = importlib.util.spec_from_file_location(
+    "visaly_sentinels", ROOT / "scripts" / "sentinels.py")
+sentinels = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sentinels)
 EXT = ROOT / "extension"
 PORT = 8878
 BASE = f"http://127.0.0.1:{PORT}"
@@ -227,6 +234,14 @@ class ExtensionJourneyTests(unittest.TestCase):
                     if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append(str(e)))
 
+        def shot(page, name, **kwargs):
+            page.screenshot(path=str(shots / f"{name}.png"), **kwargs)
+            findings = sentinels.check_page(page, name, errors)
+            self.assertEqual(
+                [], [f"{f['sentinel']}: {f['detail']}"
+                     for f in findings],
+                f"sentinel findings on screen {name!r}")
+
         with sync_playwright() as play:
             def launch():
                 ctx = play.chromium.launch_persistent_context(
@@ -249,13 +264,13 @@ class ExtensionJourneyTests(unittest.TestCase):
             _goto(app, BASE + "/")
             app.wait_for_selector("text=Welcome to Visaly", timeout=20000)
             app.wait_for_timeout(2000)
-            app.screenshot(path=str(shots / "01-welcome.png"))
+            shot(app, "01-welcome")
             jump = app.get_by_role(
                 "button", name="Or jump to: Add Visaly to Chrome")
             if jump.count():
                 jump.click()
                 app.wait_for_timeout(2500)
-            app.screenshot(path=str(shots / "02-guide.png"), full_page=True)
+            shot(app, "02-guide", full_page=True)
             for name in ("Get the folder ready", "Make the folder again"):
                 button = app.get_by_role("button", name=name)
                 if button.count() and button.first.is_visible():
@@ -274,8 +289,7 @@ class ExtensionJourneyTests(unittest.TestCase):
             code = app.evaluate("navigator.clipboard.readText()").strip()
             self.assertGreater(len(code), 10)
             self.assertIn("Code copied and checked", app.inner_text("body"))
-            app.screenshot(path=str(shots / "03-code-copy.png"),
-                           full_page=True)
+            shot(app, "03-code-copy", full_page=True)
 
             opt = ctx.new_page()
             watch(opt)
@@ -288,11 +302,10 @@ class ExtensionJourneyTests(unittest.TestCase):
             opt.click("#save")
             opt.wait_for_selector("#result:not([hidden])", timeout=15000)
             self.assertIn("Code saved", opt.inner_text("#result"))
-            opt.screenshot(path=str(shots / "04-paired.png"), full_page=True)
+            shot(opt, "04-paired", full_page=True)
             opt.click("#grant-recommended")
             opt.wait_for_timeout(3000)
-            opt.screenshot(path=str(shots / "05-allow-asking.png"),
-                           full_page=True)
+            shot(opt, "05-allow-asking", full_page=True)
             # Close pages first: a pending Allow prompt can keep the
             # browser alive past ctx.close() on CI.
             for page in list(ctx.pages):
@@ -348,8 +361,7 @@ class ExtensionJourneyTests(unittest.TestCase):
                     opt.click("#continue")
                     opt.wait_for_timeout(1000)
                 self.assertTrue(opt.locator("#step-done").is_visible())
-                opt.screenshot(path=str(shots / "06-allow-done.png"),
-                               full_page=True)
+                shot(opt, "06-allow-done", full_page=True)
                 # Bit 63: extension Done -> Documents directly, no
                 # details/write-yourself screens in between.
                 app = ctx.new_page()
@@ -369,9 +381,7 @@ class ExtensionJourneyTests(unittest.TestCase):
                                       timeout=15000)
                 self.assertNotIn("Or write it yourself",
                                  app.inner_text("body"))
-                app.screenshot(
-                    path=str(shots / "06b-extension-done-documents.png"),
-                    full_page=True)
+                shot(app, "06b-extension-done-documents", full_page=True)
                 mixed = Path(self.data) / "mixed-cv.txt"
                 mixed.write_text(
                     "Alex Example\nProfessional Summary\nDelivery manager.\n"
@@ -386,23 +396,19 @@ class ExtensionJourneyTests(unittest.TestCase):
                 app.get_by_role(
                     "button", name="Continue to Writer").click()
                 app.wait_for_selector("text=Your writer", timeout=20000)
-                app.screenshot(
-                    path=str(shots / "06c-documents-to-writer.png"),
-                    full_page=True)
+                shot(app, "06c-documents-to-writer", full_page=True)
                 pop = ctx.new_page()
                 watch(pop)
                 _goto(pop, f"chrome-extension://{ext}/popup.html")
                 pop.wait_for_timeout(2500)
                 self.assertIn("Allow is on", pop.inner_text("body"))
-                pop.screenshot(path=str(shots / "07-popup.png"),
-                               full_page=True)
+                shot(pop, "07-popup", full_page=True)
                 pan = ctx.new_page()
                 watch(pan)
                 _goto(pan, f"chrome-extension://{ext}/panel.html")
                 pan.wait_for_timeout(2000)
                 self.assertIn("buttons ready", pan.inner_text("body"))
-                pan.screenshot(path=str(shots / "08-panel.png"),
-                               full_page=True)
+                shot(pan, "08-panel", full_page=True)
 
                 ctx.route("https://acme.example/**",
                           lambda r: r.fulfill(status=200,
@@ -412,8 +418,7 @@ class ExtensionJourneyTests(unittest.TestCase):
                 watch(form)
                 _goto(form, FORM)
                 form.wait_for_timeout(3000)
-                form.screenshot(path=str(shots / "09-form-before.png"),
-                                full_page=True)
+                shot(form, "09-form-before", full_page=True)
                 reply = pop.evaluate("""async (url) => {
                   const tabs = await chrome.tabs.query({});
                   const tab = tabs.find(t => t.url === url);
@@ -441,8 +446,7 @@ class ExtensionJourneyTests(unittest.TestCase):
                      "sponsor": "Yes", "declare": False,
                      "submitted": False}, values)
                 self.assertIn("3 fields filled", form.inner_text("body"))
-                form.screenshot(path=str(shots / "10-form-filled.png"),
-                                full_page=True)
+                shot(form, "10-form-filled", full_page=True)
             finally:
                 ctx.close()
 

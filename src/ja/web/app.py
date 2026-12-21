@@ -2392,8 +2392,10 @@ def main():
         from .handoff import EXTENSION_BUILD as _build_stamp
         _launch2.write_server_registry(url, _build_stamp,
                                        pid=__import__("os").getpid())
-    except Exception:
-        pass
+    except Exception as error:
+        # Bit 84: the registry is how the next launch finds this
+        # server; failing to write it is named in the server log.
+        print(f"Visaly could not record its server registry: {error}")
 
     print(f"Visaly is starting at {url} (keep this window open while you use it; Ctrl+C stops it).")
     if show:

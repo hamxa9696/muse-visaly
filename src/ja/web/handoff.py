@@ -54,7 +54,7 @@ HOMES = {"window", "extension"}  # + the packaged extension in the candidate's o
 # running after an update) is named plainly instead of failing as a generic
 # "something went wrong". Bump both together: here, extension/service-worker.js,
 # extension/build.py and extension/manifest.json.
-EXTENSION_BUILD = "bit83-1"
+EXTENSION_BUILD = "bit84-1"
 PAIRING_PROTOCOL = 2
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
@@ -660,8 +660,12 @@ def hello(home, given, build=None, permission=None):
                 },
             }
             _write(folder / "extension-seen.json", json.dumps(record))
-        except Exception:
-            pass  # proof recording must never break the hello itself
+        except Exception as error:
+            # Proof recording must never break the hello itself,
+            # but it must never be silent either (bit 84): setup
+            # proof depends on this record.
+            print("Visaly could not record the extension hello "
+                  f"proof: {error}")
     return ok
 
 

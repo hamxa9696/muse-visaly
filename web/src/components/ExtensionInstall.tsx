@@ -2,6 +2,7 @@ import { Check, Chrome, Copy, FolderOpen, Puzzle } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, plainError, useApi } from "../api";
+import ActionButton from "./ActionButton";
 import { Spinner, useToast } from "./ui";
 
 type Profile = { directory: string; name: string };
@@ -194,19 +195,21 @@ export default function ExtensionInstall({ onChange, onContinue, embedded = fals
         <button className="btn btn-ghost h-10 px-4 text-sm" disabled={loading}
           onClick={() => { setFinished(false); reload(); }}>
           {loading ? "Checking…" : "Check again"}</button>
-        <button className="btn btn-ghost h-10 px-4 text-sm"
-          onClick={async () => {
-            try {
-              const result = await api<{ opened: boolean; already_open?: boolean; error?: unknown }>(
-                "/setup/extension/open", { explicit_open: true });
-              toast(result.opened
-                ? "Chrome is open. Do the next step."
-                : plainError(result.error, "Chrome did not open. Try again."),
-                result.opened || result.already_open ? "ok" : "error");
-              onChange?.(); await reload();
-            } catch (e) { toast((e as Error).message, "error"); }
+        <ActionButton className="btn btn-ghost h-10 px-4 text-sm"
+          pendingLabel="Opening Chrome…"
+          showError={false}
+          onError={(e) => toast(e.userMessage, "error")}
+          action={async () => {
+            const result = await api<{ opened: boolean; already_open?: boolean; error?: unknown }>(
+              "/setup/extension/open", { explicit_open: true });
+            onChange?.(); await reload();
+            if (!result.opened && !result.already_open) {
+              throw new Error(plainError(
+                result.error, "Chrome did not open. Try again."));
+            }
+            toast("Chrome is open. Do the next step.");
           }}>
-          <Chrome className="size-5" />Open Manage extensions in my Chrome</button>
+          <Chrome className="size-5" />Open Manage extensions in my Chrome</ActionButton>
         {data.chrome_profiles.length > 1 && (
           <button className="btn btn-ghost h-10 px-4 text-sm"
             onClick={() => { setFinished(false); setShowGuide(true); }}>

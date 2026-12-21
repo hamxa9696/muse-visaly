@@ -92,19 +92,55 @@ class SentinelClassTests(unittest.TestCase):
             self.assertEqual("pass", entry["controls"]["negative"])
 
     def test_render_journey_checks_every_shot_screen(self):
+        # Bit 84: timer, pairing, extension and zoo screens joined
+        # the app journey — every L4 file hooks the sentinels, and
+        # the journey's timer/pairing shots assert plain explicitly.
         journey = (ROOT / "tests/test_journey_render.py") \
             .read_text("utf-8")
-        self.assertIn("sentinels.SNAPSHOT_JS", journey)
-        self.assertIn("sentinels.run_all(snapshot)", journey)
+        self.assertIn("sentinels.check_page(page, screen, errors)",
+                      journey)
         self.assertIn("self.assertPlain(page, errors, name)", journey)
+        for screen in ("profile-timer-0", "profile-timer-5",
+                       "08-old-hello-code-visible",
+                       "10-extension-empty-code"):
+            self.assertIn(f'"{screen}"', journey)
+        extension = (ROOT / "tests/test_extension_journey_render.py") \
+            .read_text("utf-8")
+        self.assertIn("sentinels.check_page(page, name, errors)",
+                      extension)
+        self.assertEqual(1, extension.count(".screenshot("),
+                         "every extension-journey shot goes via shot()")
+        zoo = (ROOT / "tests/test_zoo.py").read_text("utf-8")
+        self.assertIn("sentinels.check_page(", zoo)
+        self.assertIn('classes=("raw-text", "console-network")', zoo)
 
 
 class HeldOutTests(unittest.TestCase):
-    def test_repo_commitment_empty_and_unproven(self):
+    def test_repo_commitment_committed_hashes_only(self):
+        # Bit 84: the Verifier's builder-blind set is committed.
+        # Assert committed-state honesty: status, hashes only, no
+        # variant content, both variants per sentinel class. The
+        # Builder never reads the variants themselves.
         manifest = json.loads(
             (ROOT / "quality/heldout-commitment.json").read_text("utf-8"))
-        self.assertEqual("UNPROVEN", manifest["status"])
-        self.assertEqual([], manifest["committed"])
+        self.assertEqual("COMMITTED", manifest["status"])
+        committed = manifest["committed"]
+        self.assertEqual(16, len(committed))
+        self.assertTrue(manifest["committed_at"])
+        per_class = {}
+        for entry in committed:
+            self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
+            self.assertEqual({"id", "bug_class", "expected_sentinel",
+                              "sha256"}, set(entry),
+                             "hashes only: no variant content in repo")
+            self.assertEqual(entry["bug_class"],
+                             entry["expected_sentinel"])
+            per_class[entry["bug_class"]] = \
+                per_class.get(entry["bug_class"], 0) + 1
+        self.assertEqual({name: 2 for name in sentinels.CLASSES},
+                         per_class)
+        self.assertEqual(16, len({e["id"] for e in committed}))
+        self.assertEqual(16, len({e["sha256"] for e in committed}))
         process = (ROOT / "quality/HELD-OUT-PROCESS.md").read_text("utf-8")
         self.assertIn("VISALY_HELDOUT_DIR", process)
         self.assertIn("Never store variants in the repo", process)
@@ -182,7 +218,9 @@ class GateRTests(unittest.TestCase):
         self.assertIn("sentinel-classes x8 controls+stats", result.stdout)
         self.assertIn("museum-heldout commitment", result.stdout)
         self.assertIn("gate-r harness x6 snapshots", result.stdout)
-        self.assertIn("UNPROVEN: museum held-out recall", result.stdout)
+        self.assertIn("museum-heldout commitment x16", result.stdout)
+        self.assertIn("UNPROVEN: museum held-out recall is not "
+                      "builder-reproducible", result.stdout)
 
 
 if __name__ == "__main__":

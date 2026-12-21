@@ -1,6 +1,14 @@
 # Installer pinning and signing — the path, and what is UNPROVEN
 
-Status (bit83): **UNPROVEN.** Nothing in this document is a claim
+Status (bit84): **hash-lock landed; installer consumption + signing UNPROVEN.**
+Step 1 below is done in-repo: `requirements.lock` carries sha256
+hashes for every published file of every pin (30/30 pins, 957
+hashes, all platforms), `quality_gate.py` requires them, and CI
+installs with `--require-hashes`. Proof is this bit's CI run on
+Mac + Windows; until it is green the claim stays UNPROVEN.
+Negative control done locally bit84: a scratch lock with every
+hash tampered is refused by `pip download --require-hashes`
+(exit 1, hash mismatch named). Nothing in this document is a claim
 that Visaly's installers are hash-locked, signed, or notarised
 today. It is the concrete path to get there, what already exists,
 and the exact proof each step needs before the claim in
@@ -17,9 +25,9 @@ repository or pasted into a chat.
 | Piece | Today | Evidence |
 |---|---|---|
 | Python versions | Exact pins in `requirements.lock` (30 packages, direct + transitive) | `scripts/verify_pins.py` |
-| Python hashes | **None.** Versions are pinned; bytes are not | `verify_pins.py` prints this as UNPROVEN |
+| Python hashes | sha256 for every published file of every pin (957 hashes) | `verify_pins.py --require-hashes` |
 | Web dependencies | `web/package-lock.json`, 166 packages with npm integrity hashes; CI uses `npm ci` | `verify_pins.py` |
-| CI test install | `pip install -r requirements.lock` then `pip install -e . --no-deps` on Mac + Windows | `.github/workflows/checks.yml` |
+| CI test install | `pip install --require-hashes -r requirements.lock` then `pip install -e . --no-deps` on Mac + Windows | `.github/workflows/checks.yml` |
 | Person's installer | `install.sh` / `install.ps1` still resolve version **ranges**: `pip install -e "$root[render,web]"`, plus an unpinned `pip install --upgrade pip` and `playwright install chromium` | `install.sh`, `install.ps1` |
 | Mac app | Built on the person's own Mac with `swiftc`, ad-hoc signed at best; no Developer ID, no notarisation | `docs/DESKTOP-APP.md` |
 | Windows | A shortcut into the Visaly folder; no signed `.exe`/installer, no Authenticode signature | `docs/DESKTOP-APP.md` |
@@ -34,7 +42,7 @@ runs it on every gate pass. `--require-hashes` exists for the day
 hashes land: it fails while any Python pin lacks a `--hash`, so the
 hash claim can never be made by accident before it is true.
 
-## Step 1 — hash-lock the Python lock
+## Step 1 — hash-lock the Python lock (done bit84, CI proof pending)
 
 Goal: `pip install --require-hashes -r requirements.lock` succeeds
 on Mac (arm64 + x86_64) and Windows, Python 3.11 and 3.12.

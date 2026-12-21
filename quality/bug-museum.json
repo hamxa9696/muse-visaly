@@ -132,8 +132,15 @@
       "ci": "test_extension test_filler",
       "resurrected": "selftest mutation + gate test must catch reintroduction",
       "recall": "gate-present"
+    },
+    {
+      "bug": "Filler loader placeholder check flaked when the random token contained '__' (~1%/run, Verifier round 3)",
+      "gate": "tests/test_filler.py",
+      "ci": "ci_unittest.py discover",
+      "resurrected": "gate test must catch a bare '__' placeholder check",
+      "recall": "gate-present"
     }
   ],
-  "held_out_variants": "UNPROVEN: held-out variants live outside Builder reach (Framework 7.5); none yet",
+  "held_out_variants": "16 builder-blind variants committed by hash (quality/heldout-commitment.json); Verifier-measured recall 16/16, not builder-reproducible",
   "false_alarm_rate": "UNPROVEN: not yet measured over time"
 }

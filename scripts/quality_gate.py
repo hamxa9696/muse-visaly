@@ -366,6 +366,12 @@ def museum_heldout():
     if not committed:
         print("[quality] UNPROVEN: museum held-out recall (no variants "
               "committed; quality/HELD-OUT-PROCESS.md)")
+    else:
+        # Bit 84: hashes landed; variants stay outside the repo, so
+        # recall can only be measured by the Verifier who holds them.
+        print("[quality] UNPROVEN: museum held-out recall is not "
+              "builder-reproducible (variants outside repo; "
+              "Verifier-measured, quality/HELD-OUT-PROCESS.md)")
 
 
 def gate_r():
@@ -471,8 +477,10 @@ def dependency_lock():
     bad = []
     for line in lock.splitlines():
         line = line.strip()
-        if not line or line.startswith("#"):
+        if not line or line.startswith("#") \
+                or line.startswith("--hash="):
             continue
+        line = line.rstrip("\\").strip()
         match = re.fullmatch(r"([A-Za-z0-9_.-]+)==([^\s;]+)(;.*)?", line)
         if not match:
             bad.append(f"unpinned lock line: {line}")
@@ -499,7 +507,8 @@ def dependency_pins():
         "verify_pins", ROOT / "scripts" / "verify_pins.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    problems, notes, counts = module.verify(root=ROOT)
+    problems, notes, counts = module.verify(root=ROOT,
+                                            require_hashes=True)
     check(f"dependency-pins python={counts['python_pins']} "
           f"hashed={counts['python_hashed']}", not problems,
           "; ".join(problems))

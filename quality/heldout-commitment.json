@@ -1,6 +1,103 @@
 {
-  "committed": [],
-  "committed_at": null,
+  "status": "COMMITTED",
   "rule": "Hashes only. Variant content lives outside the repo (VISALY_HELDOUT_DIR); never copy variants into the repository. Process: quality/HELD-OUT-PROCESS.md.",
-  "status": "UNPROVEN"
+  "committed_at": "2026-12-21T11:15:37+00:00",
+  "committed": [
+    {
+      "id": "heldout-001",
+      "bug_class": "raw-text",
+      "expected_sentinel": "raw-text",
+      "sha256": "c0faddb27dfabcac610964e20f99c9061fabc61a552427d3fc230ebdf890b457"
+    },
+    {
+      "id": "heldout-002",
+      "bug_class": "raw-text",
+      "expected_sentinel": "raw-text",
+      "sha256": "e80e21e2fdfff2f13c3562a6c5f196b98fb760e18d9a5abef83aff4d67de08a8"
+    },
+    {
+      "id": "heldout-003",
+      "bug_class": "dead-button",
+      "expected_sentinel": "dead-button",
+      "sha256": "7f8edc2e0fec67a2f489fc213cf9b8ab6c573dc4d007fc070196b035c88d2f69"
+    },
+    {
+      "id": "heldout-004",
+      "bug_class": "dead-button",
+      "expected_sentinel": "dead-button",
+      "sha256": "74348e628800ba3f83886d9cac6de519c4da4d35bde3a333f43644775e1580ff"
+    },
+    {
+      "id": "heldout-005",
+      "bug_class": "frozen-timer",
+      "expected_sentinel": "frozen-timer",
+      "sha256": "1f1a3c49e6bab1e6e64b292044df2a0a89e0806026973766c7d5f03b732bdf5a"
+    },
+    {
+      "id": "heldout-006",
+      "bug_class": "frozen-timer",
+      "expected_sentinel": "frozen-timer",
+      "sha256": "0d338b68d8223ca89a03349fc630f8377da412406d7ff67c9824c1ad26c272b3"
+    },
+    {
+      "id": "heldout-007",
+      "bug_class": "duplicate",
+      "expected_sentinel": "duplicate",
+      "sha256": "5f95a9e70da9be003bf89e15cca8f0c447495c129ca72bed3106de608bbbf593"
+    },
+    {
+      "id": "heldout-008",
+      "bug_class": "duplicate",
+      "expected_sentinel": "duplicate",
+      "sha256": "59f071e1eabe14151ca45cea0adaad8856f9f81886462331384fd814999ce002"
+    },
+    {
+      "id": "heldout-009",
+      "bug_class": "console-network",
+      "expected_sentinel": "console-network",
+      "sha256": "6b62fe3771fc976cd6596981adb231463776ac6d47236026d26a50cb41a0b0b1"
+    },
+    {
+      "id": "heldout-010",
+      "bug_class": "console-network",
+      "expected_sentinel": "console-network",
+      "sha256": "2fd94443324e6f2baa85c0e2efdb5715b20a0b88dff6351142d6f9978f558891"
+    },
+    {
+      "id": "heldout-011",
+      "bug_class": "layout",
+      "expected_sentinel": "layout",
+      "sha256": "1d90407cfff24f5d9be06faa072c4d28da08745df3557a74a4fed95d4352fe51"
+    },
+    {
+      "id": "heldout-012",
+      "bug_class": "layout",
+      "expected_sentinel": "layout",
+      "sha256": "b95445afec2487ca77c2c315f409c1ed076f5ba10eef5c92af7ff6e7e036d26a"
+    },
+    {
+      "id": "heldout-013",
+      "bug_class": "sort",
+      "expected_sentinel": "sort",
+      "sha256": "3d373305ab0f40a3f521a2c4174d4f80221381e78d50644b5f2ee24cdb9eb851"
+    },
+    {
+      "id": "heldout-014",
+      "bug_class": "sort",
+      "expected_sentinel": "sort",
+      "sha256": "1483d5b2acc48913173118a3e670a24da110bea9ff7acb2187b41b99023cc380"
+    },
+    {
+      "id": "heldout-015",
+      "bug_class": "performance",
+      "expected_sentinel": "performance",
+      "sha256": "a7f29d34d32e2c87f70c72ca325ef843bd564bef96b3980feb9c4754615970d1"
+    },
+    {
+      "id": "heldout-016",
+      "bug_class": "performance",
+      "expected_sentinel": "performance",
+      "sha256": "4f9d0437c45fa28cdd5e96e04a97daf8f329df8bf4ee7a99d5ed1890680b194e"
+    }
+  ]
 }

@@ -1,6 +1,7 @@
 import { Check, Copy, Download, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, useApi, type Task } from "../api";
+import ActionButton from "./ActionButton";
 import { LoadError, Spinner, useToast } from "./ui";
 
 type Cli = { found: boolean; signed_in: boolean | null; bundled: boolean; where: string | null; sign_in_command?: string };
@@ -20,14 +21,14 @@ function Line({ text }: { text: string }) {
   return (
     <span className="mt-1 flex items-center gap-2">
       <code tabIndex={0} className="min-w-0 flex-1 select-all overflow-x-auto whitespace-nowrap rounded-lg bg-white px-2 py-1.5 text-[12.5px] ring-1 ring-inset ring-line">{text}</code>
-      <button type="button" className="btn btn-ghost min-h-10 px-2" aria-label={`Copy: ${text}`}
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(text);
-            setDone(true); setTimeout(() => setDone(false), 1500);
-          } catch { toast("Copy did not work. Select the line and copy it yourself.", "error"); }
-        }}>
-        {done ? <Check className="size-4 text-emerald-600" aria-hidden /> : <Copy className="size-4" aria-hidden />}</button>
+      <ActionButton className="btn btn-ghost min-h-10 px-2" aria-label={`Copy: ${text}`}
+        pendingLabel={<Copy className="size-4" aria-hidden />}
+        successLabel={<Check className="size-4 text-emerald-600" aria-hidden />}
+        showError={false}
+        onStateChange={(state) => setDone(state === "success")}
+        onError={() => toast("Copy did not work. Select the line and copy it yourself.", "error")}
+        action={async () => { await navigator.clipboard.writeText(text); }}>
+        <Copy className="size-4" aria-hidden /></ActionButton>
       <span role="status" className="sr-only">{done ? "Copied" : ""}</span>
     </span>
   );
