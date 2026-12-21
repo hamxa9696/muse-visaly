@@ -55,7 +55,10 @@ on Mac (arm64 + x86_64) and Windows, Python 3.11 and 3.12.
    --generate-hashes` run per platform and merged), keeping the
    exact versions already pinned unless a version bump is its own
    reviewed change with the full suite + CI.
-2. Keep environment markers (`truststore`/`tzdata` are Windows-only)
+2. Keep environment markers where they are true (`tzdata` is
+   Windows-only; `truststore` is pinned unconditionally because
+   httpcore2 requires it on every platform — a Windows-only marker
+   broke `--require-hashes` on Mac CI, bit84 first run)
    so one lock serves both systems.
 3. Flip the gate: quality_gate calls `verify_pins.py
    --require-hashes` (one line), and CI installs with

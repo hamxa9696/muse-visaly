@@ -52,7 +52,11 @@ REQUIRED_ATS = {"Greenhouse", "Lever", "Ashby", "Workday (multi-step)",
 
 def page_of(fixture):
     html = (ZOO / fixture["file"]).read_text("utf-8")
-    return f"<script>{SHARED}</script>\n" + html
+    # data: icon stops the browser asking /favicon.ico, whose 404
+    # console error is the fixture server's, not Visaly's (bit84
+    # Windows CI: ats-ashby sentinel false positive).
+    return (f'<link rel="icon" href="data:,">'
+            f"<script>{SHARED}</script>\n" + html)
 
 
 def expected(fixture):
