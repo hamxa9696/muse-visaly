@@ -1,0 +1,52 @@
+{
+  "rule": "Counts may only fall. New raw async handlers or silent except-pass fail quality_gate; lower the baseline in the same change that removes them.",
+  "counts": {
+    "raw-async-onclick": {
+      "web/src/components/Desk.tsx": 5,
+      "web/src/components/ExtensionInstall.tsx": 1,
+      "web/src/components/FormAnswers.tsx": 1,
+      "web/src/components/Layout.tsx": 1,
+      "web/src/components/WriterPicker.tsx": 1,
+      "web/src/pages/Settings.tsx": 2,
+      "web/src/pages/Setup.tsx": 3
+    },
+    "onclick-api-call": {
+      "web/src/components/Desk.tsx": 4,
+      "web/src/components/FormAnswers.tsx": 1,
+      "web/src/pages/Activity.tsx": 1,
+      "web/src/pages/Settings.tsx": 5,
+      "web/src/pages/Setup.tsx": 2
+    },
+    "except-pass": {
+      "src/ja/db.py": 1,
+      "src/ja/desktop.py": 1,
+      "src/ja/desktop_app.py": 1,
+      "src/ja/desktop_launch.py": 7,
+      "src/ja/downloads.py": 1,
+      "src/ja/extension_place.py": 7,
+      "src/ja/formcheck.py": 1,
+      "src/ja/hosts.py": 14,
+      "src/ja/library.py": 1,
+      "src/ja/mail.py": 2,
+      "src/ja/netguard.py": 1,
+      "src/ja/onboard.py": 1,
+      "src/ja/portal.py": 2,
+      "src/ja/release.py": 1,
+      "src/ja/screening.py": 1,
+      "src/ja/selfupdate.py": 5,
+      "src/ja/setup.py": 1,
+      "src/ja/stage.py": 1,
+      "src/ja/structure.py": 1,
+      "src/ja/web/app.py": 1,
+      "src/ja/web/desk.py": 1,
+      "src/ja/web/extract.py": 1,
+      "src/ja/web/fresh.py": 1,
+      "src/ja/web/handoff.py": 14,
+      "src/ja/web/reset.py": 1,
+      "src/ja/web/sources.py": 1,
+      "src/ja/web/tasks.py": 6,
+      "src/ja/workerroute.py": 1,
+      "src/ja/writer/llm.py": 1
+    }
+  }
+}

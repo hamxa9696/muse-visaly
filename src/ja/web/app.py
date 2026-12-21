@@ -1688,6 +1688,25 @@ def trust_check(app_id: str):
     Information only — it never submits anything."""
     from .. import trustcheck
 
+    # F1 (bit82): a deleted/stale/unknown application must refuse
+    # plainly like its neighbours, never default to "Ready to submit".
+    if not re.fullmatch(r"[\w][\w.-]*", app_id) or ".." in app_id:
+        fail("Unknown application.", 404)
+    try:
+        folder = state.folder()
+    except ValueError as error:
+        fail(str(error))
+    known = (folder / "applications" / app_id).is_dir()
+    if not known:
+        try:
+            with state.db() as connection:
+                known = connection.execute(
+                    "SELECT 1 FROM applications WHERE id=?",
+                    (app_id,)).fetchone() is not None
+        except Exception:  # noqa: BLE001 - no readable record: unknown
+            known = False
+    if not known:
+        fail("Unknown application.", 404)
     check = desk.trust_for(app_id)
     return {**check, "export": trustcheck.export_markdown(check)}
 
@@ -1764,8 +1783,12 @@ def task_list():
 
 @app.post("/api/tasks/{task_id}/cancel")
 def task_cancel(task_id: str):
-    tasks.cancel(task_id)
-    return {"ok": True}
+    # F2 (bit82): report what cancel actually did; a task that does
+    # not exist is a plain 404, never ok:true.
+    result = tasks.cancel(task_id)
+    if result.get("status") == "unknown":
+        fail("Unknown task.", 404)
+    return {"ok": bool(result.get("cancelled")), **result}
 
 
 @app.get("/api/settings")

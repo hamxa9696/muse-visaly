@@ -1123,6 +1123,7 @@ class HelperInABrowserTests(unittest.TestCase):
         cls.context.close()
         cls.play.stop()
         cls.server.shutdown()
+        cls.server.server_close()  # bit82 F4: no unclosed-socket warning
         for patch in cls.patches:
             patch.stop()
         handoff._slots.clear()

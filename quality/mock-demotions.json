@@ -1,0 +1,40 @@
+{
+  "rule": "Any mock/route-fulfil above L1 demotes that part to L1 (Framework 1.3). Counts are a ratchet: new mocks in journey/render suites fail quality_gate until recorded here with reason.",
+  "demotions": [
+    {
+      "file": "tests/test_journey_render.py",
+      "pattern": "route-fulfil",
+      "max": 12,
+      "demoted_to": "L1",
+      "reason": "Canned API responses for salary/profile/extension states; real-server parts stay L4"
+    },
+    {
+      "file": "tests/test_extension_journey_render.py",
+      "pattern": "route-fulfil",
+      "max": 2,
+      "demoted_to": "L1",
+      "reason": "Fake employer site fulfil; real extension/server parts stay L4. Allow state via copied-extension manifest: Allow click UNPROVEN"
+    },
+    {
+      "file": "tests/test_filler.py",
+      "pattern": "mock.patch",
+      "max": 41,
+      "demoted_to": "L1",
+      "reason": "Desk/advisor/host patches around real-browser filling; fill mechanics L4, patched decisions L1"
+    },
+    {
+      "file": "tests/test_extension.py",
+      "pattern": "mock.patch",
+      "max": 3,
+      "demoted_to": "L1",
+      "reason": "Unit-level patches beside real extension load"
+    },
+    {
+      "file": "tests/test_filler.py",
+      "pattern": "route-fulfil",
+      "max": 6,
+      "demoted_to": "L1",
+      "reason": "Fulfilled fake employer responses beside real-browser filling"
+    }
+  ]
+}

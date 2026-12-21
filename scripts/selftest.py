@@ -64,6 +64,26 @@ def hostile_api(seed=81, rounds=60):
     check(f"hostile-api-fuzz x{rounds}", bad == 0, f"{bad} bad responses")
 
 
+def unknown_id_honesty():
+    """Bit82 persona: stale/deleted ids must refuse plainly (QA F1/F2).
+    Trust-check for an application that does not exist is never
+    "Ready to submit"; cancelling a task that does not exist is
+    never ok:true. Works with or without a candidate set up: either
+    way the answer is a plain refusal, not a false success."""
+    from fastapi.testclient import TestClient
+    from ja.web import app as webapp
+    client = TestClient(webapp.app, raise_server_exceptions=False)
+    headers = {"host": "127.0.0.1:8765", "x-visaly-app": "1"}
+    bad = 0
+    r = client.get("/api/applications/APP-nope/trust-check", headers=headers)
+    if r.status_code < 400 or "Ready to submit" in r.text:
+        bad += 1; print("  trust-check unknown-id", r.status_code, r.text[:120])
+    r = client.post("/api/tasks/nope/cancel", json={}, headers=headers)
+    if r.status_code < 400 or '"ok":true' in r.text.replace(" ", ""):
+        bad += 1; print("  cancel unknown-id", r.status_code, r.text[:120])
+    check("unknown-id-honesty", bad == 0, f"{bad} false successes")
+
+
 def route_explorer():
     """Autonomous explorer: every GET route, no 5xx, no raw-object leak."""
     from fastapi.testclient import TestClient
@@ -144,6 +164,18 @@ def mutation_score():
     cases.append(("object-object-detail", "[object" in "[object Object]"))
     cases.append(("silent-fallback", "NOT built" not in "installed ok"))
     cases.append(("raw-422-list", not isinstance([{"loc": []}], str)))
+    # bit82 QA classes: the detectors below are the same predicates
+    # unknown_id_honesty and the bit82 tests assert on live answers.
+    cases.append(("trust-ready-for-unknown",
+                  "Ready to submit" in '{"ready": true, "headline": '
+                  '"Ready to submit"}'))
+    cases.append(("cancel-ok-for-unknown",
+                  '"ok":true' in '{"ok": true}'.replace(" ", "")))
+    reg = json.loads((ROOT / "docs/quality-registry.json").read_text())
+    bugs = " ".join(e.get("bug", "") for e in reg)
+    cases.append(("qa-registry-entries",
+                  all(word in bugs for word in
+                      ("Trust-check", "salary", "truncated"))))
     detected = sum(1 for _, ok in cases if ok)
     for name, ok in cases:
         check(f"mutation:{name}", ok)
@@ -151,7 +183,7 @@ def mutation_score():
     return detected == len(cases)
 
 def main():
-    hostile_api(); route_explorer(); hostile_state(); invariants()
+    hostile_api(); unknown_id_honesty(); route_explorer(); hostile_state(); invariants()
     ok = mutation_score()
     print("SELFTEST", "PASS" if not FAILURES and ok else f"FAIL {FAILURES}")
     return 0 if not FAILURES and ok else 1

@@ -20,10 +20,10 @@ from .db import data_root
 STEPS = [
     {
         "key": "computer", "icon": "💻", "title": "Check this computer",
-        "plain": "Your helper checks this computer is ready. You do not need to do anything.",
+        "plain": "Visaly checks this computer is ready. If something is missing, this step says the one thing to do.",
         "who": "agent", "permission": None,
         "visual": ["💻  Your computer", "      ↓  helper checks", "✅  Ready"],
-        "manual": ["Wait a moment.", "If a box asks a question, click Yes."],
+        "manual": ["If this step asks you to install Chrome, install it, then click \u201cI did it \u2014 check again\u201d.", "If a box asks a question, click Yes."],
         "prompt": "Set up Visaly for me. Read AGENTS.md and docs/SETUP-FOR-AGENTS.md in this project and follow them exactly. Do every technical step yourself. Only ask me to click Yes, sign in, or choose between simple options. Never ask me for a password, code or technical detail.",
     },
     {

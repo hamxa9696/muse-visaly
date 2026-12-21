@@ -53,9 +53,10 @@ class ProofGate(unittest.TestCase):
         self.assertEqual(score, 3)
         self.assertIn("unproven", cap)
         score, _ = gate.reality_score({"mac-native"}, [])
-        self.assertEqual(score, 4)
+        self.assertEqual(score, 5)  # Framework v5 L5 platform
         score, _ = gate.reality_score({"form-fill"}, [])
-        self.assertEqual(score, 6)
+        self.assertEqual(score, 4)  # Framework v5 L4 journey
+        self.assertEqual([n for n, _, _ in gate.LADDER], [0, 1, 2, 3, 4, 5])
 
     def test_ci_runs_proof_gate(self):
         self.assertIn("proof_gate.py", CI)

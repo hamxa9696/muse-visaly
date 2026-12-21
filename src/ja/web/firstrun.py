@@ -476,27 +476,41 @@ def answers(body):
         if parsed.isoformat() != start:
             raise ValueError("Write your earliest start date like 2027-02-01.")
         result["earliest_start"] = start
-    floor = body.get("salary_floor") or {}
+    floor = body.get("salary_floor")
+    if floor is None:
+        floor = {}
     if isinstance(floor, dict) and "amount" in floor:  # the older form: one currency
         floor = {str(floor.get("currency") or "EUR"): floor.get("amount")}
     def salary_amount(amount):
         # ASCII digits only: "²".isdigit() is True but int() crashes on
         # it; a huge digit string is capped, never converted blindly.
+        # A fractional amount is refused, never silently rounded.
         if isinstance(amount, bool):
             return None
-        if isinstance(amount, (int, float)):
-            return int(amount) if 0 < amount <= 100_000_000 else None
+        if isinstance(amount, int):
+            return amount if 0 < amount <= 100_000_000 else None
+        if isinstance(amount, float):
+            return int(amount) if amount.is_integer() \
+                and 0 < amount <= 100_000_000 else None
         text = str(amount).replace(",", "").strip() if isinstance(amount, str) else ""
         if not re.fullmatch(r"[0-9]{1,9}", text):
             return None
         value = int(text)
         return value if 0 < value <= 100_000_000 else None
 
+    # F2 (bit82): an invalid salary floor is a plain error, never a
+    # silent keep of the old value. Nothing is saved on refusal.
+    if not isinstance(floor, dict):
+        raise ValueError(
+            "Write your lowest salary as a whole number, like 55000.")
     amounts = {}
-    for currency, amount in (floor.items() if isinstance(floor, dict) else []):
+    for currency, amount in floor.items():
         value = salary_amount(amount)
-        if re.fullmatch(r"[A-Za-z]{3}", str(currency)) and value:
-            amounts[str(currency).upper()] = value
+        if not re.fullmatch(r"[A-Za-z]{3}", str(currency)) or not value:
+            raise ValueError(
+                "Write your lowest salary as a whole number above zero, "
+                "like 55000. That salary was not saved.")
+        amounts[str(currency).upper()] = value
     if amounts:
         result["salary_floor"] = amounts
     path = folder / "onboarding" / "setup-answers.json"

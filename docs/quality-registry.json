@@ -58,5 +58,35 @@
     "bug": "CI Allow grant seeding into Chrome profile storage unreliable; shipped permissions must stay optional",
     "gate": "tests/test_extension.py",
     "ci": "test_extension_journey_render"
+  },
+  {
+    "bug": "Trust-check said Ready to submit for a nonexistent application (QA F1)",
+    "gate": "tests/test_bit82_qa_fixes.py",
+    "ci": "scripts/selftest.py"
+  },
+  {
+    "bug": "Cancelling a nonexistent task returned ok:true (QA F2)",
+    "gate": "tests/test_bit82_qa_fixes.py",
+    "ci": "scripts/selftest.py"
+  },
+  {
+    "bug": "Invalid salary floors silently kept the old value (QA F2)",
+    "gate": "tests/test_bit82_qa_fixes.py",
+    "ci": "unittest discover"
+  },
+  {
+    "bug": "Oversized document silently truncated at reading limit (QA F2)",
+    "gate": "tests/test_bit82_qa_fixes.py",
+    "ci": "unittest discover"
+  },
+  {
+    "bug": "Set-up Step 1 copy contradicted itself; slow-API spinner had no words (QA F3)",
+    "gate": "tests/test_bit82_qa_fixes.py",
+    "ci": "test_journey_render"
+  },
+  {
+    "bug": "Browser harness left unclosed server socket; main web chunk 618kB (QA F4)",
+    "gate": "tests/test_bit82_qa_fixes.py",
+    "ci": "test_bench test_zoo"
   }
 ]

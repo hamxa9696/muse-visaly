@@ -670,7 +670,7 @@ def from_record(record, session, *, company="", title="", history=(),
             "version": doc.get("version") or "", "date": doc.get("date") or "",
             "attached": (kind in attached_names) if known else None})
     ledger = session.get("ledger") or {}
-    return build(
+    check = build(
         answers=record.get("answers") or session.get("answers") or {},
         sources=record.get("sources") or {},
         best_guesses=record.get("best_guesses") or (),
@@ -685,3 +685,14 @@ def from_record(record, session, *, company="", title="", history=(),
         validation=facts.get("validation") or (),
         history=history, company=company, title=title,
         host=session.get("host") or "", app_id=app_id)
+    if not record and not session and not documents:
+        # F1 (bit82): nothing on record can never be "ready" — an
+        # empty check is unknown, not filled-and-checked.
+        check["ready"] = False
+        check["tone"] = "warn"
+        check["headline"] = "Not ready to submit yet"
+        check["detail"] = ("Visaly has no record of this application, "
+                           "so there is nothing checked to submit.")
+        check["blockers"] = [
+            "Visaly has no record of this application.", *check["blockers"]]
+    return check

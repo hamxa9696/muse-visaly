@@ -6,6 +6,6 @@ class SelfTestGate(unittest.TestCase):
         r = subprocess.run([sys.executable, "scripts/selftest.py"],
                            cwd=ROOT, capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("mutation score 5/5", r.stdout)
+        self.assertIn("mutation score 8/8", r.stdout)
 if __name__ == "__main__":
     unittest.main()

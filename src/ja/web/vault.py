@@ -246,7 +246,8 @@ def upload(name, data, folder=None):
     target = _sources() / name
     if target.is_file() and not target.is_symlink():
         if target.read_bytes() == raw:  # the same document again (a folder given twice)
-            return {"name": name, "same": True, "characters": 0, "warning": None}
+            return {"name": name, "same": True, "characters": 0,
+                    "truncated": False, "warning": None}
     if target.exists() or target.is_symlink():
         stem, suffix = Path(name).stem, Path(name).suffix
         tag = _clean_name(folder) if folder else ""
@@ -264,7 +265,8 @@ def upload(name, data, folder=None):
         handle.write(raw)
     target.chmod(0o600)
     try:
-        content = onboard.extract_text(target).strip()
+        extracted, truncated = onboard.extract_text_report(target)
+        content = extracted.strip()
     except Exception as error:  # noqa: BLE001 - a damaged file is reported, not fatal
         target.unlink(missing_ok=True)
         raise ValueError(f"Could not read {name}: {str(error)[:120]}") from error
@@ -280,12 +282,21 @@ def upload(name, data, folder=None):
         path.write_text(json.dumps(known, ensure_ascii=False, indent=1), "utf-8")
         path.chmod(0o600)
     found = classify(name, content)
+    warning = None
+    if truncated:
+        warning = ("That document is very long, so Visaly read only the "
+                   f"first {onboard.MAX_TEXT:,} characters and cut the "
+                   "rest. Split it into smaller documents if the end "
+                   "matters.")
+    elif len(content) < 80:
+        warning = ("Almost no text could be read: a scanned image? "
+                   "Visaly can only use text it can read.")
     return {"name": name, "characters": len(content),
             "kind": found["kind"], "label": LABELS[found["kind"]],
             "confidence": found["confidence"], "reasons": found["reasons"],
             "given_folder": folder or None,
-            "warning": None if len(content) >= 80 else
-            "Almost no text could be read: a scanned image? Visaly can only use text it can read."}
+            "truncated": truncated,
+            "warning": warning}
 
 
 def remove(name):

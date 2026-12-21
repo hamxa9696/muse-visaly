@@ -21,7 +21,7 @@ const lazyPage = (load: () => Promise<{ default: ComponentType }>) => {
   const Page = lazy(load);
   return function LazyPage() {
     return (
-      <Suspense fallback={<div className="grid h-64 place-items-center"><Spinner label="Loading this page" /></div>}>
+      <Suspense fallback={<div className="grid h-64 place-items-center"><p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner label="Loading this page" />Loading this page…</p></div>}>
         <Page />
       </Suspense>
     );

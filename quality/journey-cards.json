@@ -1,0 +1,57 @@
+{
+  "01-first-run-setup": {
+    "title": "First-run set-up",
+    "status": "draft-awaiting-owner-approval",
+    "sha256": "1e73e8ffc25b15725453496dd4c51210f14d29fa794a5832b3c2cefed4c8e31a",
+    "evidence": [
+      "tests/test_journey_render.py",
+      "tests/test_bit82_qa_fixes.py"
+    ]
+  },
+  "02-documents": {
+    "title": "Add CV and documents",
+    "status": "draft-awaiting-owner-approval",
+    "sha256": "1859f1491435b95b522f8adf48d694a6a086c9bd0c9cf4165f5936ace5256a97",
+    "evidence": [
+      "tests/test_bit62_documents.py",
+      "tests/test_bit82_qa_fixes.py"
+    ]
+  },
+  "03-writer": {
+    "title": "Connect writing helper",
+    "status": "draft-awaiting-owner-approval",
+    "sha256": "d105e122d54fe829ef17db2298cf65e2ab3f842dc60802150ab24ce1016b7ec7",
+    "evidence": [
+      "tests/test_bit70_writer_discovery.py",
+      "tests/test_bit71_writer_errors.py"
+    ]
+  },
+  "04-extension-pairing-allow": {
+    "title": "Add Visaly to Chrome, pair, Allow",
+    "status": "draft-awaiting-owner-approval",
+    "sha256": "16fe7567f7abd00434b1022e768553a9bd3de1f414aae81a554a5305486d2239",
+    "evidence": [
+      "tests/test_extension_journey_render.py",
+      "tests/test_bit80_pairing_wake.py"
+    ]
+  },
+  "05-form-fill-trust": {
+    "title": "Fill a form, trust check, candidate submits",
+    "status": "draft-awaiting-owner-approval",
+    "sha256": "f2e21ff205e2a722a92b767a22354b1fbecbad43255ea9305e58c45f0298496f",
+    "evidence": [
+      "tests/test_bench.py",
+      "tests/test_zoo.py",
+      "tests/test_bit82_qa_fixes.py"
+    ]
+  },
+  "06-jobs-apply": {
+    "title": "Find jobs and prepare applications",
+    "status": "draft-awaiting-owner-approval",
+    "sha256": "62a2b7236ce7f23b410b20c881f3c46836894bfaa993b5c1e1f5abd03081ff25",
+    "evidence": [
+      "tests/test_journey_render.py",
+      "tests/test_bit82_qa_fixes.py"
+    ]
+  }
+}

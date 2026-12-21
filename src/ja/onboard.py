@@ -105,6 +105,13 @@ def _check_docx(path: Path) -> None:
 
 
 def extract_text(path: Path) -> str:
+    return extract_text_report(path)[0]
+
+
+def extract_text_report(path: Path) -> tuple[str, bool]:
+    """(text, truncated): text is capped at MAX_TEXT for safety, and
+    the caller is told when the cap cut anything (bit82 F2 — the cut
+    must never be silent)."""
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         from pypdf import PdfReader
@@ -112,11 +119,13 @@ def extract_text(path: Path) -> str:
         pages = PdfReader(path).pages
         if len(pages) > MAX_PAGES:
             raise ValueError("That PDF has too many pages to read safely.")
-        return tidy("\n\n".join(page.extract_text() or "" for page in pages))[:MAX_TEXT]
-    if suffix == ".docx":
+        full = tidy("\n\n".join(page.extract_text() or "" for page in pages))
+    elif suffix == ".docx":
         _check_docx(path)
-        return tidy(_docx_text(path))[:MAX_TEXT]
-    return tidy(path.read_text("utf-8", errors="replace"))[:MAX_TEXT]
+        full = tidy(_docx_text(path))
+    else:
+        full = tidy(path.read_text("utf-8", errors="replace"))
+    return full[:MAX_TEXT], len(full) > MAX_TEXT
 
 
 def ingest(folder: Path, directory: Path) -> dict:
@@ -133,9 +142,11 @@ def ingest(folder: Path, directory: Path) -> dict:
             skipped.append(path.name)
             continue
         shutil.copyfile(path, target / path.name)
-        content = extract_text(target / path.name).strip()
+        extracted, truncated = extract_text_report(target / path.name)
+        content = extracted.strip()
         (target.parent / f"{path.name}.txt").write_text(content, "utf-8")
-        added.append({"file": path.name, "characters": len(content)})
+        added.append({"file": path.name, "characters": len(content),
+                      "truncated": truncated})
     if not added:
         raise ValueError("No supported documents found (PDF, DOCX, TXT or MD).")
     return {"added": added, "skipped": skipped, "next": "ja onboard answers FILE"}

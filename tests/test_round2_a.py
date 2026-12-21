@@ -406,6 +406,11 @@ class FirstrunTests(unittest.TestCase):
                 "target_countries": ["GB"], "role_families": ["project_delivery"],
                 "city": "London", "salary_floor": {"GBP": "²", "EUR": "50000"},
                 "earliest_start": "2027-02-01"}
+        # bit82 F2: an invalid salary is a plain error, never silently
+        # dropped while the rest saves.
+        with self.assertRaisesRegex(ValueError, "salary"):
+            self.answers(folder, body)
+        body = {**body, "salary_floor": {"EUR": "50000"}}
         self.answers(folder, body)
         saved = json.loads((folder / "onboarding" / "setup-answers.json")
                            .read_text("utf-8"))

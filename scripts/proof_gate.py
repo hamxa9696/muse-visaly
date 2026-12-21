@@ -31,27 +31,32 @@ CLASSES = [
      "form zoo + bench in real Chromium"),
 ]
 
-# Reality ladder: each level is closer to the user's actual machine.
-# A bit's reality score is the highest level its proofs reached,
-# with unproven classes capping the score honestly.
+# Reality ladder: Framework v5 section 1.3, L0-L5 (bit82 remap; the
+# old private L1-L7 ladder collided with v5 and confused ledger
+# readings). Mocks are allowed only at L1; a browser/extension claim
+# needs L4; a compiler/installer claim needs L5 on that platform.
 LADDER = [
-    (1, "unit", "logic in isolation, mocks allowed for branches"),
-    (2, "contract", "UI/API/error/build-stamp contracts agree"),
-    (3, "real-browser", "real Chromium + unpacked extension + journey"),
-    (4, "real-os-ci", "real Mac/Windows CI: compiler, installer, GUI PATH"),
-    (5, "fresh-install", "clean profile/data, smoke start, first-run journey"),
-    (6, "recorded-traces", "anonymised real-form traces replayed (zoo/live-proof)"),
-    (7, "canary", "user machine retest with diagnostic codes"),
+    (0, "static", "types, lint, schemas, banned-pattern ratchet"),
+    (1, "unit", "pure logic only; mocks allowed only here"),
+    (2, "contract", "both sides validated against the same schema, "
+     "including plain error shapes"),
+    (3, "integration", "real server process, real database, "
+     "real filesystem"),
+    (4, "journey", "real Chromium, real extension, real built app, "
+     "observers confirming effects"),
+    (5, "platform", "real macOS/Windows: real compiler, real "
+     "installer, real OS"),
 ]
-CLASS_LEVEL = {"mac-native": 4, "windows": 4, "web-ui": 3,
-               "extension": 3, "api-contract": 2, "writer": 2,
-               "server-lifecycle": 3, "form-fill": 6}
+CLASS_LEVEL = {"mac-native": 5, "windows": 5, "web-ui": 4,
+               "extension": 4, "api-contract": 2, "writer": 1,
+               "server-lifecycle": 3, "form-fill": 4}
 
 def reality_score(required, unproven):
-    """(score, cap_reason): unproven platform proof caps below L4."""
+    """(score, cap_reason): unproven proof caps at L3 integration;
+    L4 journey and L5 platform claims stay UNPROVEN until run."""
     if not required:
-        return 1, "no class proof required"
-    score = max(CLASS_LEVEL.get(c, 1) for c in required)
+        return 0, "no class proof required"
+    score = max(CLASS_LEVEL.get(c, 0) for c in required)
     if unproven:
         return min(score, 3), "unproven: " + "; ".join(unproven)
     return score, "all required class proofs ran or are CI-covered"

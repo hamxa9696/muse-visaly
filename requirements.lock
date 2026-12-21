@@ -1,0 +1,36 @@
+# Pinned Python dependencies for Visaly (bit82, Framework v5 6.7).
+# Exact versions for CI/dev: pip install -r requirements.lock, then
+# pip install -e . --no-deps. Direct deps mirror pyproject.toml ranges;
+# transitive deps are pinned too. Regenerate deliberately, never by
+# hand-editing a single line without re-running the full suite + CI.
+# Installer pinning/signing remains UNPROVEN (see quality/claims.json).
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+cffi==2.1.1
+click==8.5.1
+cryptography==51.0.1
+fastapi==0.168.3
+greenlet==3.5.6
+h11==0.16.0
+httpcore2==2.18.1
+httpx2==2.18.1
+idna==3.22
+lxml==6.2.1
+opentelemetry-api==1.46.2
+playwright==1.66.1
+pycparser==3.12
+pydantic==2.14.4
+pydantic_core==2.50.5
+pypdf==7.4.2
+python-docx==1.2.0
+PyYAML==6.0.5
+RapidFuzz==3.14.7
+ruff==0.17.8
+starlette==1.11.2
+truststore==0.10.5; sys_platform == 'win32'
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6; sys_platform == 'win32'
+uvicorn==0.58.0
+websockets==17.4

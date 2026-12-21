@@ -1,0 +1,135 @@
+[
+  {
+    "claim": "Builds/typechecks, no bundle drift",
+    "level": "L0",
+    "status": "proven",
+    "evidence": [
+      "web/package-lock.json",
+      ".github/workflows/checks.yml"
+    ],
+    "note": ""
+  },
+  {
+    "claim": "Unit logic suite",
+    "level": "L1",
+    "status": "proven",
+    "evidence": [
+      "tests/test_error_contract.py"
+    ],
+    "note": "Browser/Mac-gated tests skip locally; CI covers"
+  },
+  {
+    "claim": "Trust-check refuses unknown application (F1)",
+    "level": "L3",
+    "status": "proven",
+    "evidence": [
+      "tests/test_bit82_qa_fixes.py"
+    ],
+    "note": ""
+  },
+  {
+    "claim": "Cancel unknown task / invalid salary / truncated document are honest (F2)",
+    "level": "L3",
+    "status": "proven",
+    "evidence": [
+      "tests/test_bit82_qa_fixes.py"
+    ],
+    "note": ""
+  },
+  {
+    "claim": "Set-up copy + slow-API words (F3)",
+    "level": "L2",
+    "status": "proven",
+    "evidence": [
+      "tests/test_bit82_qa_fixes.py",
+      "web/src/components/Gate.tsx"
+    ],
+    "note": "Rendered slow-API re-check by Verifier pending"
+  },
+  {
+    "claim": "Harness socket closed; web chunk split (F4)",
+    "level": "L0",
+    "status": "proven",
+    "evidence": [
+      "tests/test_filler.py",
+      "web/vite.config.ts"
+    ],
+    "note": ""
+  },
+  {
+    "claim": "Form filling on fixtures, never submits",
+    "level": "L4",
+    "status": "proven",
+    "evidence": [
+      "tests/test_bench.py",
+      "tests/test_zoo.py"
+    ],
+    "note": "Live employer forms UNPROVEN (Bits 11/12)"
+  },
+  {
+    "claim": "Extension pairs and fills (real extension)",
+    "level": "L4",
+    "status": "proven",
+    "evidence": [
+      "tests/test_extension_journey_render.py"
+    ],
+    "note": "Real Chrome Allow click substituted in CI: that step UNPROVEN"
+  },
+  {
+    "claim": "Mac native compile + installer; Windows installer",
+    "level": "L5",
+    "status": "proven",
+    "evidence": [
+      ".github/workflows/checks.yml"
+    ],
+    "note": "CI runners only; user's own machines UNPROVEN"
+  },
+  {
+    "claim": "Journey Cards approved by product owner",
+    "level": "L0",
+    "status": "unproven",
+    "evidence": [
+      "quality/journey-cards.json"
+    ],
+    "note": "Drafts hash-locked; owner walkthrough approval pending"
+  },
+  {
+    "claim": "Human tester pass",
+    "level": "L4",
+    "status": "unproven",
+    "evidence": [],
+    "note": "No non-owner human tester yet (Gate R)"
+  },
+  {
+    "claim": "Upgrade/rollback N-1/N-2 with real data",
+    "level": "L5",
+    "status": "unproven",
+    "evidence": [],
+    "note": "No snapshots/rehearsal yet (Gate R)"
+  },
+  {
+    "claim": "Writer sign-in + tailored CV/cover quality",
+    "level": "L3",
+    "status": "unproven",
+    "evidence": [],
+    "note": "No signed-in writer in QA environment"
+  },
+  {
+    "claim": "Installer dependency pinning + signing/notarisation",
+    "level": "L5",
+    "status": "unproven",
+    "evidence": [
+      "requirements.lock"
+    ],
+    "note": "CI/dev lock exists; installers still resolve ranges, unsigned"
+  },
+  {
+    "claim": "Museum held-out variants + false-alarm rate",
+    "level": "L1",
+    "status": "unproven",
+    "evidence": [
+      "quality/bug-museum.json"
+    ],
+    "note": "Exhibits+recall gate exist; held-out set and rates pending"
+  }
+]

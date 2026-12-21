@@ -58,13 +58,15 @@ These are stated per bit, never implied done.
 
 ## Reality ladder (maximum reality-based simulation)
 
-L1 unit < L2 contract < L3 real browser + unpacked extension <
-L4 real OS CI (Mac/Windows compiler, installer, GUI PATH) <
-L5 fresh install (clean profile/data, first-run journey) <
-L6 recorded anonymised traces / live-ATS shadow (form zoo,
-live-proof pack) < L7 canary (user machine, diagnostic codes).
-`proof_gate.py` prints a reality score per bit; unproven platform
-proof caps the score at L3 until its CI job covers it.
+Framework v5 levels (bit82 remap; the old private L1-L7 ladder is
+retired): L0 static < L1 unit (mocks only here) < L2 contract <
+L3 integration (real server/database/filesystem) < L4 journey
+(real Chromium + real extension + observers) < L5 platform (real
+Mac/Windows compiler, installer, OS). `proof_gate.py` prints a
+reality score per bit; unproven proof caps the score at L3 until
+its CI job covers it. Fresh-install, recorded traces and the
+user's own machine are evidence strengths within L4/L5, and stay
+UNPROVEN in quality/claims-ledger.md until actually run.
 
 Scenario matrix simulated at the highest feasible level, with
 synthetic candidate/data only: network latency, offline, 429/
@@ -79,5 +81,5 @@ documents, wedged queues and vanished tasks.
 Cannot be simulated honestly: the candidate's real sign-in state
 and rate limits, Gatekeeper/TCC and Windows SmartScreen prompts,
 real Chrome permission prompts, live employer anti-bot behaviour,
-and hardware (8 GB memory pressure). Those stay L7 canary items,
+and hardware (8 GB memory pressure). Those stay UNPROVEN live items,
 named per bit with the diagnostic code to send back.
