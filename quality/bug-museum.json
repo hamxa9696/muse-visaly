@@ -101,14 +101,14 @@
     {
       "bug": "Invalid salary floors silently kept the old value (QA F2)",
       "gate": "tests/test_bit82_qa_fixes.py",
-      "ci": "unittest discover",
+      "ci": "ci_unittest.py discover",
       "resurrected": "selftest mutation + gate test must catch reintroduction",
       "recall": "gate-present"
     },
     {
       "bug": "Oversized document silently truncated at reading limit (QA F2)",
       "gate": "tests/test_bit82_qa_fixes.py",
-      "ci": "unittest discover",
+      "ci": "ci_unittest.py discover",
       "resurrected": "selftest mutation + gate test must catch reintroduction",
       "recall": "gate-present"
     },

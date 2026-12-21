@@ -17,8 +17,11 @@ def main():
         lines = proc.stdout.splitlines()
         named = [ln for ln in lines
                  if ln.startswith(("FAIL:", "ERROR:"))]
-        tail = lines[-40:]
-        detail = "\n".join([*named, "--- tail ---", *tail])
+        blocks = []
+        for i, ln in enumerate(lines):
+            if ln.startswith(("FAIL:", "ERROR:")):
+                blocks.extend(lines[i:i + 25])
+        detail = "\n".join([*named, "--- detail ---", *blocks[:120]])
         escaped = (detail.replace("%", "%25")
                    .replace("\r", "%0D").replace("\n", "%0A"))
         print(f"::error title=unittest failures::{escaped}")

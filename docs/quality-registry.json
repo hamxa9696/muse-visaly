@@ -72,12 +72,12 @@
   {
     "bug": "Invalid salary floors silently kept the old value (QA F2)",
     "gate": "tests/test_bit82_qa_fixes.py",
-    "ci": "unittest discover"
+    "ci": "ci_unittest.py discover"
   },
   {
     "bug": "Oversized document silently truncated at reading limit (QA F2)",
     "gate": "tests/test_bit82_qa_fixes.py",
-    "ci": "unittest discover"
+    "ci": "ci_unittest.py discover"
   },
   {
     "bug": "Set-up Step 1 copy contradicted itself; slow-API spinner had no words (QA F3)",
