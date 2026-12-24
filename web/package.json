@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.2.0",
-    "cobe": "^0.6.5",
+    "cobe": "^2.2.1",
     "country-flag-emoji-polyfill": "^0.1.10",
     "lucide-react": "^0.500.0",
     "motion": "^15.0.2",
