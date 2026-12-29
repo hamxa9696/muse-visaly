@@ -16,3 +16,5 @@ web/dist/
 .DS_Store
 SHA256SUMS.json
 extension/visaly-extension.zip
+# Local test candidate data must not be committed.
+.test-data/
